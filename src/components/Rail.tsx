@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  Bell, Bookmark, Briefcase, CalendarDays, ClipboardCopy, Crosshair, GraduationCap, Hourglass, Keyboard, Layers, ListChecks,
-  MessageCircleQuestionMark, Mic, Monitor, Moon, Search, Send, Sparkles, Sun, UserRound, type LucideIcon,
+  Bell, Bookmark, Briefcase, FolderOpen, CalendarDays, ClipboardCopy, Crosshair, GraduationCap, Hourglass, Keyboard, Layers, ListChecks,
+  Handshake, MessageCircleQuestionMark, Mic, Monitor, Moon, Search, Send, Sparkles, Sun, UserRound, type LucideIcon,
 } from 'lucide-react'
 import { Menu } from './Menu.tsx'
 import { progressBlock } from '../data/progress-sync.ts'
@@ -10,17 +10,18 @@ import { useTrail } from './crumbs.ts'
 import { timeOf, type ClaudeCard } from '../data/campaigns.ts'
 import type { AppliedStats } from '../data/retro.ts'
 
-// The eight areas. Adding one means adding an entry here and a branch in App.
-export type TabKey = 'today' | 'campaigns' | 'jobs' | 'interviews' | 'prep' | 'profile' | 'learn' | 'notebook'
-export type JobsView = 'hunt' | 'retro' | 'outreach'
-export const TAB_KEYS: readonly TabKey[] = ['today', 'campaigns', 'jobs', 'interviews', 'prep', 'profile', 'learn', 'notebook']
+// The nine areas. Adding one means adding an entry here and a branch in App.
+export type TabKey = 'today' | 'campaigns' | 'jobs' | 'interviews' | 'prep' | 'profile' | 'projects' | 'learn' | 'notebook'
+export type JobsView = 'hunt' | 'retro' | 'outreach' | 'prospects'
+export const TAB_KEYS: readonly TabKey[] = ['today', 'campaigns', 'jobs', 'interviews', 'prep', 'profile', 'projects', 'learn', 'notebook']
 export const JOBS_VIEWS: { key: JobsView; label: string; hint: string }[] = [
   { key: 'hunt', label: 'Hunt', hint: 'The working view: every role and where it stands' },
   { key: 'retro', label: 'Retro', hint: 'The questions that block roles, then the hunt numbers' },
   { key: 'outreach', label: 'Outreach', hint: 'The people you have contacted and who replied' },
+  { key: 'prospects', label: 'Prospects', hint: 'Each conversation with an employer, from the first step to the close' },
 ]
 
-type CountKey = 'roles' | 'retro' | 'people' | 'interviews' | 'learn'
+type CountKey = 'roles' | 'retro' | 'people' | 'prospects' | 'interviews' | 'learn'
 interface Place { tab: TabKey; view?: JobsView; label: string; hint: string; icon: LucideIcon; count?: CountKey }
 const view = (key: JobsView, icon: LucideIcon, count: CountKey): Place => {
   const v = JOBS_VIEWS.find((j) => j.key === key) as (typeof JOBS_VIEWS)[number]
@@ -30,15 +31,17 @@ const view = (key: JobsView, icon: LucideIcon, count: CountKey): Place => {
 const GROUPS: { label: string; items: Place[] }[] = [
   { label: 'Jobs', items: [
     { tab: 'today', label: 'Today', hint: 'What needs you today', icon: CalendarDays },
-    { tab: 'campaigns', label: 'Campaigns', hint: 'Each kind of run, with its numbers', icon: Layers },
+    { tab: 'campaigns', label: 'Campaigns', hint: 'Each way of reaching an employer, with its numbers', icon: Layers },
     view('hunt', Briefcase, 'roles'),
     view('retro', MessageCircleQuestionMark, 'retro'),
     view('outreach', Send, 'people'),
+    view('prospects', Handshake, 'prospects'),
   ] },
   { label: 'Prepare', items: [
     { tab: 'interviews', label: 'Interviews', hint: 'Reviews and transcripts of your interviews, from /interview', icon: Mic, count: 'interviews' },
     { tab: 'prep', label: 'Interview prep', hint: 'Interview preparation: questions, answers and a glossary', icon: ListChecks },
     { tab: 'profile', label: 'Profile', hint: 'Your profile, work portfolio and screening answers, to re-read before an interview', icon: UserRound },
+    { tab: 'projects', label: 'Projects', hint: 'Your past projects, read as chapters with labs', icon: FolderOpen },
     { tab: 'learn', label: 'Learn', hint: 'Courses, chapters, labs and graded interview practice', icon: GraduationCap, count: 'learn' },
     { tab: 'notebook', label: 'Notebook', hint: 'The passages you bookmarked, filed in collections, with a crib sheet for each', icon: Bookmark },
   ] },
@@ -135,7 +138,7 @@ export function TopBar({ tab, jobsView, run, retro, onRetro, onSearch, shortcuts
   )
 }
 
-interface RailCounts { roles: number; problems: number; retro: number; people: number; waiting: number; interviews: number; learn: number }
+interface RailCounts { roles: number; problems: number; retro: number; people: number; waiting: number; prospects: number; interviews: number; learn: number }
 
 interface Props {
   tab: TabKey
@@ -151,6 +154,7 @@ interface Props {
 
 export function Rail({ tab, jobsView, onTab, onJobsView, counts, claude, run, cooldownUntil, stats }: Props) {
   const nav = useRef<HTMLElement>(null)
+  const [hover, setHover] = useState<number | null>(null)
   // Under 900px the rail is a bar that scrolls sideways, so bring the current item into view when it changes.
   useEffect(() => {
     // scrollTo on the bar itself, not scrollIntoView, which would also move the window to centre the item.
@@ -172,6 +176,7 @@ export function Rail({ tab, jobsView, onTab, onJobsView, counts, claude, run, co
       case 'roles': return <>{plain(counts.roles)}{counts.problems > 0 && <span className="rail-alert num" title={`${counts.problems} files could not be read`}><i aria-hidden="true" />{counts.problems}</span>}</>
       case 'retro': return counts.retro > 0 ? <span className="rail-count need num">{counts.retro}</span> : null
       case 'people': return <>{plain(counts.people)}{counts.waiting > 0 && <span className="rail-count need num" title={`${counts.waiting} wait on you`}>{counts.waiting}</span>}</>
+      case 'prospects': return plain(counts.prospects)
       case 'interviews': return plain(counts.interviews)
       case 'learn': return plain(counts.learn)
       default: return null
@@ -179,14 +184,28 @@ export function Rail({ tab, jobsView, onTab, onJobsView, counts, claude, run, co
   }
   const go = (p: Place) => (p.view ? onJobsView(p.view) : onTab(p.tab))
   const decided = stats.applied + stats.held
+  const n = stats.days.length
+  const dayName = (i: number): string => {
+    const back = n - 1 - i
+    if (back === 0) return 'Today'
+    if (back === 1) return 'Yesterday'
+    return new Date(Date.now() - back * 86_400_000).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })
+  }
+  const max = Math.max(1, ...stats.days)
   const foot = run === 'offline' ? 'Runs unavailable' : claude.title
 
   return (
     <nav className="rail nav-rail" aria-label="Sections" ref={nav}>
       <button className="rail-card" onClick={() => onTab('campaigns')} title="Open Campaigns">
-        <span className="rc-fig"><b className="num">{stats.applied}</b><span>applied, {stats.held} held</span></span>
+        <span className="rc-fig"><b className="num">{stats.applied}</b><span>applied, {stats.held} held · {stats.days[n - 1] ?? 0} today</span></span>
         <span className="rc-bar" aria-hidden="true"><i style={{ width: `${decided > 0 ? (stats.applied / decided) * 100 : 0}%` }} /></span>
-        <Spark values={stats.days} className="rc-spark" label={`Applications per day over the last 14 days: ${stats.days.join(', ')}`} />
+        <span className="rc-chart" onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); setHover(Math.max(0, Math.min(n - 1, Math.round(((e.clientX - r.left) / r.width) * (n - 1))))) }} onMouseLeave={() => setHover(null)}>
+          <Spark values={stats.days} className="rc-spark" label={`Applications per day over the last ${n} days, oldest first: ${stats.days.map((v, i) => `${dayName(i)} ${v}`).join(', ')}`} />
+          {hover !== null && <>
+            <i className="rc-dot" style={{ left: `${(hover / Math.max(1, n - 1)) * 100}%`, top: `${((27 - (stats.days[hover] / max) * 24) / 28) * 100}%` }} aria-hidden="true" />
+            <span className="rc-tip" role="tooltip">{dayName(hover)}: {stats.days[hover]} applied</span>
+          </>}
+        </span>
         <span className="rc-foot">
           <span className={`run-dot ${run}`} aria-hidden="true" />
           <span className="rc-run">{foot}</span>

@@ -31,7 +31,7 @@ An applier can meet the same wall if the session lapses after the sweep. It pres
 8. Run `node process/engine.ts dedupe check "<company>" "<role>" "<link>"` on each card. Exit 2 means the opening is spent, so leave the row out. `stated` 2026-11-09
 9. Write the sweep row with `source` `hirist`, `channel` `direct`, the company, the role, the location, the pay band as the card shows it (empty when none) and `salary_period` `yearly` for an LPA figure. Put the experience band and `May work from home` in `notes`. Set `posted_at` from the JD page, which reads `Posted on: DD/MM/YYYY`, as an ISO date. When the JD page is not read, estimate it from the card's age such as "3 days ago", as R2 says. Set `drop_reason` only for a hard filter in R1. `ours` 2026-11-09
 
-The script `node process/tools/hirist.ts` works this lane first, in a hunt and in headless Playwright. Its `hunt-sweep` runs this Harvest, and its `hunt` runs the Apply steps for one row. The agent steps in this file are the fallback, for when the script hands a row or the sweep back. `ours` 2026-11-26
+`node process/tools/hirist.ts` is parked and the hunt never runs it, because its Apply presses failed to confirm three times in a day and a half and the cause is unknown. The agent steps in this file are the whole lane. `stated` 2026-11-27
 
 The script stages each JD at `my-sessions/ledger/roles/hirist-<job id>.jd.md`, where the job id is the trailing number of the row's link. The first line is `<!-- source: <link>, read <date> -->`. An agent sweep stages no JD files, and the matcher reads the JD from the page. `ours` 2026-11-26
 
@@ -43,7 +43,7 @@ An unpublished posting says so ("This job was unpublished on <date>") on the App
 
 ## Apply
 
-What the apply button does: pressing Apply on a job page sends the application with no form. Hirist then shows "Your application has been submitted successfully." The press takes the resume stored on the candidate's Hirist profile. It offers no resume choice and does not let the applier attach the row's `resume_file`. `stated` 2026-11-09
+What the apply button does: pressing Apply on most job pages sends the application with no form, and some postings open a screening form first (see Known quirks). When the application goes through, Hirist shows "Your application has been submitted successfully." The press takes the resume stored on the candidate's Hirist profile. It offers no resume choice and does not let the applier attach the row's `resume_file`. `stated` 2026-11-09
 
 The Apply button on the JD page is a plain `button`, with a second one below the description. The page may also show Save. Never press Save. `artefact` 2026-11-09
 
@@ -65,12 +65,19 @@ A JD that asks for a CV or details by email still gets Apply. The hunt never sen
 
 ## Known quirks
 
+- Hirist keeps its sign-in only for the browser session, so Chrome drops it on exit. `login` saves it to `.playwright/hirist-state.json` and every run restores it. `ours` 2026-11-26
 - The JavaScript tool returns `[BLOCKED: Cookie/query string data]` on anything that reads a link. Counts and short strings work. `artefact` 2026-11-09
 - The posted age on a card is whole days, or "N weeks ago" and "N month ago" past a week. `artefact` 2026-11-09
 - A search for a phrase with no match in the window shows "Sorry, No result found". That is an empty page, not a failure. `artefact` 2026-11-09
 - The JD page can name a different employer from its header. Read the text before you name the company. `artefact` 2026-11-09
 - A `/j/` page lists five similar jobs below the JD. Never harvest from them. `artefact` 2026-11-09
-- Hirist also runs a `diversity.hirist.tech` site and a `hirist.com` recruiter site. Neither carries jobs for this lane. `artefact` 2026-11-09
+- Hirist also runs a `diversity.hirist.tech` site, which carries no jobs for this lane. On 1 December 2026 the job site redirected to `hirist.com`, so a search URL may land there. `artefact` 2026-12-01 F-1
+- On `hirist.com`, `page=1` is the first page and `page=0` repeats it. The pager links use `page=2` and `page=3`. Page 1 holds 20 job cards plus course adverts. `artefact` 2026-12-01 F-1
+- The result list is virtualised, so a `/j/` link exists only for a card that is on screen. Scroll in steps and run `read_page` with the interactive filter after each, or run `read_page` with a ref for each card. `artefact` 2026-12-01 F-1
+- Some postings open a screening form at `/job/<id>/screening` when Apply is pressed, and the application is sent only after that form is submitted. Job 1685323 opened an eight-question form and sent nothing. A press with no "submitted successfully" message may be this form, so check the page address before the Applied Jobs page. `artefact` 2026-11-26 F-496
+- The script switches itself off in `.playwright/hirist-off`, which every `hunt` reads first and prints as `HR-OFF <reason>`. Three things write it: a press with no success message, a security check and a signed-out profile. Only a finished `node process/tools/hirist.ts login` clears it. `ours` 2026-11-26
+- Before any reserve or press the script reads the resume stored on the Hirist profile. A signed-out profile cannot read it, so the script stops as signed out. `ours` 2026-11-26
+- An old link can redirect to a repost under a new job id. After each page load the script compares the page's job id with the row's, and hands the row back as `repost: link now opens job <id>` when they differ. `ours` 2026-11-26
 
 ## Open findings
 

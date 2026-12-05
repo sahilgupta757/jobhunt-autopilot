@@ -1,14 +1,17 @@
 // Campaigns as a view over the run folders. The server route /api/runs reads each run's notes.md and board.csv, and this file
 // groups the runs by kind and lanes. Nothing here writes. A campaign is not stored anywhere yet.
 import { useEffect, useState } from 'react'
-import type { OpenRun, Run } from '../../server/runs.ts'
+import type { Count, OpenRun, Run } from '../../server/runs.ts'
+import { laneOf } from '../../server/lanes.ts'
 import { shortDate } from '../components/format.ts'
 import { maskEmail, plainLines } from './holds.ts'
 import type { Contact } from './outreach.ts'
+import { repliedCount } from './retro.ts'
+import type { Card } from './types.ts'
 
 export type { OpenRun, Run }
 export type RunsData = { runs: Run[]; open: OpenRun | null; cooldownUntil: string | null }
-export type CampaignKey = 'full' | 'naukri' | 'hirist' | 'remote_boards' | 'linkedin-ea' | 'linkedin-ex' | 'roles' | 'posts'
+export type CampaignKey = 'naukri' | 'naukri_search' | 'hirist' | 'uplers' | 'remote_boards' | 'linkedin-ea' | 'linkedin-ex' | 'roles' | 'posts'
 
 export interface Campaign {
   key: CampaignKey
@@ -22,9 +25,10 @@ export interface Campaign {
 }
 
 export const CAMPAIGNS: readonly Campaign[] = [
-  { key: 'full', title: 'Full hunt', blurb: 'Every live lane', lanes: 'Naukri, Hirist, Remote boards, LinkedIn Easy Apply and LinkedIn external', command: '/hunt', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: false, people: false },
   { key: 'naukri', title: 'Naukri invites', blurb: 'Recruiter invites from the Naukri inbox, answered whatever the score', lanes: 'Naukri', command: '/hunt --naukri', caps: [], linkedin: false, people: false },
+  { key: 'naukri_search', title: 'Naukri search', blurb: 'Roles found by search on Naukri, applied with Quick apply', lanes: 'Naukri search', command: '/hunt --naukri-search', caps: [], linkedin: false, people: false },
   { key: 'hirist', title: 'Hirist', blurb: 'Roles found by search on Hirist, applied with its one-click Apply', lanes: 'Hirist', command: '/hunt --hirist', caps: [], linkedin: false, people: false },
+  { key: 'uplers', title: 'Uplers', blurb: 'Roles found by search on Uplers, applied with Apply Now', lanes: 'Uplers', command: '/hunt --uplers', caps: [], linkedin: false, people: false },
   { key: 'remote_boards', title: 'Remote boards', blurb: 'Remote roles from four public board feeds, any country, any time zone', lanes: 'Remote OK, Himalayas, Remotive and We Work Remotely', command: '/hunt --remote-boards', caps: ['max_rows_per_run', 'posted_within_days'], linkedin: false, people: false },
   { key: 'linkedin-ea', title: 'LinkedIn Easy Apply', blurb: 'Roles that apply inside LinkedIn', lanes: 'LinkedIn Easy Apply', command: '/hunt --linkedin-ea', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: true, people: false },
   { key: 'linkedin-ex', title: 'LinkedIn external', blurb: 'Roles that apply on the company form', lanes: 'LinkedIn external', command: '/hunt --linkedin-ex', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: true, people: false },
@@ -32,14 +36,13 @@ export const CAMPAIGNS: readonly Campaign[] = [
   { key: 'posts', title: 'Hiring posts', blurb: 'Outreach, within the prospect caps', lanes: 'LinkedIn hiring posts', command: '/outreach --posts', caps: ['invites_per_day', 'invites_per_week', 'max_pending_invites', 'inmail_per_month', 'withdraw_after_days'], linkedin: true, people: true },
 ]
 
-// A run belongs to the campaign its kind and lanes name. A hunt that swept two or more lanes is the Full hunt, and one that swept a
-// single lane is that lane's campaign. A hunt that swept none worked single held roles for /retro or the dashboard, and an
-// outreach run that worked neither `roles` nor `posts` only answered the inbox. Neither belongs to a campaign.
-function campaignOf(r: Run): CampaignKey | null {
-  if (r.kind === 'outreach') return r.lanes[0] === 'roles' || r.lanes[0] === 'posts' ? r.lanes[0] : null
-  if (r.lanes.length >= 2) return 'full'
-  const only = r.lanes[0]
-  return only === 'naukri' || only === 'hirist' || only === 'remote_boards' || only === 'linkedin-ea' || only === 'linkedin-ex' ? only : null
+// A run belongs to a campaign when it touched that channel. An outreach run belongs to the lane it worked. A hunt belongs to every channel
+// its rows came through or its lanes swept, so a full hunt shows in each application campaign and a single-role run shows in its row's one.
+const belongs = (r: Run, key: CampaignKey): boolean => (r.kind === 'outreach' ? r.lanes[0] === key : key in (r.by ?? {}) || r.lanes.includes(key))
+
+// What a run did in one campaign: a person campaign takes the whole run, an application campaign only its own channel's rows.
+export function countOf(r: Run, c: Campaign): Count {
+  return c.people ? { found: r.found, applied: r.applied, held: r.held } : r.by?.[c.key] ?? { found: 0, applied: 0, held: 0 } // a server started before this change sends no `by`
 }
 
 export type Status = 'Ready' | 'Running' | 'Paused'
@@ -53,7 +56,9 @@ export interface Stat {
   applied: number
   replies: number
   held: number
-  days: number[]         // runs started on each of the last 14 days, oldest first
+  days: number[]         // people campaigns: runs started on each of the last 14 days. Application campaigns: applications on each day. Oldest first
+  cards: Card[]          // the campaign's roles, all time; empty for people campaigns
+  people: Contact[]      // the campaign's contacts, all time; empty for application campaigns. Found, applied, replies and held count from these
 }
 
 const DAY = 86_400_000
@@ -69,20 +74,28 @@ export function ago(iso: string, now = Date.now()): string {
   return min < 1440 ? `${Math.round(min / 60)} h ago` : `${Math.round(min / 1440)} d ago`
 }
 
-export function stats(d: RunsData, now = Date.now()): Stat[] {
+export function stats(d: RunsData, cards: readonly Card[], contacts: readonly Contact[], now = Date.now()): Stat[] {
   const from = ymd(new Date(now - 13 * DAY))
   return CAMPAIGNS.map((campaign) => {
-    const runs = d.runs.filter((r) => campaignOf(r) === campaign.key)
+    const runs = d.runs.filter((r) => belongs(r, campaign.key))
     const recent = runs.filter((r) => ymd(new Date(r.started)) >= from)
-    const sum = (f: (r: Run) => number): number => recent.reduce((n, r) => n + f(r), 0)
+    // shortcut: a contact row carries only its last date, so a reply is dated by the row's last change; use replied_date if Contact ever carries it
+    const who = campaign.people ? contactsOf(contacts, { campaign, runs }, []) : []
+    const peopleStats = { found: who.filter((c) => c.date >= from).length, applied: who.filter((c) => c.contacted && c.date >= from).length,
+      replies: who.filter((c) => c.replied && c.date >= from).length, held: who.filter((c) => c.wait === 'you').length }
     const running = d.open !== null && runs.some((r) => r.name === d.open?.name)
     const paused = campaign.linkedin && d.cooldownUntil !== null && !running
     const days = Array.from({ length: 14 }, (_, i) => { const day = ymd(new Date(now - (13 - i) * DAY)); return recent.filter((r) => ymd(new Date(r.started)) === day).length })
+    const mine = campaign.people ? [] : cards.filter((c) => laneOf(c.source, c.channel) === campaign.key)
+    const appliedOn = (day: string): number => mine.filter((c) => c.column === 'applied' && c.appliedDate.slice(0, 10) === day).length
+    const roleDays = Array.from({ length: 14 }, (_, i) => appliedOn(ymd(new Date(now - (13 - i) * DAY))))
+    const roleStats = { found: mine.filter((c) => c.dateFound.slice(0, 10) >= from).length, applied: mine.filter((c) => c.column === 'applied' && c.appliedDate.slice(0, 10) >= from).length,
+      replies: repliedCount(mine, from), held: mine.filter((c) => c.column === 'held' || c.column === 'account').length }
     return {
-      campaign, runs, last: runs[0] ?? null, days,
+      campaign, runs, last: runs[0] ?? null, days: campaign.people ? days : roleDays, cards: mine, people: who,
       status: running ? 'Running' : paused ? 'Paused' : 'Ready',
       reason: running ? `Started ${ago(d.open?.started ?? '', now)}` : paused ? `LinkedIn security check, until ${timeOf(d.cooldownUntil ?? '')}` : runs.length === 0 ? 'Never run' : campaign.blurb,
-      found: sum((r) => r.found), applied: sum((r) => r.applied), replies: sum((r) => r.replies), held: sum((r) => r.held),
+      ...(campaign.people ? peopleStats : roleStats),
     }
   })
 }
@@ -100,8 +113,8 @@ export function claudeCard(d: RunsData | null): ClaudeCard {
   if (!d) return { title: 'Claude', lines: ['Checking runs'], open: false }
   const o = d.open
   if (o) {
-    const title = o.kind === 'hunt' ? 'Hunt running' : o.kind === 'outreach' ? 'Outreach running' : 'Retro open'
-    return { title, lines: [plain(o.last, 40), `Updated ${ago(o.updated)}`].filter(Boolean), open: true }
+    const title = o.kind === 'hunt' ? 'Hunt running' : o.kind === 'outreach' ? 'Outreach running' : o.paused ? 'Retro paused' : 'Retro open'
+    return { title, lines: [plain(o.last, 40), `Updated ${ago(o.updated)}`].filter(Boolean), open: !o.paused }
   }
   const hunt = d.runs.find((r) => r.kind === 'hunt' && r.lanes.length > 0)
   const lines = [hunt ? `Last hunt ${dayOf(hunt.started)}, ${timeOf(hunt.started)}` : 'No hunt yet']
@@ -135,7 +148,7 @@ const squash = (t: string): string => t.toLowerCase().replace(/\s+/gu, ' ').trim
 
 // The people a campaign wrote to. Role contacts owns the rows that carry a role id. Hiring posts owns the other rows its runs wrote and every
 // row that came from a post, because a /retro reply overwrites the row's session. A role campaign matches by company.
-export function contactsOf(contacts: readonly Contact[], s: Stat, companies: readonly string[]): Contact[] {
+export function contactsOf(contacts: readonly Contact[], s: Pick<Stat, 'campaign' | 'runs'>, companies: readonly string[]): Contact[] {
   if (s.campaign.key === 'roles') return contacts.filter((c) => c.fromRole)
   if (s.campaign.people) {
     const names = new Set(s.runs.map((r) => r.name))

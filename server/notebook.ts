@@ -10,7 +10,7 @@ const STORE = notebookPath('notebook.json')
 const COLLECTIONS = notebookPath('collections')
 const APP = 'http://localhost:7002/'
 // Kept in step with LEARN_LINK in src/reading/router.ts.
-const LEARN_LINK = /^\/learn(?:\/[\w-]+)*(?:\?q=[\w-]+|#[\w-]+)?$/u
+const LEARN_LINK = /^\/(?:learn|projects)(?:\/[\w-]+)*(?:\?q=[\w-]+|#[\w-]+)?$/u
 
 // Where a saved item came from: the kind of block, a breadcrumb and the hash link back to it.
 export type Source = { kind: string; crumb: string; link: string }

@@ -33,13 +33,15 @@ export const RERUN_SETTLES: ReadonlySet<HoldKind> = new Set(['staffing', 'consen
 export const NO_RERUN: ReadonlySet<HoldKind> = new Set(['duplicate'])
 
 // Ledger statuses. A rerun works an unsubmitted row, and Start now is a rerun of a row no matcher has scored. A spent row is never sent again.
-export const RERUNNABLE: ReadonlySet<string> = new Set(['new', 'extracted', 'held', 'blocked_info', 'ready', 'scored'])
+export const RERUNNABLE: ReadonlySet<string> = new Set(['new', 'extracted', 'held', 'blocked_info', 'account', 'ready', 'scored'])
 export const UNREAD: ReadonlySet<string> = new Set(['new', 'extracted'])
 // A scored or ready row is part-way through a run, so its button reads Resume, not Rerun.
 export const RESUME: ReadonlySet<string> = new Set(['scored', 'ready'])
 // The statuses `ingest skip` accepts. Nothing in the engine picks up `queued`, so Drop is its only way out.
 export const OPEN: ReadonlySet<string> = new Set([...RERUNNABLE, 'queued'])
 export const HELD: ReadonlySet<string> = new Set(['held', 'blocked_info'])
+// Rows whose notes carry hold reasons: held ones, and `account` rows that wait for the candidate to make an account.
+export const WAITING: ReadonlySet<string> = new Set([...HELD, 'account'])
 export const SPENT: ReadonlySet<string> = new Set(['applied'])
 
 // A board row in one of these lanes waits for the candidate (held) or for the next hunt (blocked).
@@ -50,6 +52,7 @@ const TYPE = new RegExp(`^(${PREFIXES})(?::\\s*|(?=\\s+at\\s))`, 'u')
 // heldReasons in process/tools/session.ts joins an apply file's reasons and its question with `; `. A URL holds no
 // space, so splitting on `;` plus whitespace never cuts one.
 const SPLIT = /;\s+/u
+const HOLD_NOTE = /^(?:held|account):/u
 const BANK = /faq\.md|\bbank\b|\banswer|\bquestion|\?/iu
 
 // With no `resume:` fragment, the last fragment is the best guess at the reason.
@@ -67,10 +70,10 @@ export function holdReasons(column: string, ledgerNotes: string, boardNote: stri
     const failed = fragments(boardNote).filter((f) => f.startsWith('apply failed:')).map((f) => f.slice('apply failed:'.length).trim())
     return failed.length ? failed : boardNote.trim() ? [boardNote.trim()] : []
   }
-  // The last `held:` fragment is the current hold: an earlier one was released and held again.
-  const held = [ledgerNotes, boardNote].map((n) => fragments(n).filter((f) => f.startsWith('held:')).pop()).find(Boolean)
+  // The last `held:` or `account:` fragment is the current hold: an earlier one was released and held again.
+  const held = [ledgerNotes, boardNote].map((n) => fragments(n).filter((f) => HOLD_NOTE.test(f)).pop()).find(Boolean)
   // An older held row has no `held:` fragment, so its reasons are the fragments after its last `resume:` one.
-  const parts = held ? held.slice('held:'.length).split(SPLIT).map((r) => r.trim()).filter(Boolean) : ledgerHeld ? untagged(fragments(ledgerNotes)) : []
+  const parts = held ? held.replace(HOLD_NOTE, '').split(SPLIT).map((r) => r.trim()).filter(Boolean) : ledgerHeld ? untagged(fragments(ledgerNotes)) : []
   // The apply file's question repeats a reason, so a part that an earlier part already contains is dropped.
   const reasons = parts.filter((r, i) => !parts.slice(0, i).some((p) => p.toLowerCase().includes(r.toLowerCase())))
   // `ingest hold` writes one reason that can hold `; `, so untyped text that names no bank question continues the reason before it.

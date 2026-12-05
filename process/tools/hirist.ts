@@ -2,7 +2,7 @@
 // `sweep` is read-only. `apply` presses only with --press. It makes no model call, because Apply is one button with no form.
 // Selectors the runner does not name are guesses. Each is marked GUESS, so a first run that fails points at it.
 import { cpus, tmpdir } from 'node:os'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
 import { join } from 'node:path'
 import { chromium, type Locator, type Page } from 'playwright-core'
@@ -11,6 +11,8 @@ import { readDicts } from '../lib/csv.ts'
 import { engine } from './ea-apply.ts'
 
 const PROFILE = join(C.REPO, '.playwright/hirist')
+const OFF = join(C.REPO, '.playwright/hirist-off') // gitignored, repo level: any hunt reads it first, a finished `login` clears it
+const STATE = join(C.REPO, '.playwright/hirist-state.json') // gitignored, mode 0600: Hirist keeps its sign-in in session cookies and sessionStorage, which Chrome drops on exit
 const BASE = 'https://www.hirist.tech'
 const APPLIED = BASE + '/applied-jobs'
 const PAGES_MAX = 5 // the runner's cap per query
@@ -19,13 +21,13 @@ const LITTLE = 10 // GUESS: the runner says "when the primaries return little". 
 const BUDGET_MS = 350_000 // the parent's Bash call has 480 s, so the sweep stops reading new pages at 350 s and writes what it has
 
 // shortcut: copied from ea-apply.ts, move to a shared module when a third script needs it
-function launch(headless: boolean) {
+async function launch(headless: boolean) {
   let executablePath: string | undefined
   if (process.platform === 'darwin' && process.arch === 'x64' && cpus()[0]?.model.startsWith('Apple')) {
     executablePath = join(tmpdir(), 'hirist-chrome-arm64.sh')
     writeFileSync(executablePath, '#!/bin/sh\nexec /usr/bin/arch -arm64 "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" "$@"\n', { mode: 0o755 })
   }
-  return chromium.launchPersistentContext(PROFILE, {
+  const ctx = await chromium.launchPersistentContext(PROFILE, {
     ...(executablePath ? { executablePath } : { channel: 'chrome' }),
     headless,
     viewport: headless ? { width: 1400, height: 1000 } : null,
@@ -33,6 +35,25 @@ function launch(headless: boolean) {
     userAgent: headless ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36' : undefined,
     args: ['--disable-blink-features=AutomationControlled'],
   })
+  if (existsSync(STATE)) {
+    const st = JSON.parse(readFileSync(STATE, 'utf8')) as { cookies: Parameters<typeof ctx.addCookies>[0]; session: Record<string, string> }
+    await ctx.addCookies(st.cookies)
+    await ctx.addInitScript((kv) => { if (location.hostname === 'www.hirist.tech') for (const k in kv) if (sessionStorage.getItem(k) === null) sessionStorage.setItem(k, kv[k]) }, st.session)
+  }
+  return ctx
+}
+
+// Saves the sign-in only when sessionStorage holds a userId, so a signed-out snapshot never overwrites a good one.
+async function saveSession(ctx: Awaited<ReturnType<typeof launch>>): Promise<boolean> {
+  try {
+    const pg = ctx.pages().find((p) => new URL(p.url() || 'about:blank').hostname === 'www.hirist.tech')
+    if (!pg) return false
+    const session = JSON.parse(await pg.evaluate(() => JSON.stringify(sessionStorage))) as Record<string, string>
+    if (!session.userId) return false // seen 26 Nov: a signed-in page holds userId, and no Token key
+    writeFileSync(STATE, JSON.stringify({ cookies: (await ctx.storageState()).cookies, session }), { mode: 0o600 })
+    chmodSync(STATE, 0o600)
+    return true
+  } catch { return false }
 }
 
 type Res = {
@@ -103,9 +124,27 @@ async function login(): Promise<number> {
   const page = ctx.pages()[0] ?? (await ctx.newPage())
   await page.goto(BASE + '/login') // GUESS: the login path
   console.log('Sign in in the Chrome window, then close the window. Waiting up to 10 minutes.')
+  let saved = false
+  let seen = ''
+  const save = async () => {
+    saved = (await saveSession(ctx)) || saved
+    // names only, never values: shows where Hirist keeps its sign-in
+    try {
+      const where = await Promise.all(ctx.pages().map(async (p) => `${new URL(p.url() || 'about:blank').hostname || p.url()} [${await p.evaluate(() => Object.keys(sessionStorage).join(' ')).catch(() => '?')}]`))
+      const now = where.join(', ') + (saved ? ' saved' : '')
+      if (now !== seen) { seen = now; console.log('seen:', now) }
+    } catch { /* page closing */ }
+  }
+  const tick = setInterval(save, 3000)
+  // on a Mac, closing the last window leaves Chrome running, so the login ends itself when no tab is left
+  const onClose = async () => { await save(); if (ctx.pages().length === 0) await ctx.close().catch(() => {}) }
+  ctx.on('page', (p) => p.on('close', onClose))
+  page.on('close', onClose)
   const closed = await settle(new Promise<void>((r) => ctx.on('close', () => r())), 600_000)
+  clearInterval(tick)
   if (closed === 'PENDING') await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))])
-  console.log(closed === 'PENDING' ? 'Timed out. The window was closed.' : 'Window closed. Run apply without --press to check the session.')
+  if (saved) rmSync(OFF, { force: true })
+  console.log(closed === 'PENDING' ? 'Timed out. The window was closed.' : 'Window closed.', saved ? 'Sign-in saved. Run apply without --press to check the session.' : 'No signed-in session was saved, so run login again.')
   return closed === 'PENDING' ? 1 : 0
 }
 
@@ -254,7 +293,7 @@ async function sweep(out: string, jdDir = out): Promise<number> {
   const conf = C.cfg()
   const ctx = await launch(true)
   let closing = false
-  const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) }
+  const close = async () => { if (closing) return; closing = true; await saveSession(ctx); await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) }
   const done = (status: string, reason: string) => {
     writeFileSync(join(out, 'hirist-sweep-summary.json'), JSON.stringify({ status, reason, firing, seconds: +((Date.now() - t0) / 1000).toFixed(1), ...stats, perQuery, diag }, null, 1) + '\n')
     console.log(`${status}${reason ? ': ' + reason : ''}. cards seen ${stats.cards_seen}, spent ${stats.spent}, kept ${stats.kept}, closed ${stats.closed}, without JD ${stats.no_jd}${stats.truncated ? ', stopped at the time budget' : ''}`)
@@ -347,12 +386,18 @@ async function storedResume(p: Page): Promise<string> {
   } catch (e) { if (e instanceof Stop && walled(e.message)) throw e; return 'hirist resume: not read' }
 }
 
+// Old links redirect to reposts under a new job id. Pressing there would apply to another opening.
+function repostGuard(p: Page, row: Plan) {
+  const now = idOf(p.url().split(/[?#]/)[0])
+  if (now !== row.key) throw new Stop(`repost: link now opens job ${now ?? 'another page'}`, 'failed', { route: 'fallback' })
+}
+
 async function apply(id: string, o: { out: string; press: boolean }): Promise<Res> {
   const t0 = Date.now()
   const res: Res = { id, outcome: 'failed', applied_date: null, ledger_key: '', reasons: [], question: null, closed: false, notes: '', route: 'fallback', dry_run: !o.press, plan: '', seconds: 0 }
   const notes: string[] = []
   const row = loadPlan(id)
-  let reserved = false, pressedFrom = Infinity
+  let reserved = false, pressedFrom = Infinity, pressUnconfirmed = false
   const fin = (): Res => {
     if (reserved && res.outcome !== 'applied' && !res.reasons[0]?.startsWith('STOPPED:')) {
       if (res.reasons.length) res.reasons[0] = 'STOPPED: ' + res.reasons[0]
@@ -371,7 +416,7 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
   }
   const ctx = await launch(true)
   let closing = false
-  const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) }
+  const close = async () => { if (closing) return; closing = true; await saveSession(ctx); await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) }
   const overall = setTimeout(async () => { res.reasons.push('overall timeout'); await close(); fin(); process.exit(3) }, 300_000)
   const record = () => {
     const rec = engine('dedupe', 'record', '--source', 'hirist', '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--role-file', `my-sessions/ledger/roles/${id}.md`)
@@ -383,6 +428,7 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
     const page = ctx.pages()[0] ?? (await ctx.newPage())
     if (await listed(page, row)) throw new Stop('the role is on the applied-jobs page', 'already_applied', { route: 'script' })
     const job = await readJob(page, row.link)
+    repostGuard(page, row)
     if (job.closed) throw new Stop('posting no longer on Hirist', 'failed', { closed: true, route: 'script' })
     const text = await bodyText(page)
     if (!either(text, row.role)) throw new Stop('FOCUS COLLISION DETECTED: the page does not name the role', 'held', { route: 'script' })
@@ -391,10 +437,14 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
     // an email ask goes to the applier, which files the email finding. The address is never read into the result.
     const mailAsk = /[\w.+-]+@(?!(?:[\w-]+\.)*hirist\.(?:tech|com))[\w-]+\.\w/.test(job.jd) && /\b(mail|send|share|forward|write)\b[^.\n]{0,60}\b(resume|cv|profile|details)\b|\b(resume|cv|profile|details)\b[^.\n]{0,60}\b(mail|send|share|forward)\b/i.test(job.jd)
     res.plan = 'apply'; res.route = 'script'
-    notes.push(await storedResume(page), `Hirist sent its stored resume, not the ${row.variant || 'default'} variant`)
+    const stored = await storedResume(page)
+    // a signed-out profile never reads its stored resume: stop before any reserve or press
+    if (o.press && stored === 'hirist resume: not read') { wallSeen = 'signedout'; throw new Stop('SIGNED OUT: the stored resume could not be read') }
+    notes.push(stored, `Hirist sent its stored resume, not the ${row.variant || 'default'} variant`)
     if (!o.press) { res.outcome = 'stopped_before_submit'; notes.unshift('would press Apply'); if (mailAsk) notes.push('JD asks for an email'); return res }
     if (mailAsk) throw new Stop('the JD asks for an email: the applier files the email finding', 'held', { route: 'fallback' })
     await go(page, row.link)
+    repostGuard(page, row)
     const apply1 = page.getByRole('button', { name: /^apply( now)?$/i }).first()
     const rsv = engine('dedupe', 'reserve', '--id', id, '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--source', 'hirist')
     if (rsv.code !== 0) throw new Stop(rsv.code === 2 ? 'STOPPED: opening already reserved or spent' : `STOPPED: dedupe reserve exited ${rsv.code}`, 'held')
@@ -414,6 +464,7 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
   } catch (e) {
     const s = e instanceof Stop ? e : new Stop('ERROR: ' + (e as Error).message.split('\n')[0])
     Object.assign(res, { outcome: s.outcome, route: 'fallback' }, s.extra)
+    if (pressedFrom !== Infinity && clicks > pressedFrom) pressUnconfirmed = true
     if (!s.extra.reasons) res.reasons.push(s.message)
     // runner step 6: reload the applied-jobs page. A listed role was sent, so record it. An unlisted one is unreserved.
     if (reserved && !wallSeen) {
@@ -430,6 +481,7 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
     clearTimeout(overall)
     try { await close() } finally {
       if (wallSeen && !res.reasons.some((r) => /SECURITY STOP|SIGNED OUT/.test(r)) && res.outcome !== 'applied') res.reasons.push(wallSeen === 'security' ? 'SECURITY STOP: seen during clean-up' : 'SIGNED OUT during clean-up')
+      if (pressUnconfirmed && res.outcome !== 'applied') writeFileSync(OFF, 'a Hirist press was not confirmed, so the script is off until: node process/tools/hirist.ts login\n')
       fin()
     }
   }
@@ -486,7 +538,7 @@ async function hunt(id: string, S: string, line: string): Promise<number> {
   const out = (s: string) => console.log(s)
   const s0 = eng('session', 'started', 'a-' + id)
   if (s0.code !== 0) { out(`HR-RESULT fallback ${id} session started failed: ${first(s0.out)}`); return 0 }
-  const dir = join(S, '.hr'), off = join(dir, 'script-off')
+  const dir = join(S, '.hr'), off = OFF
   mkdirSync(dir, { recursive: true })
   if (existsSync(off)) { const why = first(readFileSync(off, 'utf8')); out(`HR-RESULT fallback ${id} ${why}`); out(`HR-OFF ${why}`); return 0 }
   const lrow = readDicts(readFileSync(C.PROSPECTS, 'utf8')).rows.find((x) => x['id'] === id)

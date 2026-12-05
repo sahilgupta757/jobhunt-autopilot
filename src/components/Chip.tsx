@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { CircleCheck, CircleDashed, CircleX, Plus, TriangleExclamationPoint, type LucideIcon } from 'lucide-react'
+import { CircleCheck, CircleDashed, CircleX, Plus, TriangleExclamationPoint, UserPlus, type LucideIcon } from 'lucide-react'
 import { label, toneOf, type Tone } from './format.ts'
 
 // The small cells every table and card shares: tags, state labels, the fit bar, avatars and tiles.
@@ -36,7 +36,7 @@ export function SegTag({ tone, children, title }: { tone: Tone; children: ReactN
 }
 
 // One icon per board column. A ledger status outside the five falls back to the dashed circle.
-const STATE_ICON: Record<string, LucideIcon> = { new: Plus, processing: CircleDashed, held: TriangleExclamationPoint, blocked: TriangleExclamationPoint, applied: CircleCheck, dropped: CircleX }
+const STATE_ICON: Record<string, LucideIcon> = { new: Plus, processing: CircleDashed, held: TriangleExclamationPoint, account: UserPlus, blocked: TriangleExclamationPoint, applied: CircleCheck, dropped: CircleX }
 
 // The state label: caps in the status tone after an icon. The source text stays in sentence case; CSS sets the caps.
 export function StateLabel({ value, tone, icon, title, children }: { value?: string; tone?: Tone; icon?: LucideIcon; title?: string; children?: ReactNode }) {

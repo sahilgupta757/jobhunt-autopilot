@@ -9,11 +9,11 @@ import { homedir } from 'node:os'
 import { parse } from 'smol-toml'
 import { byKey, pyFloat, pyJson, pyStr, strftime, TZ_OFFSET_MIN } from './lib/py.ts'
 import { SESSION_PARTS } from './lib/sessionName.ts'
-import { HELD_STATUSES, LANES, LEGACY_LANES, STATUSES } from './lib/vocab.ts'
+import { HELD_STATUSES, LANES, LEGACY_LANES, STATUSES, WAITING_STATUSES } from './lib/vocab.ts'
 import * as profiles from './tools/profiles.ts'
 import { Exit, type Out } from './tools/io.ts'
 
-export { HELD_STATUSES, LANES, LEGACY_LANES, STATUSES }
+export { HELD_STATUSES, LANES, LEGACY_LANES, STATUSES, WAITING_STATUSES }
 
 export const local = profiles.local   // re-export: process/local.json, then env JOBHUNT_<KEY>
 
@@ -152,9 +152,16 @@ export function isStaleRun(dir: string): boolean {
 }
 
 // The run folders of these kinds that are open and not stale. `phase: closed` is the closed test, as in server/held.ts.
+// A /retro sitting at `phase: paused` (outreach pause) is not live either, so a hunt may run while it waits.
 export function liveRuns(kinds: readonly string[]): string[] {
   return kinds.flatMap((kind) => sessionFolders(null, kind))
-    .filter((d) => !isStaleRun(d) && !/^phase:\s*closed\s*$/mu.test(readFileSync(pj(d, 'notes.md'), 'utf8')))
+    .filter((d) => !isStaleRun(d) && !/^phase:\s*(?:closed|paused)\s*$/mu.test(readFileSync(pj(d, 'notes.md'), 'utf8')))
+}
+
+// The run folders of these kinds at `phase: paused`, oldest first. A paused run never goes stale.
+export function pausedRuns(kinds: readonly string[]): string[] {
+  return kinds.flatMap((kind) => sessionFolders(null, kind, null, true))
+    .filter((d) => /^phase:\s*paused\s*$/mu.test(readFileSync(pj(d, 'notes.md'), 'utf8')))
 }
 
 // The profile folder (my-profile/), or exit 2 saying it is missing.
@@ -197,6 +204,14 @@ export const SCHEMA: readonly (readonly [string, string, Kind])[] = [
   ['linkedin', 'top_choice_per_month', 'int'],
   ['linkedin', 'top_choice_min_match', 'int'],
   ['linkedin', 'resume_url', 'str'],
+  // LinkedIn budget keys in [prospect]. Optional with these defaults, so an older profile loads. stated 2026-11-27
+  ['prospect', 'searches_per_hour', 'int'],
+  ['prospect', 'messages_per_day', 'int'],
+  ['prospect', 'profile_views_per_day', 'int'],
+  ['prospect', 'job_views_per_day', 'int'],
+  ['prospect', 'linkedin_run_times', 'strs'],
+  ['prospect', 'guest_backoff_hours', 'num'],
+  ['prospect', 'search_pause_hours', 'int'],
   ['budgets', 'extract', 'int'],
   ['budgets', 'triage', 'int'],
   ['budgets', 'apply', 'int'],
@@ -206,13 +221,14 @@ export const SCHEMA: readonly (readonly [string, string, Kind])[] = [
   ['budgets', 'held_max_age_days', 'int'],
   ['budgets', 'live_run_stale_hours', 'int'],
   ['budgets', 'ours_review_days', 'int'],
-  ['budgets', 'naukri_refresh_days', 'int'],
+  ['budgets', 'naukri_refresh_hours', 'int'],
   ['budgets', 'waas_messages', 'int'],
   ['scores', 'match_floor', 'int'],
   ['scores', 'semantic_floor', 'int'],
   ['scores', 'semantic_proceed', 'int'],
   ['scores', 'semantic_middle_min_match', 'int'],
   ['scores', 'ea_match_floor', 'int'],
+  ['scores', 'ns_match_floor', 'int'],
   ['scores', 'waas_send_match_min', 'int'],
   ['scores', 'collapse_fd', 'int'],
   ['scores', 'collapse_ai', 'int'],
@@ -275,6 +291,10 @@ function fail(msg: string): never {
 type Data = Record<string, Record<string, unknown>>
 let loadMemo: Data | undefined
 
+// The LinkedIn runs of a day, IST: the seven Easy Apply slots and the 08:00 full hunt. li-harvest divides the day's job views among those left. stated 2026-12-01
+const RUN_TIMES_DEFAULT = ['02:00', '05:00', '08:00', '11:00', '14:00', '17:00', '20:00', '23:00']
+const PROSPECT_DEFAULTS: Record<string, number> = { searches_per_hour: 10, messages_per_day: 20, profile_views_per_day: 40, job_views_per_day: 250, guest_backoff_hours: 2.5, search_pause_hours: 48 }
+
 // The parsed inputs.toml, validated against SCHEMA. Exits 2 naming the first bad key.
 export function load(): Data {
   if (loadMemo) return loadMemo
@@ -298,6 +318,7 @@ export function load(): Data {
   for (const [section, key, kind] of SCHEMA) {
     if (section === 'deal_breakers' && !isDict(data[section])) data[section] = {}   // optional, so an older profile loads
     const table = data[section]
+    if (section === 'prospect') { if (isDict(table) && !Object.hasOwn(table, key)) table[key] = key === 'linkedin_run_times' ? [...RUN_TIMES_DEFAULT] : PROSPECT_DEFAULTS[key]; if (!isDict(table)) continue }   // the section is optional too: prospectInputs checks it
     if (!isDict(table)) fail(`missing section [${section}] (needed for key ${section}.${key})`)
     if (!Object.hasOwn(table, key) && section === 'search' && key === 'blocked_companies') table[key] = []   // optional, so an older profile loads
     if (!Object.hasOwn(table, key) && section === 'deal_breakers') table[key] = []   // optional, an empty list means no deal-breaker of that kind
@@ -334,6 +355,13 @@ export interface Config {
   readonly top_choice_per_month: number
   readonly top_choice_min_match: number
   readonly resume_url: string
+  readonly searches_per_hour: number
+  readonly messages_per_day: number
+  readonly profile_views_per_day: number
+  readonly job_views_per_day: number
+  readonly linkedin_run_times: readonly string[]
+  readonly guest_backoff_hours: number
+  readonly search_pause_hours: number
   readonly budgets: Record<string, number>
   readonly easy_apply_share: number
   readonly external_min: number
@@ -341,13 +369,14 @@ export interface Config {
   readonly held_max_age_days: number
   readonly live_run_stale_hours: number
   readonly ours_review_days: number
-  readonly naukri_refresh_days: number
+  readonly naukri_refresh_hours: number
   readonly waas_messages: number
   readonly match_floor: number
   readonly semantic_floor: number
   readonly semantic_proceed: number
   readonly semantic_middle_min_match: number
   readonly ea_match_floor: number
+  readonly ns_match_floor: number
   readonly waas_send_match_min: number
   readonly collapse: Record<string, number>
   readonly junior_max_years: number
@@ -390,6 +419,13 @@ export function cfg(): Config {
     top_choice_per_month: li.top_choice_per_month,
     top_choice_min_match: li.top_choice_min_match,
     resume_url: li.resume_url,
+    searches_per_hour: ((d['prospect'] as Record<string, number> | undefined)?.searches_per_hour ?? PROSPECT_DEFAULTS.searches_per_hour),
+    messages_per_day: ((d['prospect'] as Record<string, number> | undefined)?.messages_per_day ?? PROSPECT_DEFAULTS.messages_per_day),
+    profile_views_per_day: ((d['prospect'] as Record<string, number> | undefined)?.profile_views_per_day ?? PROSPECT_DEFAULTS.profile_views_per_day),
+    job_views_per_day: ((d['prospect'] as Record<string, number> | undefined)?.job_views_per_day ?? PROSPECT_DEFAULTS.job_views_per_day),
+    linkedin_run_times: ((d['prospect'] as Record<string, string[]> | undefined)?.linkedin_run_times ?? RUN_TIMES_DEFAULT),
+    guest_backoff_hours: ((d['prospect'] as Record<string, number> | undefined)?.guest_backoff_hours ?? PROSPECT_DEFAULTS.guest_backoff_hours),
+    search_pause_hours: ((d['prospect'] as Record<string, number> | undefined)?.search_pause_hours ?? PROSPECT_DEFAULTS.search_pause_hours),
     budgets: { extract: b.extract, triage: b.triage, apply: b.apply },
     easy_apply_share: Number(b.easy_apply_share),
     external_min: b.external_min,
@@ -397,13 +433,14 @@ export function cfg(): Config {
     held_max_age_days: b.held_max_age_days,
     live_run_stale_hours: b.live_run_stale_hours,
     ours_review_days: b.ours_review_days,
-    naukri_refresh_days: b.naukri_refresh_days,
+    naukri_refresh_hours: b.naukri_refresh_hours,
     waas_messages: b.waas_messages,
     match_floor: sc.match_floor,
     semantic_floor: sc.semantic_floor,
     semantic_proceed: sc.semantic_proceed,
     semantic_middle_min_match: sc.semantic_middle_min_match,
     ea_match_floor: sc.ea_match_floor,
+    ns_match_floor: sc.ns_match_floor,
     waas_send_match_min: sc.waas_send_match_min,
     collapse: { fd: sc.collapse_fd, ai: sc.collapse_ai, level: sc.collapse_level, stack: sc.collapse_stack },
     junior_max_years: sc.junior_max_years,
@@ -425,6 +462,7 @@ export const IST = TZ
 // `held` is a row the applier did not submit because the form was not clean; /retro settles it.
 // `blocked_info` is the older name for the same thing. One row may still carry it, and /retro treats
 // it as `held`. Nothing new is written with it.
+// `account` is a row stopped at an account wall. It is open and waits for the candidate to make the account.
 export const SPENT: ReadonlySet<string> = new Set(['applied'])    // an opening that has been used
 export const CLOSED: ReadonlySet<string> = new Set(['dropped', 'skipped'])     // out of the running, may have no channel
 // Which statuses each stage picks up, and which closed statuses a candidate override re-enters.
@@ -438,11 +476,11 @@ export const OVERRIDE_REENTRY: Record<string, ReadonlySet<string>> = {
 // `source` is where the role was found. `channel` is how it gets applied to. A source is live when its
 // lane is in search.live_sources and process/runners/ holds that lane's runner file. `gmail` and the
 // `outreach` channel are legacy values that old rows still carry. No step writes them now.
-export const SOURCES: ReadonlySet<string> = new Set(['linkedin', 'waas', 'naukri', 'hirist', 'remote_boards', 'gmail', 'career_page', 'wellfound', 'simplify', 'referral'])
+export const SOURCES: ReadonlySet<string> = new Set(['linkedin', 'waas', 'naukri', 'naukri_search', 'hirist', 'uplers', 'remote_boards', 'gmail', 'career_page', 'wellfound', 'simplify', 'referral'])
 export const CHANNELS: ReadonlySet<string> = new Set(['easy_apply', 'external_ats', 'waas_message', 'outreach', 'direct', 'unknown'])
 // Row id prefix per source, as in 2026-09-17-LI-002. Older outreach rows used OUTREACH_PREFIX.
 export const PREFIX: Record<string, string> = {
-  linkedin: 'LI', waas: 'WA', gmail: 'GM', naukri: 'NK', hirist: 'HR', remote_boards: 'RB', career_page: 'CP', wellfound: 'WF', simplify: 'SI', referral: 'RF',
+  linkedin: 'LI', waas: 'WA', gmail: 'GM', naukri: 'NK', naukri_search: 'NS', hirist: 'HR', uplers: 'UP', remote_boards: 'RB', career_page: 'CP', wellfound: 'WF', simplify: 'SI', referral: 'RF',
 }
 export const OUTREACH_PREFIX = 'OR'
 
@@ -458,8 +496,8 @@ const inviteFirst = (lanes: readonly string[]): string[] => [...lanes].sort((a, 
 // live_sources; a source new to the engine also needs its name, prefix and runner file here.
 // The keys are lanes: a split source has one runner per lane and none of its own.
 export const RUNNER_FILE: Record<string, string> = {
-  'linkedin-ea': 'linkedin-ea.md', 'linkedin-ex': 'linkedin-ex.md', waas: 'workatastartup.md', naukri: 'naukri.md',
-  hirist: 'hirist.md', remote_boards: 'remote-boards.md', simplify: 'simplify.md', career_page: 'company-sites.md',
+  'linkedin-ea': 'linkedin-ea.md', 'linkedin-ex': 'linkedin-ex.md', waas: 'workatastartup.md', naukri: 'naukri.md', naukri_search: 'naukri-search.md',
+  hirist: 'hirist.md', uplers: 'uplers.md', remote_boards: 'remote-boards.md', simplify: 'simplify.md', career_page: 'company-sites.md',
 }
 
 // A lane is what search.live_sources and a /hunt flag name. A split source's easy_apply rows are in its
@@ -529,7 +567,7 @@ export const OWNER_TAGS: Record<string, string> = { matching: 'm', tailoring: 't
 export const LEGACY_SENDING_TAG = 'x'
 export const LANE_FOR_STATUS: Record<string, string> = {
   new: 'swept', extracted: 'swept', scored: 'matched', ready: 'matched', queued: 'matched',
-  applied: 'sent', held: 'held', blocked_info: 'held',
+  applied: 'sent', held: 'held', blocked_info: 'held', account: 'held',
 }
 // A hunt is running until it closes. Older sessions used three more phases; validate accepts them
 // only on a closed session's history, never as the current phase of an open one.

@@ -8,6 +8,7 @@ import { basename, join, resolve } from 'node:path'
 import { chromium, type Locator, type Page } from 'playwright-core'
 import * as C from '../constants.ts'
 import { engine, linkedinClear } from './ea-apply.ts'
+import { lastRetroStart } from './findings.ts'
 
 const PROFILE = join(C.REPO, '.playwright/linkedin')
 const BASE = 'https://www.linkedin.com'
@@ -16,7 +17,7 @@ const TEXT_MAX = 3000 // at the typing pace below, 3000 characters take about 12
 const THREADS_MAX = 40
 
 // shortcut: copied from ea-apply.ts, move to a shared module when a fourth script needs it
-function launch(headless: boolean) {
+export function launch(headless: boolean) {
   let executablePath: string | undefined
   if (process.platform === 'darwin' && process.arch === 'x64' && cpus()[0]?.model.startsWith('Apple')) {
     executablePath = join(tmpdir(), 'li-msg-chrome-arm64.sh')
@@ -33,7 +34,7 @@ function launch(headless: boolean) {
 }
 
 // Chrome keeps SingletonLock in the profile folder as a link to `<host>-<pid>`. A live pid means ea-apply (or another script) holds the profile.
-function profileBusy(): boolean {
+export function profileBusy(): boolean {
   try {
     const pid = Number(/-(\d+)$/u.exec(readlinkSync(join(PROFILE, 'SingletonLock')))?.[1])
     if (!pid) return false
@@ -44,7 +45,7 @@ function profileBusy(): boolean {
 
 // kind: fallback means nothing was clicked that could send, so the messenger may take the item. stopped means a Send click went
 // out and the result is unconfirmed, so nothing may send it again.
-type Kind = 'fallback' | 'security' | 'signedout' | 'stopped'
+type Kind = 'fallback' | 'security' | 'signedout' | 'stopped' | 'invitelimit'
 class Stop extends Error {
   kind: Kind
   constructor(msg: string, kind: Kind = 'fallback') { super(msg); this.kind = kind }
@@ -90,6 +91,14 @@ async function press(page: Page, el: Locator) {
   await checkWall(page)
 }
 
+// LinkedIn's weekly invitation limit. The "Add a note?" dialog is a normal step, and its "unlimited notes with Premium" line is no limit,
+// so only clear limit wording matches and "unlimited" never does. stated 2026-11-27
+export const INVITE_LIMIT_RE = /invitation limit|weekly (invitation )?limit|reached the weekly|(?<![a-z])limit(?!ed)\b.{0,40}invitations|too many.{0,40}invitations|invitations.{0,40}(?<![a-z])limit\b(?!ed)/i
+async function checkLimit(p: Page) {
+  const text = [...(await p.getByRole('dialog').allInnerTexts().catch(() => [])), ...(await p.locator('[role=alert], .artdeco-toast-item').allInnerTexts().catch(() => []))].join(' ').replace(/\s+/gu, ' ')
+  if (INVITE_LIMIT_RE.test(text)) throw new Stop('INVITE LIMIT: ' + text.slice(0, 300), 'invitelimit')
+}
+
 // What a selector that found nothing looked like, so the next edit has something to go on. Message bodies are cut to 150 characters.
 async function missSample(page: Page, diag: string[], what: string) {
   if (diag.length >= 3) return
@@ -128,7 +137,7 @@ async function clearBox(page: Page, box: Locator) {
 
 // ---- the item ------------------------------------------------------------------------------------------------------
 type Sent = { n: number; thread_id: string; vanity: string; post_url: string; role_id?: string; channel: string; subject?: string; name: string; company: string; to?: string; attach?: string; text_file: string }
-type Outcome = 'sent' | 'dry' | 'fallback' | 'security' | 'stopped'
+type Outcome = 'sent' | 'dry' | 'fallback' | 'security' | 'stopped' | 'invite-limit'
 type Result = {
   item: string; n: number; run: string; channel: string; outcome: Outcome; route: 'script' | 'fallback'; reason: string; dry_run: boolean
   thread_id: string; chars: number; attach: string; pressed: boolean; confirmed: boolean; recorded: boolean; seconds: number; at: string
@@ -158,7 +167,7 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   let overall: ReturnType<typeof setTimeout> | undefined
   const fin = (): number => {
     clearTimeout(overall)
-    if (res.pressed && res.outcome !== 'sent') res.outcome = 'stopped' // after a click that can send, nothing else is true
+    if (res.pressed && res.outcome !== 'sent' && res.outcome !== 'invite-limit') res.outcome = 'stopped' // after a click that can send, nothing else is true
     res.seconds = +((Date.now() - t0) / 1000).toFixed(1); res.at = new Date().toISOString()
     res.route = res.outcome === 'fallback' ? 'fallback' : 'script'
     try { mkdirSync(join(dir, 'send'), { recursive: true }); writeFileSync(resPath, JSON.stringify(res, null, 1) + '\n') } catch (e) { console.error('result not written: ' + (e as Error).message) }
@@ -171,12 +180,14 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   // After a click that can send, every ending is sent or stopped. A wall keeps its exit code and its cooldown.
   const wrap = (s: Stop) => {
     if (s.kind === 'security') secReason = s.message
+    if (s.kind === 'invitelimit') { res.outcome = 'invite-limit'; res.reason = s.message; exit = 6; return }
     if (res.pressed) { res.outcome = 'stopped'; res.reason = `STOPPED: a click that can send went out, then ${s.message}` }
     else { res.outcome = s.kind === 'signedout' ? 'fallback' : s.kind; res.reason = s.message }
     exit = s.kind === 'security' ? 4 : s.kind === 'signedout' ? 5 : 0
   }
   // The cooldown for a wall, and a finding for /retro for a stopped item or one sent and not recorded.
   const after = () => {
+    if (res.outcome === 'invite-limit') { const s = engine('--session', R, 'outreach', 'invite-limit', '--reason', res.reason); if (s.code !== 0) console.error('outreach invite-limit failed: ' + first(s.out)) }
     if (secReason) { const s = engine('--session', R, 'outreach', 'stop', '--reason', secReason); if (s.code !== 0) console.error('outreach stop failed: ' + first(s.out)) }
     if (res.outcome !== 'stopped' && !res.reason.startsWith('SENT, NOT RECORDED')) return
     const f = engine('--session', R, 'finding', 'add', '--json', JSON.stringify({ kind: 'blocked', stage: /-(\w+)$/u.exec(basename(R))?.[1] ?? 'retro', id: `lm-${n}`,
@@ -256,9 +267,12 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
 // Only these header elements count. A link elsewhere in main may name the candidate or someone quoted in the thread.
 const HEADER_NAME = ['.msg-thread__link-to-profile', 'h2.msg-entity-lockup__entity-title', '.msg-overlay-bubble-header__title', 'a.msg-s-profile-card-one-to-one__profile-link'] // GUESS
 const COMPOSER = '.msg-form__contenteditable[role=textbox], div[role=textbox][contenteditable=true]' // runner: .msg-form__contenteditable[role=textbox]; the second is GUESS
+// Case, accents, badges and punctuation dropped, so "Anuja Nibandhe/Pai ✓" gives anuja, nibandhe and pai.
+const nameTokens = (s: string) => norm(s).replace(/[^\p{L}\p{M}\s]/gu, ' ').split(' ').filter(Boolean)
+// The same person when the page holds the expected first name and last token as whole words. "Roy" never matches "Royce".
 const nameMatches = (header: string, name: string): boolean => {
-  const h = norm(header), t = norm(name).replace(/[^\p{L}\s]/gu, ' ').split(' ').filter(Boolean)
-  return t.length > 0 && h.includes(t[0]) && h.includes(t[t.length - 1])
+  const h = new Set(nameTokens(header)), t = nameTokens(name)
+  return t.length > 0 && h.has(t[0]) && h.has(t[t.length - 1])
 }
 
 async function sendReply(page: Page, it: Sent, text: string, attach: string, pressIt: boolean, res: Result, mark: () => void) {
@@ -326,66 +340,140 @@ async function sendReply(page: Page, it: Sent, text: string, attach: string, pre
   throw new Stop('the sent text did not show as the newest message')
 }
 
+// Reloads the profile and reports whether it shows Pending, on the primary row or as a Pending or Withdraw item under More. Clicks nothing that sends or withdraws.
+async function pendingAfterReload(page: Page, it: Sent): Promise<boolean> {
+  try {
+    await page.goto(`${BASE}/in/${encodeURIComponent(it.vanity)}/`, { waitUntil: 'domcontentloaded' })
+    await checkWall(page)
+    await page.waitForFunction(() => /\S\s*\|\s*LinkedIn$/u.test(document.title), undefined, { timeout: 25_000 }).catch(() => {})
+    await sleep(between(1500, 2500))
+    const card = page.locator('main').first()
+    if (await card.getByRole('button', { name: /^pending/i }).count().catch(() => 0)) return true
+    const more = card.getByRole('button', { name: /^more/i }).first()
+    if (!(await more.count().catch(() => 0))) return false
+    await press(page, more)
+    await page.getByRole('menuitem').first().waitFor({ timeout: 8000 }).catch(() => {})
+    await sleep(between(1000, 1800))
+    const found = (await page.getByRole('menuitem', { name: /pending|withdraw/i }).count().catch(() => 0)) > 0
+    await page.keyboard.press('Escape').catch(() => {})
+    return found
+  } catch (e) { if (e instanceof Stop) throw e; return false }
+}
+
 async function sendConnect(page: Page, it: Sent, text: string, max: number, pressIt: boolean, res: Result, mark: () => void) {
+  const vt = engine('outreach', 'view-tick', '--kind', 'profile')   // one account profile view, counted before it loads. stated 2026-11-27
+  if (vt.code !== 0) throw new Stop('profile view budget: ' + first(vt.out))
   await page.goto(`${BASE}/in/${encodeURIComponent(it.vanity)}/`, { waitUntil: 'domcontentloaded' })
   await checkWall(page)
-  await page.locator('main h1').first().waitFor({ timeout: 25_000 }).catch(() => {})
+  // The profile page of 26 Nov has no h1 in main, so the tab title "(22) Jane Doe | LinkedIn" is the name, with a main heading as a second source
+  await page.waitForFunction(() => /\S\s*\|\s*LinkedIn$/u.test(document.title), undefined, { timeout: 25_000 }).catch(() => {})
   // earlier threads reopen as overlays and cover the top card, so close each (runner quirk 2026-10-28)
   for (const b of await page.locator('button[aria-label^="Close your conversation"]').all()) await b.click({ timeout: 3000 }).catch(() => {})
-  const h1 = (await page.locator('main h1').first().innerText({ timeout: 5000 }).catch(() => ''))
-  if (!h1) { await missSample(page, res.miss_sample, 'profile name not found'); throw new Stop('profile name not found') }
-  if (!nameMatches(h1, it.name)) throw new Stop(`PROFILE MISMATCH: the page names ${h1.replace(/\s+/gu, ' ').slice(0, 40)}`)
+  const title = /^(?:\(\d+\+?\)\s*)?(.+?)\s*\|\s*LinkedIn$/u.exec(await page.title().catch(() => ''))?.[1] ?? ''
+  const head = first((await page.locator('main h1, main h2').first().innerText({ timeout: 3000 }).catch(() => '')).trim())
+  const shown = [title, head].filter(Boolean)
+  if (!shown.length) { await missSample(page, res.miss_sample, 'profile name not found'); throw new Stop('profile name not found') }
+  if (!shown.some((x) => nameMatches(x, it.name))) throw new Stop(`PROFILE MISMATCH: the page names ${shown[0].replace(/\s+/gu, ' ').slice(0, 40)}`)
   const card = page.locator('main').first()
   if (await card.getByRole('button', { name: /^pending/i }).count().catch(() => 0)) throw new Stop('the profile already shows Pending')
-  const connect = card.getByRole('button', { name: /^(connect|invite .* to connect)/i }).first() // GUESS: the aria-label is "Invite <name> to connect"
+  // main also holds the "More profiles for you" aside, whose buttons read "Invite <someone else> to connect" and send at once with no
+  // note. It loads a few seconds after the title, so only a button that names this person counts (27Nov2026-1213-outreach).
+  const own = async (role: 'button' | 'menuitem', scope: Page | Locator): Promise<Locator | null> => {
+    for (const el of await scope.getByRole(role, { name: /^invite .+ to connect$/i }).all())
+      if (nameMatches(/^invite (.+) to connect$/i.exec((await el.getAttribute('aria-label').catch(() => null)) ?? '')?.[1] ?? '', it.name)) return el
+    return null
+  }
+  const connect = await own('button', card)
   const more = card.getByRole('button', { name: /^more/i }).first() // GUESS
-  const direct = (await connect.count().catch(() => 0)) > 0
+  const direct = !!connect
   if (!direct && !(await more.count().catch(() => 0))) { await missSample(page, res.miss_sample, 'no Connect or More button'); throw new Stop('no Connect button') }
   // The Connect click can send an invitation with no note, so a dry run stops here and clicks nothing.
   if (!pressIt) { res.reason = `would click ${direct ? 'Connect' : 'More, then Connect'}, then Add a note, and type ${text.length} characters`; return }
-  if (direct) { mark(); await press(page, connect) }
+  // The person's own Connect opens the "Add a note?" dialog and sends nothing: all 7 items stopped on 29 and 30 Nov still showed
+  // Connect under More afterwards. So no marker here. The marker goes before Send in the note box, or after the fact when Connect
+  // turns out to have sent with no dialog. stated 2026-11-30
+  if (connect) await press(page, connect)
   else {
     await press(page, more)
-    const item = page.getByRole('menuitem', { name: /connect/i }).first() // GUESS: the runner says Connect sits under More
-    if (!(await item.count().catch(() => 0))) { await missSample(page, res.miss_sample, 'More has no Connect'); throw new Stop('no Connect button') }
-    mark(); await press(page, item)
+    // the menu renders on open and slides in, and press() clicks at a measured point, so wait for it and let it settle
+    await page.getByRole('menuitem').first().waitFor({ timeout: 8000 }).catch(() => {})
+    await sleep(between(1000, 1800))
+    if (await page.getByRole('menuitem', { name: /pending|withdraw/i }).count().catch(() => 0)) throw new Stop('the profile already shows Pending') // runner quirk: Pending sits in More
+    const item = await own('menuitem', page) // 27 Nov: <a role=menuitem aria-label="Invite <name> to connect">Connect</a>
+    if (!item) { await missSample(page, res.miss_sample, 'More has no Connect'); throw new Stop('no Connect button') }
+    await press(page, item)
   }
-  const dialog = page.getByRole('dialog').first()
-  if (!(await dialog.waitFor({ timeout: 10_000 }).then(() => true, () => false))) {
-    // no note dialog: LinkedIn may have sent the invitation as it was
-    if (await page.getByText(/invitation sent/i).or(page.getByRole('button', { name: /^pending/i })).count().catch(() => 0)) throw new Stop('sent without a note')
-    await missSample(page, res.miss_sample, 'no invitation dialog'); throw new Stop('no invitation dialog after Connect')
-  }
+  // The dialog shell shows before its buttons (runner quirk 2026-11-26), so wait for Add a note itself, not for any dialog.
+  // On 27 and 28 Nov Add a note was in the dialog text but not among the role=button elements, so match its label as a button,
+  // a link or plain text. The title "Add a note to your invitation?" never matches the exact label. 28Nov2026-1230-outreach
+  const dialog = page.getByRole('dialog').filter({ hasText: /add a note/i }).first()
+  const label = /^\s*add a note\s*$/i
+  const add = dialog.getByRole('button', { name: label }).or(dialog.getByRole('link', { name: label })).or(dialog.getByText(label)).first()
   const dismiss = async () => { await page.keyboard.press('Escape').catch(() => {}); await sleep(800) }
+  if (!(await add.waitFor({ timeout: 15_000 }).then(() => true, () => false))) {
+    await checkLimit(page)
+    // no note dialog: LinkedIn may have sent the invitation as it was
+    if (await page.getByText(/invitation.{0,60}sent/i).or(page.getByRole('button', { name: /^pending/i })).count().catch(() => 0)) { mark(); throw new Stop('sent without a note') }
+    const other = await page.getByRole('dialog').count().catch(() => 0)
+    const dtext = other ? ((await page.getByRole('dialog').first().innerText({ timeout: 3000 }).catch(() => '')) as string).replace(/\s+/gu, ' ').slice(0, 300) : 'none'
+    await missSample(page, res.miss_sample, other ? 'no Add a note' : 'no invitation dialog')
+    res.miss_sample.push(`dialog text: ${dtext}`)
+    if (other) res.miss_sample.push(`dialog html: ${((await page.getByRole('dialog').first().evaluate((d) => d.outerHTML).catch(() => '')) as string).replace(/\s+/gu, ' ').slice(0, 3000)}`)
+    // On Follow-first profiles Pending sits under More, so look there after a reload (27 Nov). The reload closes any dialog.
+    const sent = await pendingAfterReload(page, it)
+    if (sent) { mark(); throw new Stop('sent without a note') }
+    // plain fallback: nothing sent, the row goes back to the messenger
+    throw new Stop(other ? 'no Add a note control, and no Pending after a reload' : 'no invitation dialog after Connect, and no Pending after a reload')
+  }
+  await checkLimit(page).catch(async (e) => { await dismiss(); throw e })
   if (await dialog.locator('input[type=email], input[name=email]').count().catch(() => 0)) { await dismiss(); throw new Stop('asks for email') } // GUESS
-  const add = dialog.getByRole('button', { name: /add a note/i }).first()
-  if (!(await add.count().catch(() => 0))) { await dismiss(); await missSample(page, res.miss_sample, 'no Add a note'); throw new Stop('no Add a note control') }
-  await press(page, add)
-  const note = dialog.locator('textarea').first() // GUESS: textarea#custom-message
-  await note.waitFor({ timeout: 8000 }).catch(async () => { await dismiss(); throw new Stop('note box not found') })
+  // On 29 and 30 Nov press() at Add a note's measured centre opened no note box 7 times in 7, while the dialog stayed unsent.
+  // So let the dialog settle, click the control that holds the label, with Playwright's checks that the point is stable and
+  // reaches that control and nothing else (never Send without a note), and try once more.
+  const box = page.getByRole('dialog').filter({ has: page.locator('textarea, [role=textbox][contenteditable=true]') }).first() // Add a note's label is gone once clicked
+  const note = box.locator('textarea, [role=textbox][contenteditable=true]').first() // GUESS: textarea#custom-message
+  const target = dialog.locator('button, a, [role=button], [role=link]').filter({ hasText: label }).or(add).first()
+  const opened = () => note.isVisible().catch(() => false)
+  await sleep(between(1500, 2500))
+  for (let a = 0; a < 2 && !(await opened()); a++) {
+    await target.click({ timeout: 5000 }).catch(() => {})
+    await checkWall(page)
+    await note.waitFor({ timeout: 8000 }).catch(() => {})
+  }
+  if (!(await opened())) {
+    // evidence for the next edit: what was clicked, the dialogs' HTML and the screen, in the send folder
+    const base = join(stageOf(res.run), 'send', `${res.n}.note-miss`)
+    res.miss_sample.push(`clicked: ${((await target.evaluate((e) => e.outerHTML).catch(() => '')) as string).replace(/\s+/gu, ' ').slice(0, 600)}`)
+    mkdirSync(join(stageOf(res.run), 'send'), { recursive: true })
+    writeFileSync(base + '.html', (await page.getByRole('dialog').evaluateAll((ds) => ds.map((d) => d.outerHTML).join('\n\n')).catch(() => '')) as string)
+    await page.screenshot({ path: base + '.png' }).catch(() => {})
+    await dismiss()
+    if (await pendingAfterReload(page, it)) { mark(); throw new Stop('sent without a note') }
+    throw new Stop('note box not found, nothing sent')
+  }
   await sleep(between(2500, 5000))
-  await typeHuman(page, note, text, true)
+  await typeHuman(page, note, text, await note.evaluate((e) => e instanceof HTMLTextAreaElement).catch(() => true))
   if (norm(await boxText(note)) !== norm(text)) { await clearBox(page, note); await dismiss(); throw new Stop('typed note does not match the file') }
   // the counter reads "<used>/<max>" (GUESS); either the used or the remaining count has to agree with the text
-  const counter = /(\d+)\s*\/\s*(\d+)/u.exec(await dialog.innerText({ timeout: 3000 }).catch(() => ''))
+  const counter = /(\d+)\s*\/\s*(\d+)/u.exec(await box.innerText({ timeout: 3000 }).catch(() => ''))
   if (counter) {
     const used = Number(counter[1]), cap = Number(counter[2])
     if (used !== text.length && cap - used !== text.length) { await clearBox(page, note); await dismiss(); throw new Stop(`note counter reads ${counter[0]} for ${text.length} characters`) }
     if (cap > max) res.notes.push(`the dialog allows ${cap}, prospect.note_max_chars is ${max}`)
   } else res.notes.push('no note counter found')
-  const go = dialog.getByRole('button', { name: /^send( invitation| now)?$/i }).first() // GUESS
+  const go = box.getByRole('button', { name: /^send( invitation| now)?$/i }).first() // GUESS
   if (!(await go.isEnabled({ timeout: 5000 }).catch(() => false))) { await clearBox(page, note); await dismiss(); throw new Stop('Send button not found or disabled') }
   mark()
   await sleep(between(800, 2000))
   await press(page, go)
   // "Invitation sent" or a Pending button, either one
   const seen = page.getByText(/invitation sent/i).or(page.getByRole('button', { name: /^pending/i }))
-  await seen.first().waitFor({ timeout: 15_000 }).catch(() => { throw new Stop('neither "Invitation sent" nor Pending appeared') })
+  await seen.first().waitFor({ timeout: 15_000 }).catch(async () => { await checkLimit(page); throw new Stop('neither "Invitation sent" nor Pending appeared') })
   res.confirmed = true
 }
 
 // ---- the inbox -----------------------------------------------------------------------------------------------------
-type Card = { id: string; name: string; unread: boolean; sponsored: boolean; tab: string }
+type Card = { id: string; name: string; unread: boolean; sponsored: boolean; tab: string; when: string }
 
 async function readCards(page: Page, tab: string): Promise<Card[]> {
   return page.evaluate((tabName) => {
@@ -395,19 +483,42 @@ async function readCards(page: Page, tab: string): Promise<Card[]> {
       const id = a ? decodeURIComponent(/\/messaging\/thread\/([^/?#]+)/u.exec(a.getAttribute('href') ?? '')?.[1] ?? '') : ''
       const name = (li.querySelector('[class*="participant-names"], h3') as HTMLElement | null)?.innerText.trim() ?? ''
       const unread = !!li.querySelector('[class*="unread-count"], [class*="unread-dot"], [class*="notification-badge--show"]') || /unread/i.test(li.getAttribute('aria-label') ?? '') // GUESS
-      return { id, name, unread, sponsored: /sponsored/i.test((li as HTMLElement).innerText), tab: tabName }
+      // GUESS: a time element or its datetime, else the first line of the card's text that looks like a time or a date
+      const te = li.querySelector('time') as HTMLElement | null
+      const when = te?.getAttribute('datetime') || te?.innerText.trim() || (li as HTMLElement).innerText.split('\n').map((l) => l.trim()).find((l) => /^(\d{1,2}:\d{2}\s*[AP]M|yesterday|mon|tue|wed|thu|fri|sat|sun|[A-Z][a-z]{2}\.? \d{1,2})/i.test(l)) || ''
+      return { id, name, unread, when, sponsored: /sponsored/i.test((li as HTMLElement).innerText), tab: tabName }
     }).filter((c) => c.name || c.id)
   }, tab)
 }
 
+// The card's own date text ("12:53 PM", "Sat", "Nov 28", "Nov 28, 2025"), as the end of that day, or null when it cannot be read.
+function cardDate(t: string, now = new Date()): Date | null {
+  const eod = (d: Date) => { d.setHours(23, 59, 59, 999); return d }
+  const x = t.trim()
+  if (/^\d{4}-\d{2}-\d{2}T/.test(x)) { const d = new Date(x); return isNaN(+d) ? null : d }
+  if (/^\d{1,2}:\d{2}\s*[AP]M$/i.test(x)) return eod(new Date(now))
+  if (/^yesterday$/i.test(x)) return eod(new Date(now.getTime() - 864e5))
+  const wd = ['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat'].indexOf(x.slice(0, 3).toLowerCase())
+  if (wd >= 0 && /^[A-Za-z]{3,9}$/.test(x)) return eod(new Date(now.getTime() - (((now.getDay() - wd + 7) % 7) || 7) * 864e5))
+  const m = /^([A-Za-z]{3})[a-z]*\.?\s+(\d{1,2})(?:,?\s*(\d{4}))?$/.exec(x)
+  const mo = m ? ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(m[1].toLowerCase()) : -1
+  if (!m || mo < 0) return null
+  const d = eod(new Date(m[3] ? +m[3] : now.getFullYear(), mo, +m[2]))
+  if (!m[3] && d > now) d.setFullYear(d.getFullYear() - 1)
+  return d
+}
+
 // Scrolls the virtualised list and collects every card on the way, because a card scrolled out of sight leaves the DOM.
-async function collect(page: Page, tab: string, into: Map<string, Card>, diag: string[]) {
+async function collect(page: Page, tab: string, into: Map<string, Card>, diag: string[], cutoff?: Date) {
   let still = 0
   for (let round = 0; round < 25 && still < 3; round++) {
     const cards = await readCards(page, tab)
     const sizeBefore = into.size
     for (const c of cards) { const k = c.id || 'name:' + norm(c.name); if (!into.has(k)) into.set(k, c) }
     still = into.size === sizeBefore ? still + 1 : 0
+    // the list runs newest first: three dated cards in a row older than the cutoff end the scan
+    const tail = cards.slice(-3).map((c) => cardDate(c.when))
+    if (cutoff && tail.length === 3 && tail.every((d) => d && d < cutoff)) return
     if (!cards.length && round === 0) { await missSample(page, diag, 'no conversation cards'); return }
     await page.evaluate(() => {
       const li = document.querySelector('li[class*="msg-conversation"], li[class*="conversation-listitem"]')
@@ -495,14 +606,16 @@ async function inbox(R: string): Promise<number> {
     report(indexPath, { stage: 'first read of the list, before any scroll or thread', cards: firstCards.length, unread: firstCards.filter((c) => c.unread).map((c) => ({ name: c.name, id: c.id, sponsored: c.sponsored })) })
     const auto = /^\/messaging\/thread\/([^/?#]+)/u.exec(new URL(page.url()).pathname)?.[1]
     if (auto) diag.push(`LinkedIn opened thread ${decodeURIComponent(auto)} on its own, so its unread mark may have cleared before the read`)
-    await collect(page, 'focused', cards, diag)
+    // stated 2026-11-30: every thread active since the previous retro started, read or not, because the candidate reads and answers on the phone
+    const cutoff = lastRetroStart() ?? new Date(Date.now() - 7 * 864e5)
+    await collect(page, 'focused', cards, diag, cutoff)
     {
       const area = page.locator('main, [class*="msg-conversations-container"]').first() // the messaging list's area, never the whole page
       const el = area.getByRole('tab', { name: /^other$/i }).or(area.getByRole('button', { name: /^other$/i })).or(area.getByRole('link', { name: /^other$/i })).first()
       if (!(await el.count().catch(() => 0))) diag.push('no Other tab found')
       else {
         await el.click({ timeout: 5000 }).catch(() => {}); await sleep(between(1500, 2500)); await checkWall(page)
-        await collect(page, 'other', cards, diag)
+        await collect(page, 'other', cards, diag, cutoff)
       }
     }
     const unread = [...cards.values()].filter((c) => c.unread)
@@ -515,9 +628,20 @@ async function inbox(R: string): Promise<number> {
     if (auto && !todo.has(decodeURIComponent(auto))) todo.set(decodeURIComponent(auto), { set: 'auto-opened', card: cards.get(decodeURIComponent(auto)) })
     for (const id of drafted) if (!todo.has(id)) todo.set(id, { set: 'drafted', card: cards.get(id) })
     for (const id of recent) if (!todo.has(id)) todo.set(id, { set: 'recent-sent', card: cards.get(id) })
+    diag.push(`cards (name | date text | link): ${[...cards.values()].map((c) => `${c.name} | ${c.when || '?'} | ${c.id ? 'y' : 'no'}`).join('; ').slice(0, 900)}; cutoff ${cutoff.toISOString()}`)
+    // the list's cards carry no thread link: click an in-window card by its name and take the id from the URL it opens
+    for (const c of cards.values()) {
+      if (c.id || !c.name || (cardDate(c.when) && cardDate(c.when)! < cutoff)) continue
+      await page.locator('li[class*="msg-conversation"], li[class*="conversation-listitem"]').filter({ hasText: c.name }).first().click({ timeout: 5000 }).catch(() => {})
+      await sleep(between(1500, 2500)); await checkWall(page)
+      c.id = decodeURIComponent(/\/messaging\/thread\/([^/?#]+)/u.exec(new URL(page.url()).pathname)?.[1] ?? '')
+    }
+    const since = [...cards.values()].filter((c) => c.id && !todo.has(c.id) && !(cardDate(c.when) && cardDate(c.when)! < cutoff))
+    if (since.length > THREADS_MAX) diag.push(`${since.length} threads since the last retro, capped at ${THREADS_MAX}`)
+    for (const c of since.slice(0, THREADS_MAX)) todo.set(c.id, { set: 'since-last-retro', card: c })
     const noId = unread.filter((c) => !c.id)
     if (noId.length) diag.push(`${noId.length} unread cards carry no thread link: ${noId.map((c) => c.name).join(', ').slice(0, 200)}`)
-    for (const [id, v] of [...todo].slice(0, THREADS_MAX)) {
+    for (const [id, v] of [...todo].slice(0, THREADS_MAX * 2)) {
       writeFileSync(join(outDir, `linkedin-${safe(id)}.md`), await readThread(page, id, v.set, v.card, diag))
       written++
       await sleep(between(2000, 5000))
@@ -541,7 +665,7 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'send' && arg && !arg.startsWith('--')) return send(arg, val('--run'), argv.includes('--press'))
   if (cmd === 'inbox') return inbox(val('--run'))
   console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder>\n' +
-    'exit 0 any LM-RESULT or LM-INBOX line, 2 usage, 3 timeout, 4 security stop, 5 signed out (run node process/tools/ea-apply.ts login)')
+    'exit 0 any LM-RESULT or LM-INBOX line, 2 usage, 3 timeout, 4 security stop, 5 signed out (run node process/tools/ea-apply.ts login), 6 invitation limit')
   return 2
 }
 

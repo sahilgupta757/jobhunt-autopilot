@@ -22,7 +22,7 @@ type Row = Record<string, string>
 
 const FOLLOW_UP_DAYS = 10
 const RANKED_SHOWN = 15
-const SHORTLISTED: ReadonlySet<string> = new Set(['scored', 'ready', 'queued', 'held', 'applied'])
+const SHORTLISTED: ReadonlySet<string> = new Set(['scored', 'ready', 'queued', 'held', 'account', 'applied'])
 
 // str.splitlines() boundaries
 const LINE_BREAK = new RegExp('\\r\\n|[\\n\\r\\x0b\\x0c\\x1c-\\x1e\\x85\\u2028\\u2029]', 'u')

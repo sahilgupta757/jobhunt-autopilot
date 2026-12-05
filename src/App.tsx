@@ -11,6 +11,8 @@ import { Profile } from './components/Profile.tsx'
 import { Notebook } from './components/Notebook.tsx'
 import { Rail, TopBar, JOBS_VIEWS, TAB_KEYS, type JobsView, type RunState, type Shortcut, type TabKey } from './components/Rail.tsx'
 import { Outreach } from './components/Outreach.tsx'
+import { Prospects } from './components/Prospects.tsx'
+import { loadProspects } from './data/prospects.ts'
 import { Today } from './components/Today.tsx'
 import { Campaigns } from './components/Campaigns.tsx'
 import { claudeCard, useRuns } from './data/campaigns.ts'
@@ -25,13 +27,14 @@ import { BoardView } from './components/BoardView.tsx'
 import { Drawer } from './components/Drawer.tsx'
 import { TabBoundary } from './components/TabBoundary.tsx'
 const Learn = lazy(() => import('./learn/Learn.tsx'))
+const Projects = lazy(() => import('./components/Projects.tsx'))
 import { ReadAlongPill } from './reading/ReadAlong.tsx'
 import { useHashTarget } from './reading/router.ts'
 import { addr, go, usePath } from './components/nav.ts'
 import { isTyping, toggleSet, toTop } from './util.ts'
 import { NO_FILTERS, applyFilters, isFiltered, sortCards, type Filters, type Sort } from './components/rows.ts'
 
-// One address per area. The Jobs views get their own: /hunt, /retro and /outreach.
+// One address per area. The Jobs views get their own: /hunt, /retro, /outreach and /prospects.
 const pathOf = (tab: TabKey, view: JobsView): string => `/${tab === 'jobs' ? view : tab}`
 function placeOf(seg: string | undefined): { tab: TabKey; jobsView?: JobsView } | null {
   if (JOBS_VIEWS.some((j) => j.key === seg)) return { tab: 'jobs', jobsView: seg as JobsView }
@@ -85,8 +88,9 @@ export function App() {
   const held = useHeldRun()
   const runs = useRuns()
   const card = useMemo(() => claudeCard(runs.data), [runs.data])
-  const run: RunState = runs.data?.open ? 'live' : runs.down && !runs.data ? 'offline' : 'idle'
+  const run: RunState = runs.data?.open && !runs.data.open.paused ? 'live' : runs.down && !runs.data ? 'offline' : 'idle'
   const people = useMemo(() => { const c = loadContacts(); return { all: c.length, waiting: groupByWait(c).you.length } }, [])
+  const activeProspects = useMemo(() => loadProspects().prospects.filter((p) => p.state === 'active').length, [])
   const interviewCount = useMemo(() => loadInterviews().interviews.length, [])
   // A bare / opens the last area used.
   const [prefs, setPrefs] = useState(loadPrefs)
@@ -140,8 +144,8 @@ export function App() {
   // The cheap deck count shows until Learn has been open once. From then on the exact count, which matches the Review page, replaces it.
   const [exactDue, setExactDue] = useState<number | null>(null)
   const seenLearn = useRef(false)
-  // The Hunt title counts the roles held now, in every hunt. The sub line describes the latest hunt from its own board.
-  const heldCount = allBoard.columns.find((c) => c.key === 'held')?.cards.length ?? 0
+  // The Hunt title counts the roles held now or waiting for an account, in every hunt. The sub line describes the latest hunt from its own board.
+  const heldCount = allBoard.columns.filter((c) => c.key === 'held' || c.key === 'account').reduce((n, c) => n + c.cards.length, 0)
   const heldTitle = heldCount === 0 ? 'Nothing needs you' : `${heldCount} ${heldCount === 1 ? 'role needs' : 'roles need'} you`
   const latest = useMemo(() => (sessions[0] ? { sortKey: sessions[0].sortKey, a: getBoard(sessions[0].name).analytics } : null), [sessions])
   const lastLine = latest ? lastHunt(latest.sortKey, latest.a.found, latest.a.applied) : ''
@@ -197,6 +201,7 @@ export function App() {
   const profile = tab === 'profile'
   const notebook = tab === 'notebook'
   const learn = tab === 'learn'
+  const projects = tab === 'projects'
   const live = useRef({ nav, selectedId, openId, hunt })
   live.current = { nav, selectedId, openId, hunt }
   // Leaving by a tab or a Learn link with the drawer open strands its history entry. Back then lands on it with nothing open, so step over it.
@@ -289,10 +294,12 @@ export function App() {
       <TopBar tab={tab} jobsView={jobsView} run={run} retro={retroCount} shortcuts={hunt ? HUNT_KEYS : []}
         onRetro={() => changeJobsView('retro')} onSearch={() => { changeJobsView('hunt'); setTimeout(() => searchRef.current?.focus(), 0) }} />
       <Rail tab={tab} jobsView={jobsView} onTab={changeTab} onJobsView={changeJobsView} claude={card} run={run} cooldownUntil={runs.data?.cooldownUntil ?? null} stats={applied}
-        counts={{ roles: retroCards.filter((c) => c.column !== 'dropped').length, problems: allBoard.problems.length, retro: retroCount, people: people.all, waiting: people.waiting, interviews: interviewCount, learn: learnDue }} />
+        counts={{ roles: retroCards.filter((c) => c.column !== 'dropped').length, problems: allBoard.problems.length, retro: retroCount, people: people.all, waiting: people.waiting, prospects: activeProspects, interviews: interviewCount, learn: learnDue }} />
       <main className="main">
         {learn ? (
           <TabBoundary label="Learn" key="learn"><Suspense fallback={<div className="scroll"><div className="empty">Loading Learn…</div></div>}><Learn /></Suspense></TabBoundary>
+        ) : projects ? (
+          <TabBoundary label="Projects" key="projects"><Suspense fallback={<div className="scroll"><div className="empty">Loading Projects…</div></div>}><Projects /></Suspense></TabBoundary>
         ) : today ? (
           <TabBoundary label="Today" key="today">
             <Today sessions={sessions} cards={retroCards} jobs={held.jobs} retroCount={retroCount} learnDue={learnDue} onTab={changeTab}
@@ -308,6 +315,8 @@ export function App() {
           <TabBoundary label="Profile" key="profile"><Profile target={target} /></TabBoundary>
         ) : notebook ? (
           <TabBoundary label="Notebook" key="notebook"><Notebook target={target} /></TabBoundary>
+        ) : jobsView === 'prospects' ? (
+          <TabBoundary label="Prospects" key="prospects"><Prospects /></TabBoundary>
         ) : jobsView === 'outreach' ? (
           <TabBoundary label="Outreach" key="outreach"><Outreach focus={outreachFocus} /></TabBoundary>
         ) : board.empty ? (
@@ -324,7 +333,7 @@ export function App() {
               showDropped={prefs.showDropped} onShowDropped={(v) => setPref('showDropped', v)} />
           </PageHeader>
           <HuntFilters shown={shown.length} filters={filters} onFilters={setFilters} hunts={sessions} allCount={allCount} hunt={huntSel} onHunt={changeHunt}
-            sources={board.analytics.sources} columns={board.columns.map((c) => ({ key: c.key, count: c.cards.length }))} searchRef={searchRef} />
+            sources={board.analytics.lanes} columns={board.columns.map((c) => ({ key: c.key, count: c.cards.length }))} searchRef={searchRef} />
           <div className="scroll hunt-scroll">
             <ProblemsBanner problems={board.problems} />
             {allCards.length === 0 ? (

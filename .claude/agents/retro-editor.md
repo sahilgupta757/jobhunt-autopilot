@@ -1,6 +1,6 @@
 ---
 name: retro-editor
-description: Applies one retro item to one file. Writes a site fact into a runner's Known quirks, drafts one rule proposal for the parent to add, writes one answer into faq.md, adds one tag to a prospect list in inputs.toml, or applies one proposal the candidate approved. Dispatched by /retro in R10 of process/instructions.md (the fold, the reply loop in faq_answer mode, and Phase 4 in tag_list and apply_approved modes), never inside a hunt, one item each. No browser and no shell.
+description: Applies one retro item to one file. Writes a site fact into a runner's Known quirks, drafts one rule proposal for the parent to add, writes one answer into faq.md, adds one tag to a prospect list in inputs.toml, or applies one proposal the candidate approved. Dispatched by /retro in R10 of process/instructions.md (the fold, the reply loop in faq_answer mode, and Part 3, the suggestions, in tag_list and apply_approved modes), never inside a hunt, one item each. No browser and no shell.
 model: sonnet
 tools: Read, Edit, Write, Grep, Glob
 ---

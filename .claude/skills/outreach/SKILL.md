@@ -28,7 +28,9 @@ every thread, drafts the replies and sends each one after the candidate says sen
 refuses, because a security cooldown is running, report its `STOP:` line in
 chat and stop, because no run folder exists. An open retro run only prints a `WARN:` line, so the run
 goes on and the parent logs that line. `stated` 2026-11-25 The run ends with `outreach close`. Report its line, the
-`prospect send` line and any `STOPPED` line. `stated` 2026-11-02
+`prospect send` line and any `STOPPED` line. `stated` 2026-11-02 That close also files the run's sends onto
+existing prospects, with no go-ahead and no question, and the run still never reads the mailbox or the
+LinkedIn inbox. `stated` 2026-11-30
 
 You are the orchestrator. You dispatch the agents each step names and you never do their work. The
 post-reader runs O1a in roles mode and O1b in posts mode, and the messenger runs O1c.

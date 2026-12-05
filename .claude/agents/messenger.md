@@ -92,6 +92,7 @@ steps of limits 1, 5, 6 and 7. Every other limit still applies. The mechanics ar
 first message`, `### Sending an InMail` and `### Sending a connection request` in
 `process/runners/linkedin.md`. `ours` 2026-10-23
 
+0. Run `node process/engine.ts --session <run> outreach view-tick --kind profile` before the profile loads. If it exits 2, report `NOT SENT: profile view budget` and leave the item at `drafted`. The "Add a note?" dialog is a normal step: add the note and send, and report `INVITE LIMIT:` only for LinkedIn's own limit wording. Never send a connection request without a note. `stated` 2026-11-27
 1. Open only the profile `https://www.linkedin.com/in/<vanity>/` of the item's `vanity`, and never
    another one.
 2. Before each send, run `outreach check --post <post_url>` for a post item, or `outreach check --vanity <vanity>` for a role item, in place of `--thread`. Skip the item on
@@ -113,7 +114,8 @@ first message`, `### Sending an InMail` and `### Sending a connection request` i
    `--vanity "<vanity>" --name "<name>" --company "<company>" --channel <channel> --status sent
    --notes "<first message, InMail or invitation> sent"`. A `message` or `inmail` item adds `--thread
    <id>`, read from the new thread, and a `connect` item has none.
-7. Never click Send without a note, Accept, Ignore or Withdraw. Withdrawing belongs to the
+7. When LinkedIn shows its invitation limit after a Connect or Send click (a dialog or message saying the weekly limit is reached), quote the page's words verbatim, because the wording is not recorded yet. Send no further `connect` item. Report `INVITE LIMIT: <what the page showed>`, then carry on with any `message` or `inmail` items left, and report each `connect` item left as `NOT SENT: invite limit`. `stated` 2026-11-26
+8. Never click Send without a note, Accept, Ignore or Withdraw. Withdrawing belongs to the
    post-reader.
 
 ## Dry run
@@ -124,4 +126,5 @@ When the brief says `dry run: yes`, fill the message and stop before the final S
 
 One line per item: the number, the thread id, the post URL or the role id, and `sent`, `already sent`,
 `NOT SENT: <reason>`, `THREAD MISMATCH`, `PROFILE MISMATCH`, `SENT, NOT RECORDED: <n>` or
+`INVITE LIMIT: <what the page showed>` or
 `STOPPED: <reason>`.

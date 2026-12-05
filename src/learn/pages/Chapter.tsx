@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
+import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, type ComponentType } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Check } from "lucide-react";
 import { useCrumbs } from "../../components/crumbs.ts";
@@ -15,7 +15,8 @@ import { NarratedBlock, NarrationProvider } from "../components/Narration.tsx";
 import { ListRow } from "../../components/ui.tsx";
 import { LEARN_BASE } from "../engine/base.ts";
 import { Pill } from "../components/Pill.tsx";
-import { chaptersFor, getChapter, getCourse, getQuestion } from "../content/courses.ts";
+import { getQuestion } from "../content/courses.ts";
+import { ChapterSourceCtx } from "../content/reader.ts";
 import { getLastPosition, markOpened, markSectionRead, setCompleted, setLastPosition, useChapterProgress } from "../engine/progress.ts";
 import { setHandsFree, unlockSpeech, useHandsFree } from "../engine/handsfree.ts";
 import { useWakeLock } from "../../reading/wakeLock.ts";
@@ -29,11 +30,12 @@ const ChapterWiki: ComponentType<{ chapterId: string }> = import.meta.env.VITE_P
 
 export default function ChapterPage() {
   const { chapterId = "" } = useParams();
-  const chapter = getChapter(chapterId);
+  const src = useContext(ChapterSourceCtx);
+  const chapter = src.getChapter(chapterId);
   if (!chapter) {
     return (
       <div className="lrn-empty fade-in">
-        There is no chapter called "{chapterId}". <Link to="/">Back to Learn</Link>
+        There is no chapter called "{chapterId}". <Link to="/">Back to {src.home}</Link>
       </div>
     );
   }
@@ -41,10 +43,11 @@ export default function ChapterPage() {
 }
 
 function ChapterView({ chapterId }: { chapterId: string }) {
-  const chapter = getChapter(chapterId)!;
+  const src = useContext(ChapterSourceCtx);
+  const chapter = src.getChapter(chapterId)!;
   const progress = useChapterProgress(chapterId);
   const units = useMemo(() => new Map(buildUnits(chapter).map((u) => [u.key, u])), [chapter]);
-  const siblings = chaptersFor(chapter.course);
+  const siblings = src.chaptersFor(chapter.course);
   const at = siblings.findIndex((c) => c.id === chapter.id);
   const prev = at > 0 ? siblings[at - 1] : undefined;
   const next = at >= 0 && at < siblings.length - 1 ? siblings[at + 1] : undefined;
@@ -56,10 +59,10 @@ function ChapterView({ chapterId }: { chapterId: string }) {
   const head = useRef<HTMLDetailsElement>(null);
   const phone = import.meta.env.VITE_PHONE === "1";
   const navigate = useNavigate();
-  const course = getCourse(chapter.course);
+  const courseTitle = src.courseTitle(chapter.course);
   useCrumbs([
-    { label: "Learn", go: () => navigate("/") },
-    { label: course?.title ?? "Course", go: () => navigate(`/course/${chapter.course}`) },
+    { label: src.home, go: () => navigate("/") },
+    { label: courseTitle ?? "Course", go: () => navigate(src.courseHref(chapter.course)) },
     { label: `Chapter ${chapter.number}: ${chapter.title}` },
   ]);
   const [left, setLeft] = useState(chapter.minutes);
@@ -190,7 +193,7 @@ function ChapterView({ chapterId }: { chapterId: string }) {
     <NarrationProvider chapter={chapter}>
       <ChapterMetaProvider value={chapter}>
       <div className="chapter-scope" ref={scope}>
-      <LearnHead title={course?.title ?? chapter.title} sub={`Chapter ${chapter.number} of ${siblings.length}, ${chapter.minutes} min`}>
+      <LearnHead cap={src.home} title={courseTitle ?? chapter.title} sub={`Chapter ${chapter.number} of ${siblings.length}, ${chapter.minutes} min`}>
         {phone && <HandsFree nextId={next?.id} />}
       </LearnHead>
       <div className="read-progress" aria-hidden><i ref={bar} /></div>

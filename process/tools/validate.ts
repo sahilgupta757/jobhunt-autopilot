@@ -339,7 +339,7 @@ function prospectRows(rows: CsvRow[], errs: string[], warns: Warns): void {
       errs.push(`DROPPED ON PRELIM  ${who}: prelim orders the queue and never drops a role. ` +
                 'Drop only on a hard filter, or read the JD and record match')
     }
-    if (['dropped', 'skipped', 'wrong_job', 'held', 'blocked_info'].includes(st) && !notes) {
+    if (['dropped', 'skipped', 'wrong_job', 'held', 'blocked_info', 'account'].includes(st) && !notes) {
       errs.push(`${st.toUpperCase()} W/O REASON  ${who}`)
     }
   })

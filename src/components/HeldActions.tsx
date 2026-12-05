@@ -56,7 +56,8 @@ export function HeldActions({ card: c, holds, open, lead, leadHost, appTab }: { 
   // No run works a row from a lane that is not live, so it only gets Drop.
   const showRun = RERUNNABLE.has(status) && rerunOk && st?.laneLive === true
   // Every Processing row reads Resume, and an extracted one still takes the Start now route because it needs the matcher. A held lane keeps Rerun.
-  const runLabel = status === 'new' ? 'Start now' : status === 'extracted' || (!c.holdReasons && RESUME.has(status)) ? 'Resume' : st?.opened.length ? 'Done, rerun' : 'Rerun'
+  const account = status === 'account'
+  const runLabel = account ? 'Account created' : status === 'new' ? 'Start now' : status === 'extracted' || (!c.holdReasons && RESUME.has(status)) ? 'Resume' : st?.opened.length ? 'Done, rerun' : 'Rerun'
   // A duplicate is only ever dropped, so its other fix buttons go with Rerun.
   const fixes: { kind: HoldKind; fix: Fix }[] = rerunOk ? kinds.flatMap((kind) => INFO[kind].fixes.map((fix) => ({ kind, fix }))) : []
 
@@ -84,7 +85,7 @@ export function HeldActions({ card: c, holds, open, lead, leadHost, appTab }: { 
       {mode === 'idle' && OPEN.has(status) && (
         <div className="bm-actions">
           {fixes.map(({ kind, fix }) => (
-            <button key={`${kind}-${fix.label}`} className="btn small" disabled={!can} onClick={() => doFix(kind, fix)}>{working === `${kind}-${fix.label}` ? 'Opening…' : fix.label}</button>
+            <button key={`${kind}-${fix.label}`} className="btn small" disabled={!can} onClick={() => doFix(kind, fix)}>{working === `${kind}-${fix.label}` ? 'Opening…' : account && fix.action === 'open' ? 'Open link' : fix.label}</button>
           ))}
           {showRun && (
             <button className="btn small" disabled={!can} onClick={() => void act('rerun', async () => { const r = await api.rerun(c.id); setSt((s) => (s ? { ...s, job: r.job } : s)) })}>

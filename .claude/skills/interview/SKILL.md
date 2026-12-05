@@ -2,7 +2,7 @@
 name: interview
 description: Pulls one recorded interview with the candidate in chat, from a meeting-notes connector, a pasted transcript or a file, saves its transcript and writes a review of how they answered. The review quotes their answers and proposes better ones from their own facts, and the Interviews tab shows it. Use when the candidate says they want to pull, review or go over an interview.
 argument-hint: "[which interview, in the candidate's words]"
-allowed-tools: Read, Write, Edit, Grep, Glob, Bash(node process/engine.ts profile), Bash(grep:*), Bash(sed -n:*), Bash(mkdir:*), Bash(npm run typecheck), Agent
+allowed-tools: Read, Write, Edit, Grep, Glob, Bash(node process/engine.ts profile), Bash(node process/engine.ts prospects sync), Bash(grep:*), Bash(sed -n:*), Bash(mkdir:*), Bash(npm run typecheck), Agent
 ---
 
 # /interview
@@ -156,6 +156,12 @@ bind it. It patches only the items concerned and never regenerates a file.
 5. Give a new item its Learn chapters in `links.json`, and add its id to the matching rows in `analysis.json`.
 6. Set `updated` in `meta.json` to today, run `npm run typecheck`, and grep for the private figure as R13
    step 4 says.
+
+## File it on the Prospects page
+
+After the review is saved, run `node process/engine.ts prospects sync`. It files the interview on the one
+prospect whose employer matches, with no go-ahead. An interview it cannot tie becomes an unlinked item,
+and /retro asks the candidate about it. Ask the candidate nothing about prospects here. `stated` 2026-11-30
 
 ## End of a run
 

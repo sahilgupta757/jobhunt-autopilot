@@ -10,7 +10,7 @@ export const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 export const OUT = join(ROOT, 'my-phone')
 export const DIST = join(OUT, 'dist')
 export const PROFILE = join(ROOT, 'my-profile')
-export const PRIVATE_DIRS = ['my-profile', 'my-sessions', 'my-applications', 'my-interviews', 'my-notebook', 'my-learn'] as const
+export const PRIVATE_DIRS = ['my-profile', 'my-sessions', 'my-applications', 'my-interviews', 'my-notebook', 'my-learn', 'my-projects'] as const
 
 export function walk(dir: string): string[] {
   const out: string[] = []

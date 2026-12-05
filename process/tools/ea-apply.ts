@@ -53,8 +53,8 @@ export function contact(): { country: string; number: string; countryName: strin
   return { country: `+${m[1]}`, number: m[2], countryName: /\b([A-Z][A-Za-z ]+?) \(\+\d+\)/u.exec(row)?.[1]?.trim() ?? '' }
 }
 
-// A label that asks for pay or notice. The model may only answer these with `pay` or `hold`, and no value is ever written down.
-export const PAY_LABEL = /salary|ctc|compensation|remuneration|expected pay|current pay|pay expectation|notice period/i
+// A label that asks for pay, notice or joining time. The model may only answer these with `pay` or `hold`, and no value is ever written down.
+export const PAY_LABEL = /salary|ctc|compensation|remuneration|(current|expected|present|annual) package|expected pay|current pay|variable pay|\bbonus\b|incentives?|pay expectation|notice period|\bnp\b|how soon|when can you (join|start)|joining (date|time)/i
 
 export const linkedinClear = (): boolean => engine('outreach', 'cooldown').out === 'clear'
 
@@ -419,6 +419,9 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
     }
     res.seconds = +((Date.now() - t0) / 1000).toFixed(1); res.notes = notes.join('; '); writeResult(o.out, res); return res }
   if (!linkedinClear()) { res.outcome = 'held'; res.route = 'script'; res.reasons.push('LinkedIn security cooldown'); return fin() }
+  // One account job view is counted before the job page loads. A refusal hands the row back (route stays fallback), and it loads nothing. stated 2026-11-27
+  const vt = engine('outreach', 'view-tick', '--kind', 'job')
+  if (vt.code !== 0) { res.outcome = 'failed'; res.reasons.push('job view budget: ' + (vt.out.split('\n')[0] || 'refused')); return fin() }
   const dd = engine('dedupe', 'check', row.company, row.role, row.link)
   if (dd.code !== 0) {
     res.route = 'script'
@@ -475,6 +478,33 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
     // the page must be this row's job: its title or h1 names the role
     const titles = [await page.title().catch(() => ''), ...(await page.locator('h1').allInnerTexts().catch(() => []))]
     if (!titles.some((t) => either(t, row.role))) throw new Stop('FOCUS COLLISION DETECTED: the page title does not name the role', 'held', 'script')
+    // The signed-in job page is open, so read the hiring team and the poster from it. No page is loaded. A miss is silent and never holds the row.
+    try {
+      const ppl = await page.evaluate(() => {
+        // unverified selectors: the block is the nearest ancestor of the heading (at most 5 up) that holds a profile link
+        const clean = (x: string | null | undefined) => (x ?? '').replace(/\s+/g, ' ').trim()
+        const head = Array.from(document.querySelectorAll('h1, h2, h3, h4, span, p')).filter((h) => /^meet the hiring team$/i.test(clean(h.textContent))).pop()
+        if (!head) return { hiring: null, poster: null }
+        let block: Element | null = head
+        for (let i = 0; i < 5 && block && !block.querySelector('a[href*="/in/"]'); i++) block = block.parentElement
+        if (!block) return { hiring: null, poster: null }
+        const links = Array.from(block.querySelectorAll('a[href*="/in/"]')) as HTMLAnchorElement[]
+        const after = links.filter((a) => head.compareDocumentPosition(a) & Node.DOCUMENT_POSITION_FOLLOWING)
+        const person = (a: HTMLAnchorElement | undefined) => {
+          const name = clean(a?.getAttribute('aria-label') || a?.innerText).split(/ • |\n/)[0].replace(/^view\s+|[’']s profile$|\s+profile$/gi, '').trim()
+          return a && name ? { name, url: a.href.replace(/[?#].*$/, '') } : null
+        }
+        const hiring = person(after[0])
+        // the poster's card says "Job poster"; the card is the link's nearest ancestor inside the block that says so
+        const poster = person(after.find((a) => { let c: Element | null = a; for (let i = 0; i < 4 && c && c !== block; i++) { if (/job poster/i.test(clean(c.textContent))) return true; c = c.parentElement } return false }))
+        return { hiring, poster }
+      })
+      const fmt = (p: { name: string; url: string } | null) => (p ? `${p.name} ${p.url}` : '')
+      if (ppl.hiring || ppl.poster) {
+        const r = engine('ingest', 'contact', id, '--hiring', fmt(ppl.hiring), '--poster', fmt(ppl.poster))
+        notes.push(r.code === 0 ? `contact: ${r.out.replace(/^contact: /, '')}` : 'contact: save failed')
+      } else notes.push('contact: nobody found on the job page')
+    } catch { notes.push('contact: read failed') }
     if (!(await easy.count())) {
       if (/no longer accepting applications/i.test(await page.locator('body').innerText().catch(() => ''))) throw new Stop('listing closed', 'held', 'script', { closed: true })
       const labels = [...(await page.getByRole('button', { name: /appl/i }).allTextContents()), ...(await page.getByRole('link', { name: /appl/i }).allTextContents())].map((x) => x.trim())

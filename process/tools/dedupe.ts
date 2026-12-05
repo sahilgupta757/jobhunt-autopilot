@@ -75,6 +75,9 @@ export function normaliseRole(s: string | null | undefined): string {
 const SOURCE_PATTERNS: [string, RegExp][] = [
   // /jobs/view/<id>, /jobs/view/<slug>-<id> and /comm/jobs/view/<id>, with or without a query string
   ['linkedin', /^(?:https?:\/\/)?(?:[\p{L}\p{N}_-]+\.)*linkedin\.com\/(?:comm\/)?jobs\/view\/(?:[^/?#]*-)?(\p{Nd}+)(?=[/?#]|$)/iu],
+  // The job id is the `activeJob` value, such as HR251126152110, or the id after /job/ in a job path. `stated` 2026-12-02
+  ['uplers', /uplers\.com\/[^\s#]*?[?&]activeJob=([A-Za-z0-9_-]+)/u],
+  ['uplers', /uplers\.com\/(?:talent\/)?jobs?\/([A-Za-z0-9_-]+)/u],
   ['waas', /workatastartup\.com\/jobs\/(\p{Nd}+)/u],
   ['naukri', /naukri\.com\/job-listings-[^/?#]*?-(\p{Nd}+)/u],
   // A recruiter invite has no job link. Its row link is the inbox URL with the invite key as the fragment, and the
@@ -86,6 +89,7 @@ const SOURCE_PATTERNS: [string, RegExp][] = [
 const CANONICAL: Record<string, string> = {
   linkedin: 'https://www.linkedin.com/jobs/view/{}/',
   waas: 'https://www.workatastartup.com/jobs/{}',
+  uplers: 'https://platform.uplers.com/talent/all-opportunities?activeJob={}',
 }
 
 // [source, job_id, canonical_link]. source and job_id are null for an unrecognised host.

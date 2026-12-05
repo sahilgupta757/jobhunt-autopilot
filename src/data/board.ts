@@ -5,7 +5,7 @@ import { parseMissingKeywords } from '../../process/lib/rolesMarkdown.ts'
 import { MON } from '../util.ts'
 import { pdfUrl, readText, textPaths } from './files.ts'
 import type { Analytics, Board, Card, SessionInfo, Tally } from './types.ts'
-import { HELD, HOLD_LANES, holdReasons } from './holds.ts'
+import { HOLD_LANES, WAITING, holdReasons } from './holds.ts'
 import { dropReason } from './drops.ts'
 
 type Rec = Record<string, string>
@@ -13,13 +13,14 @@ interface AppEntry { id: string; folder: string; resume: string; resume_tailored
 
 const COMPONENTS: [string, number][] = [['fd_30', 30], ['ai_25', 25], ['reach_20', 20], ['level_15', 15], ['stack_10', 10]]
 
-// The board's five columns, in All and in every hunt. The engine keeps its finer statuses and lanes, and each maps to one column.
-const COLUMNS: readonly string[] = ['new', 'processing', 'held', 'applied', 'dropped']
+// The board's six columns, in All and in every hunt. The engine keeps its finer statuses and lanes, and each maps to one column.
+const COLUMNS: readonly string[] = ['new', 'processing', 'held', 'account', 'applied', 'dropped']
 export const COLUMN_OF: Readonly<Record<string, string>> = {
   new: 'new', swept: 'new',
   extracted: 'processing', scored: 'processing', ready: 'processing', queued: 'processing',
   matching: 'processing', matched: 'processing', tailoring: 'processing', tailored: 'processing', applying: 'processing',
   held: 'held', blocked_info: 'held', blocked: 'held',
+  account: 'account',
   applied: 'applied', sent: 'applied',
   skipped: 'dropped', wrong_job: 'dropped', dropped: 'dropped',
 }
@@ -73,15 +74,19 @@ function homes(ledger: Rec[]): Map<string, string> {
 }
 
 export function listSessions(): SessionInfo[] {
-  const home = [...homes(records(readText('/my-sessions/ledger/prospects.csv') ?? '', 'prospects.csv', [])).values()]
-  return hunts().reverse().map(({ name, label, sortKey }) => ({ name, label, sortKey, count: home.filter((n) => n === name).length }))
+  const ledger = records(readText('/my-sessions/ledger/prospects.csv') ?? '', 'prospects.csv', [])
+  const home = homes(ledger)
+  const done = new Set(ledger.filter((r) => COLUMN_OF[currentStatus(r.status || 'new')] === 'applied').map((r) => r.id))
+  const mine = (n: string) => [...home].filter(([, h]) => h === n)
+  return hunts().reverse().map(({ name, label, sortKey }) => ({ name, label, sortKey, count: mine(name).length, applied: mine(name).filter(([id]) => done.has(id)).length }))
 }
 
 // Rows in the ledger, for the All entry in the sidebar. Counts ids the way getBoard('all') does.
-export function ledgerCount(): number {
+export function ledgerCount(): { count: number; applied: number } {
   const text = readText('/my-sessions/ledger/prospects.csv')
-  if (!text) return 0
-  return new Set(records(text, 'prospects.csv', []).map((r) => r.id).filter(Boolean)).size
+  if (!text) return { count: 0, applied: 0 }
+  const rows = records(text, 'prospects.csv', []).filter((r) => r.id)
+  return { count: new Set(rows.map((r) => r.id)).size, applied: new Set(rows.filter((r) => COLUMN_OF[currentStatus(r.status || 'new')] === 'applied').map((r) => r.id)).size }
 }
 
 function loadApplications(problems: string[]): Map<string, AppEntry> {
@@ -141,7 +146,7 @@ function buildCard(id: string, key: string, led: Rec | undefined, board: Rec | u
     resume,
     warnings,
     // A row held after this hunt worked it shows its hold, whatever lane this hunt left it in.
-    holdReasons: holdReasons(HELD.has(led?.status ?? '') && !HOLD_LANES.has(key) ? 'held' : key, led?.notes ?? '', board?.note ?? '', HELD.has(led?.status ?? '')),
+    holdReasons: holdReasons(WAITING.has(led?.status ?? '') && !HOLD_LANES.has(key) ? 'held' : key, led?.notes ?? '', board?.note ?? '', WAITING.has(led?.status ?? '')),
     dropReason: dropReason(led?.status ?? '', led?.notes ?? ''),
     notes: led?.notes ?? '',
   }
@@ -158,6 +163,9 @@ function tally(names: string[]): Tally[] {
   return [...m.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name))
 }
 
+// The lane a card belongs to, in the Campaigns keys. LinkedIn splits by channel as the lane chip does: Easy Apply, else external.
+export const laneKey = (c: Card): string => { const s = (c.source || 'unknown').toLowerCase(); return s === 'linkedin' ? (c.channel === 'easy_apply' ? 'linkedin-ea' : 'linkedin-ex') : s }
+
 export function analytics(cards: Card[], session: boolean): Analytics {
   const scored = cards.filter((c) => c.match !== null)
   const termsOf = (ev: 'no' | 'partial') =>
@@ -168,6 +176,7 @@ export function analytics(cards: Card[], session: boolean): Analytics {
     })
   return {
     sources: tally(cards.map((c) => c.source || 'unknown')),
+    lanes: tally(cards.map(laneKey)).map((t) => ({ ...t, applied: cards.filter((c) => laneKey(c) === t.name && c.column === 'applied').length })),
     found: cards.length,
     swept: session ? cards.length : cards.filter((c) => c.column !== 'new').length,
     applied: cards.filter((c) => c.column === 'applied').length,

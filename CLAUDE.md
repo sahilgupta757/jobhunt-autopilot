@@ -27,6 +27,9 @@ because it creates the profile. `stated` 2026-11-02
   for interview prep, and an `index.json`. The tick fills it. It is gitignored.
 - `my-interviews/` holds one folder per reviewed interview, with its transcript, analysis and review, and an
   `index.json`. `/interview` fills it. It is gitignored and created at run time.
+- `my-prospects/` holds one folder per employer conversation, with its dated events and the text behind each, and an
+  `index.json`. `engine.ts prospects put` writes it. It is gitignored and created at run time. `stated` 2026-11-28
+  `engine.ts prospects sync` at every close, /retro and /interview keep it current, and `unlinked.json` in it holds what /retro must ask about. `stated` 2026-11-30
 - `my-sessions/` holds one folder per hunt, outreach, retro or profile run and the ledger in
   `my-sessions/ledger/`. It is gitignored and created at run time.
 - `phone/` holds the build, scan and publish scripts for the phone copy. `my-phone/` holds their output and is gitignored.
@@ -42,7 +45,7 @@ because it creates the profile. `stated` 2026-11-02
   `PORT-NOTES.md` inside it says what moved where. `stated` 2026-11-05
 - `node process/engine.ts --help` lists every engine command.
 - The lanes are LinkedIn in two, `linkedin-ea` for Easy Apply roles and `linkedin-ex` for roles with an
-  external apply link, `naukri` for the recruiter invites in the Naukri inbox, `hirist` for roles found by search on Hirist, `remote_boards` for remote roles read from the public feeds of Remote OK, Himalayas, Remotive and We Work Remotely, and
+  external apply link, `naukri` for the recruiter invites in the Naukri inbox, `naukri_search` for roles found by search on Naukri and applied with Quick apply `stated` 2026-12-02, `hirist` for roles found by search on Hirist, `uplers` for roles found by search on Uplers and applied with Apply Now `stated` 2026-12-02, `remote_boards` for remote roles read from the public feeds of Remote OK, Himalayas, Remotive and We Work Remotely, and
   `career_page`. `stated` 2026-11-10
   `career_page` has no harvest, so its rows come from `engine.ts outreach jobs`. A lane is live when it is in `search.live_sources` in
   `my-profile/inputs.toml` and has a runner file. `engine.ts preflight` prints the result on its
@@ -51,9 +54,9 @@ because it creates the profile. `stated` 2026-11-02
 ## The dashboard
 
 `npm run dev` starts a local Vite and React dashboard on `http://localhost:7002`, and its server on
-port 7003. A left rail holds eight areas, and the app opens on Today. A Claude card at the foot of the rail shows the open run and its last log line, or the last hunt. A card at the top of the rail shows the run's title and counts, and links to Campaigns. Campaigns shows every past and current hunt and outreach run grouped as eight campaigns: the Full hunt, Naukri invites, Hirist, Remote boards, LinkedIn Easy Apply, LinkedIn external, Role contacts and Hiring posts. `stated` 2026-11-10 Each has a Runs, Results and Settings tab. It reads `GET /api/runs`, which only reads `my-sessions/` and asks `outreach cooldown` for the LinkedIn pause. A hunt that swept two or more lanes is the Full hunt, one lane is that lane's campaign, and an outreach run counts under Role contacts for its `roles` lane and under Hiring posts for its `posts` lane, so a run that worked both shows in both. `stated` 2026-11-10 A hunt that swept no lane worked single held roles and belongs to no campaign. Jobs holds three views. Hunt shows the board and each role's scores, JD and
+port 7003. A left rail holds eight areas, and the app opens on Today. A Claude card at the foot of the rail shows the open run and its last log line, or the last hunt. A card at the top of the rail shows the run's title and counts, and links to Campaigns. Campaigns shows eight campaigns in two groups. Applications holds Naukri invites, Naukri search, Hirist, Uplers, Remote boards, LinkedIn Easy Apply and LinkedIn external. Outreach holds Role contacts and Hiring posts. A campaign is one way of reaching an employer. `stated` 2026-11-28 Each has a Runs, Results and Settings tab. It reads `GET /api/runs`, which only reads `my-sessions/` and asks `outreach cooldown` for the LinkedIn pause. A role counts under the channel that found it, whichever run worked it, so a full hunt shows in every application campaign it touched and a single-role run shows in its row's campaign. An outreach run counts under Role contacts for its `roles` lane and under Hiring posts for its `posts` lane, so a run that worked both shows in both. `stated` 2026-11-28 Jobs holds four views. Hunt shows the board and each role's scores, JD and
 resume. Retro shows what needs the candidate, then the funnel, source yield and keyword gaps. Outreach shows the
-people contacted, read from `contacted.csv`, and can send one approved reply per click through a dashboard send run, and shows each person's saved conversation. Interviews shows the reviews and transcripts in
+people contacted, read from `contacted.csv`, and can send one approved reply per click through a dashboard send run, and shows each person's saved conversation. Prospects shows every employer conversation as a timeline, read from `my-prospects/`. Each one opens with a brief, the people, where it stands and its open questions for /retro, then each step with its real text. A prospect here is one conversation with one employer. It starts once the conversation has moved two steps past the application or first contact, with one step by the employer's side. It is Active, Dormant after `[prospects] dormant_after_days` with no step, or Closed with a reason. It is not the outreach person that standing rule 9 and `[prospect]` name, and it is not a row of `prospects.csv`. The screen only reads. `stated` 2026-11-28 Interviews shows the reviews and transcripts in
 `my-interviews/`, and only reads them. Interview prep shows the candidate's preparation from
 `my-profile/interview-prep/`, plus Learn's question bank. Profile shows the profile, work portfolio and screening
 answers. Learn is the course app, at `/learn`, with its own router and no navigation of its own. Its bookmarks save
@@ -82,7 +85,7 @@ The Prep tab opens on a room where the candidate picks a section or takes a quic
 
 Two rules shape anything added to the dashboard. The board shows one status for each outcome, and the
 cause goes inside it as a reason. Before adding a status, a chip or a lane, check whether it is a
-reason under a status that exists. The engine may keep finer statuses underneath. The Prep tab stays
+reason under a status that exists. The engine may keep finer statuses underneath. The one exception is Needs an account, a column of its own between Held and Applied for rows at `account`. Most holds are account walls, and they need the candidate rather than Claude, so they keep them apart from the questions. `stated` 2026-11-26 The Prep tab stays
 calm and nearly monochrome. Labels are muted grey and sit inside the line they label. Coaching goes in
 one Tips section, a follow-up opens as one plain paragraph, and Prep never shows evidence. Ask the
 candidate before adding colour. `stated` 2026-11-02
@@ -116,28 +119,34 @@ recent activity and that brings recruiter calls. The candidate runs it every thr
 rules are in `.claude/skills/profile/SKILL.md`. `stated` 2026-11-02
 
 `/hunt` runs the whole hunt with no one present and never stops to ask. It submits every clean form and
-holds the rest for `/retro`. For a `linkedin-ea` row it runs the Easy Apply script first, and it dispatches the applier agent only when the script hands the row back, or when Top choice is allowed for the row. `stated` 2026-11-25 `/hunt --linkedin-ea`, `/hunt --linkedin-ex`, `/hunt --naukri`, `/hunt --hirist` and `/hunt --remote-boards` run one
+holds the rest for `/retro`. For a `linkedin-ea` row it runs the Easy Apply script first, and it dispatches the applier agent only when the script hands the row back, or when Top choice is allowed for the row. `stated` 2026-11-25 `/hunt --linkedin-ea`, `/hunt --linkedin-ex`, `/hunt --naukri`, `/hunt --naukri-search`, `/hunt --hirist`, `/hunt --uplers` and `/hunt --remote-boards` run one
 lane only, and `/hunt status` prints a read-only report. `/hunt --dry-run` runs the whole flow on a throwaway copy of the ledger and never submits, as the dry run section of `process/instructions.md` says. `stated` 2026-11-26 A recruiter's invite on Naukri gets an answer
 whatever its score: Apply, or Not interested when the role is plainly wrong. The `naukri` lane runs
 first. `stated` 2026-11-02 Speed is the reason for the Easy Apply window: the
 sooner an application lands, the higher it sits in the employer's pile. The hunt starts when the
 candidate starts it, in chat or from a scheduled task they set up in the Claude app. `stated` 2026-11-26 It follows `process/instructions.md`. While the LinkedIn
-security cooldown runs, a hunt works neither LinkedIn lane, and `naukri`, `hirist`, `remote_boards` and `career_page` carry on, as R9 says.
+security cooldown runs, a hunt works neither LinkedIn lane, and `naukri`, `hirist`, `uplers`, `remote_boards` and `career_page` carry on, as R9 says.
 A security check that a hunt meets starts that cooldown, whichever command hits it. `stated` 2026-11-02
 
 `/outreach` runs with no one present and asks nothing. It works in lanes, and `prospect.live_lanes` in `inputs.toml` is the switch. The `roles` lane finds one person at each applied or held role whose match is at or above `prospect.roles_match_min`. It tries the hiring manager, then the job's poster, then a recruiter. The `posts` lane searches LinkedIn posts for open roles and judges each one. Each lane drafts first contacts. The run sends them within the `[prospect]` caps and withdraws stale connection requests, all in one run folder. A bare `/outreach` runs every live lane, `roles` first. `/outreach --roles` and `/outreach --posts` run one lane. It never reads the Gmail or LinkedIn inbox and sends no reply. Anything it cannot finish is held for `/retro`. `/outreach status` prints a read-only report that includes the budget. It follows R14 of `process/instructions.md`. `stated` 2026-11-10 `/outreach --dry-run` runs the same way on a throwaway ledger and sends nothing. `stated` 2026-11-26
 
 `/retro` is the only skill that works with the candidate present, and the candidate runs it when they
-choose. Its order is fixed. Phase 1 folds the findings of past hunts and asks about the held items,
-and each answer is acted on at once in background subagents. Phase 2 answers the Gmail inbox, and checks the Naukri invite mails for any invite the hunt missed. Phase 3 answers the LinkedIn inbox the same way. Phase 4 gives suggestions, a short list
-that is concrete about the profile and the hunting strategy. Each reply is drafted and shown, the
+choose. Its order is fixed. Part 1 folds the findings of past hunts and asks about the held items,
+and each answer is acted on at once in background subagents. Part 2 answers the Gmail and LinkedIn inboxes together, and checks the Naukri invite mails for any invite the hunt missed. Part 3 gives suggestions, a short list
+that is concrete about the profile and the hunting strategy. Part 4 co-applies, once called pair application, the rows held at a human step. A bare `/retro` runs all four. `--held`, `--comms`, `--setup` and `--coapply` select Parts 1 to 4, one or more, always in that order. `stated` 2026-12-05 Each reply is drafted and shown, the
 candidate approves it or asks for changes, and it is sent. A resume is attached wherever the site
-allows it. It follows R10 of `process/instructions.md`. `stated` 2026-11-02
+allows it. It follows R10 of `process/instructions.md`. `stated` 2026-11-02 Each thread the sitting reads is
+filed on the Prospects page, and a reply it sends is filed in the same step. Filing never waits for the
+candidate's go-ahead: the sync at every close, each message /retro reads, a new prospect once the two-step
+rule is met and the refresh of each prospect's brief before Close all go in at once. Only a real doubt about
+a link is asked, and only in Part 2's Prospect questions block. `stated` 2026-11-30 Part 2 also reads Gmail's Spam and Trash, records a rejection or other outcome mail on its application, and files an ask that needs a step on a site as a question. The first sitting of a calendar month counts the month before by sender, for the Gmail searches in `mail.audit_queries`. `stated` 2026-12-01
 
 `/interview` works with the candidate in chat, when they ask. It reads `[interview] source` from `inputs.toml` and takes one recorded interview from a meeting-notes connector, a pasted transcript or a file. `stated` 2026-11-26 It saves the transcript and writes a review that quotes their answers and proposes
 better ones from their own facts. It then folds those lessons into `my-profile/interview-prep/`, so the
 Prep tab holds the corrected answers. It takes no lock, so it can run during a live hunt.
-Its rules are in `.claude/skills/interview/SKILL.md`. `stated` 2026-11-05
+Its rules are in `.claude/skills/interview/SKILL.md`. `stated` 2026-11-05 After the review is saved it runs
+`engine.ts prospects sync`, which files the interview on its prospect. It asks nothing about prospects, and
+an interview the sync cannot tie becomes an unlinked item that /retro asks about. `stated` 2026-11-30
 
 ## Standing rules
 
@@ -162,12 +171,12 @@ These override convenience, and every agent follows them.
 7. Use only the pinned Chrome from `process/local.json`. Never use the built-in browser. There are three
    exceptions. `process/tools/ea-apply.ts` drives its own Chrome profile at `.playwright/linkedin` for the
    `linkedin-ea` lane, and `process/tools/naukri.ts` drives its own at `.playwright/naukri` for the `naukri` lane.
-   `process/tools/hirist.ts` drives its own at `.playwright/hirist` for the `hirist` lane. `process/tools/li-msg.ts`
+   `process/tools/li-msg.ts`
    shares `.playwright/linkedin` to send LinkedIn replies and connection requests and to read the LinkedIn inbox.
-   `stated` 2026-11-25, Hirist and li-msg 2026-11-26
+   `stated` 2026-11-25, li-msg 2026-11-26. The `hirist` lane runs in the pinned Chrome again, and `process/tools/hirist.ts` is parked. `stated` 2026-11-27
 8. The figures under `## Private pay` in `profile.md` never leave the folder. A `[pay]` value reaches only an application form that asks for it, through `engine.ts pay value`. `engine.ts config` omits the pay figures, and `engine.ts pay below` compares a band without printing them. It compares an hourly band too. `stated` 2026-11-10 `engine.ts pay ask` prints only the one figure meant for a founder. `stated` 2026-11-07
 9. A LinkedIn message, InMail or connection request is sent only from a draft in an `/outreach`, `/retro` or dashboard send run. A prospect is the author of a hiring post, or the person `/outreach` found for an applied or held role. A prospect first message, InMail or connection request is sent by `/outreach` in the
-   same run, within the `[prospect]` caps and with no approval. A reply, on LinkedIn or by email, is
+   same run, within the `[prospect]` caps and with no approval. A draft that no send click reached carries into later `/outreach` runs for `prospect.carry_days` days. `stated` 2026-11-28 A reply, on LinkedIn or by email, is
    sent only after the candidate has seen its final text in a /retro sitting and said send in chat,
    or has seen it on the dashboard's Outreach screen and clicked Send for that one reply.
    The word or the click is logged verbatim with the time. Run `engine.ts outreach check` before each send, and

@@ -21,7 +21,7 @@ export type HistoryEvent = { at: string; label: 'identified' | 'processed' | 'he
 // The Outbox routes in server/held.ts. A conversation is read-only and runs no model.
 export type ConvEvent = { at: string; dir: 'in' | 'out'; channel: string; kind: 'mail' | 'sent' | 'replied'; who?: string; subject?: string; attachments?: string; text: string; note?: string }
 export type OutboxDraft = { text: string; sha: string; asked: string; attach: string; to: string; subject: string; channel: string; questions: string[]; from: string }
-export type Conversation = { events: ConvEvent[]; draft?: OutboxDraft | null; refuse?: string; job: Job | null; unknown: boolean; live: string | null; gap: string }
+export type Conversation = { events: ConvEvent[]; draft?: OutboxDraft | null; refuse?: string; job: Job | null; unknown: boolean; live: string | null; gap: string; prospect?: string | null }
 
 export class HeldError extends Error {
   code: string

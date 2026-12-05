@@ -16,8 +16,8 @@ employment = ""  # set me
 [search]
 # Easy Apply window floor, in minutes. The window starts when the last hunt started and is kept between these two keys.
 linkedin_ea_window_min_minutes = 30
-# Easy Apply window ceiling, in minutes.
-linkedin_ea_window_max_minutes = 180
+# Easy Apply window ceiling, in minutes. stated 2026-11-28
+linkedin_ea_window_max_minutes = 1440
 # Searched on every hunt. Short phrases reach more title variants.
 primary = []  # set me
 # Added when the primaries return little.
@@ -32,7 +32,7 @@ linkedin_ex_posted_within = ""  # set me
 # and has a runner file in process/runners/. Turning on a dormant lane needs this one edit.
 # career_page is live but has no harvest: it gets no sweep agent, and `engine.ts outreach jobs`
 # files its rows.
-live_sources = []  # set me
+live_sources = []  # set me. Lanes: naukri, naukri_search, uplers, linkedin-ea, linkedin-ex, hirist, remote_boards, career_page
 # A company here is never applied to under any title. List a company you have been rejected by, or that you rule out.
 blocked_companies = []
 
@@ -81,8 +81,8 @@ held_max_age_days = 14
 live_run_stale_hours = 6
 # Ours tags older than this many days are listed for review.
 ours_review_days = 30
-# /profile offers a Naukri change when the last one is older than this many days.
-naukri_refresh_days = 3
+# /profile offers a Naukri change when the last one is older than this many hours.
+naukri_refresh_hours = 20
 # Roles extracted per hunt. What is not reached stays queued for the next hunt.
 extract = 30
 # Roles triaged per hunt. What is not reached stays queued for the next hunt.
@@ -109,6 +109,7 @@ semantic_proceed = 50
 # Off: 0 means the middle band never holds a role.
 semantic_middle_min_match = 0
 # Off: 0 means Easy Apply takes a role at any match.
+ns_match_floor = 0  # naukri_search roles under this match are skipped with a HELD: reason
 ea_match_floor = 0
 # Work at a Startup founder send bar. Under it, the role is held for review, not messaged.
 waas_send_match_min = 60
@@ -169,7 +170,7 @@ max_search_pages = 60
 # Connection requests sent, per calendar day and per rolling 7 days.
 invites_per_day = 10
 invites_per_week = 50
-# Withdraw a connection request still pending after this many days.
+# Withdraw a connection request still pending after this many days. stated 2026-11-28
 withdraw_after_days = 7
 # Never let pending requests from this lane exceed this.
 max_pending_invites = 100
@@ -185,6 +186,35 @@ roles_match_min = 70
 roles_per_run = 5
 # LinkedIn pages the roles lane may load in one run to find people: job pages, people searches and profiles.
 people_searches_per_run = 20
+# Account search pages LinkedIn allows before it pauses search, for the whole day and every kind. Spare under it covers the odd account jobs search.
+account_searches_per_day = 66
+# Of those, the most that are post searches.
+post_searches_per_day = 45
+# Of those, the most that are people searches.
+people_searches_per_day = 10
+# A people search runs only for a role whose match is at or above this.
+people_search_min_match = 85
+# Seconds slept between two account searches, random in this range, measured from the previous one.
+search_gap_min_seconds = 20
+search_gap_max_seconds = 40
+# Account search pages in any rolling hour. stated 2026-11-27
+searches_per_hour = 10
+# First messages to 1st-degree connections and Open Profiles in a day, across both lanes. stated 2026-11-27
+messages_per_day = 20
+# Account profile views in a day. stated 2026-11-27
+profile_views_per_day = 40
+# Account job views in a day. Each LinkedIn run reads its fair share of what is left, as R9 says. stated 2026-12-01
+job_views_per_day = 250
+# The LinkedIn runs of a day, as HH:MM in IST: the Easy Apply slots and the full hunt. li-harvest divides the day's job views left among the runs still to come. stated 2026-12-01
+linkedin_run_times = ["02:00", "05:00", "08:00", "11:00", "14:00", "17:00", "20:00", "23:00"]
+# Hours li-harvest skips a lane's guest requests after that lane's own 429. The slots are 3 hours apart and a cron drifts by up to 30 minutes, so a 3-hour wait cancelled the next slot. May be a decimal. stated 2026-11-28
+guest_backoff_hours = 2.5
+# Hours only account searches stop after LinkedIn's search pause notice. stated 2026-11-27
+search_pause_hours = 48
+# Days an unsent /outreach first contact stays drafted and carries into the next /outreach run, when no send click went out. stated 2026-11-28
+carry_days = 3
+# Post search keywords, one query each: one role term plus "hiring". Only datePosted and sortBy filter them.
+post_terms = []
 
 [phone]
 # The GitHub account that phone:publish may publish to. A different gh login is refused.
@@ -214,3 +244,16 @@ primary_skills = []  # set me
 stacks_lacked = []  # set me
 # Kinds of work the candidate does not want, such as pre-sales or product management.
 work_not_wanted = []  # set me
+
+[pay_tolerance]
+# A band counts as below only when its top is this many per cent or more under the expected figure. 0 means any shortfall counts as below.
+below_pct = 0
+
+[prospects]
+# An open prospect with no event for this many days shows as Dormant.
+dormant_after_days = 10
+
+[mail]
+# Gmail searches whose mail /retro counts by sender once a month, to find senders that do not belong.
+# An empty list skips the count. Example: ["label:jobs", "in:inbox category:primary"]. `stated` 2026-12-01
+audit_queries = []

@@ -1,5 +1,6 @@
 import type { Card } from '../data/types.ts'
 import { INFO, classify } from '../data/holds.ts'
+import { laneKey } from '../data/board.ts'
 
 export type SortKey = 'match' | 'company' | 'role' | 'source' | 'channel' | 'column' | 'location' | 'dateFound' | 'appliedDate'
 type SortDir = 'asc' | 'desc'
@@ -29,7 +30,7 @@ export function applyFilters(cards: Card[], f: Filters): Card[] {
   const q = f.q.trim().toLowerCase()
   return cards.filter((c) =>
     (!q || c.company.toLowerCase().includes(q) || c.role.toLowerCase().includes(q)) &&
-    (f.sources.length === 0 || f.sources.some((s) => s.toLowerCase() === (c.source || 'unknown').toLowerCase())) &&
+    (f.sources.length === 0 || f.sources.includes(laneKey(c))) &&
     (f.columns.length === 0 || f.columns.includes(c.column)) &&
     (f.minMatch === null || (c.match !== null && c.match >= f.minMatch)))
 }
@@ -56,5 +57,7 @@ export function sortCards(cards: Card[], sort: Sort, order: readonly string[]): 
 // The one reason a held role shows on its card or row: the first recorded hold, named in plain words. Other roles have none.
 export function reasonOf(c: Card): string | null {
   const first = c.holdReasons?.[0]
-  return first ? INFO[classify(first, false).kind].label : null
+  if (!first) return null
+  const kind = classify(first, false).kind
+  return c.column === 'account' && kind === 'account' ? null : INFO[kind].label   // the column already says it
 }

@@ -6,7 +6,7 @@
 //     node process/engine.ts pay below invite <top>   <top> is the top of the band in lakh rupees a year, against the Naukri invite floor
 //     node process/engine.ts pay ask                  prints the one figure meant for a founder
 //     node process/engine.ts pay value <key>          prints one allow-listed figure for a form that asks for it
-import { cfg } from '../constants.ts'
+import { cfg, load } from '../constants.ts'
 import type { Out } from './io.ts'
 
 const USAGE = `usage: engine.ts pay below abroad <top>
@@ -16,7 +16,7 @@ const USAGE = `usage: engine.ts pay below abroad <top>
        engine.ts pay ask
        engine.ts pay value <key>
 
-below prints "below" when the top of the band is under the floor, otherwise "not below".
+below prints "below" when the top of the band is at least pay_tolerance.below_pct per cent under the floor, otherwise "not below". The invite kind takes no tolerance, because its floor is already lower.
 abroad takes US dollars a year, india and invite take lakh rupees a year and hourly takes US dollars an hour.
 ask prints the founder ask.
 value prints one key of an allow-list, for an application form that asks for it. Any other key exits 2.
@@ -24,7 +24,15 @@ No other [pay] value is ever printed.
 `
 
 // The pay keys faq.md names for the applier. notice_days_max is a day count and config prints it.
-const FORM_KEYS = ['current_inr_lakh', 'expected_india_inr_lakh', 'floor_abroad_usd_year', 'contract_floor_usd_hour', 'contract_ideal_usd_hour']
+const FORM_KEYS = ['current_inr_lakh', 'expected_india_inr_lakh', 'floor_abroad_usd_year', 'contract_floor_usd_hour', 'contract_ideal_usd_hour', 'current_variable_inr_lakh']
+
+// Optional [pay_tolerance] below_pct (not used for invite): a band is below only when its top is this many per cent or more under the figure. Missing means 0.
+function tolerancePct(): number {
+  const v = load().pay_tolerance?.below_pct
+  if (v === undefined) return 0
+  if (typeof v !== 'number' || !(v >= 0 && v < 100)) throw new PayError('pay_tolerance.below_pct must be a number from 0 to under 100')
+  return v
+}
 
 class PayError extends Error {}
 
@@ -46,7 +54,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
       const top = /^\s*\d+(?:\.\d+)?\s*$/u.test(argv[2]) ? Number(argv[2]) : NaN
       if (!Number.isFinite(top) || top <= 0) throw new PayError('<top> must be a number above 0')
       const floor = figure(argv[1] === 'abroad' ? 'floor_abroad_usd_year' : argv[1] === 'hourly' ? 'contract_floor_usd_hour' : argv[1] === 'invite' ? 'naukri_invite_floor_inr_lakh' : 'expected_india_inr_lakh')
-      out(top < floor ? 'below\n' : 'not below\n')
+      out(top < floor * (1 - (argv[1] === 'invite' ? 0 : tolerancePct()) / 100) ? 'below\n' : 'not below\n')
       return 0
     }
     throw new PayError('expected "below abroad <top>", "below india <top>", "below hourly <top>", "below invite <top>", "ask" or "value <key>"')

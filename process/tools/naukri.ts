@@ -2,8 +2,9 @@
 // `sweep` is read-only. `apply` presses only with --press. One text `claude -p` call (answerQuestions) fills a questions panel.
 // Selectors the runner does not name are guesses. Each is marked GUESS, so a first run that fails points at it.
 import { cpus, tmpdir } from 'node:os'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
+import assert from 'node:assert/strict'
 import { join } from 'node:path'
 import { chromium, type Locator, type Page } from 'playwright-core'
 import * as C from '../constants.ts'
@@ -41,6 +42,87 @@ const settle = <T>(p: Promise<T>, ms: number): Promise<T | 'PENDING'> => Promise
 const ist = (offsetMs = 0) => new Date(Date.now() + 5.5 * 3600_000 + offsetMs).toISOString()
 // the JD and card samples never keep an email address or a phone number
 const scrub = (s: string) => s.replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, '[email removed]').replace(/\+?\d[\d\s().-]{8,}\d/g, '[number removed]')
+
+// ---- email asks ------------------------------------------------------------------------------------------------
+// An invite or JD that asks for a resume or details by email. Always read from the raw text, before scrub removes the address.
+const ADDR = /[\w.+-]+@[\w-]+(?:\.[\w-]+)+/g
+const okAddr = (a: string) => !/naukri\.com|naukimg|no-?reply/i.test(a)
+const ASK_VERB = /\b(e-?mail|mail|send|share|forward|revert|reply)\b/i
+const ASK_ITEM = /\b(resume|cv|profile|details|ctc|notice|experience)\b/i
+// shortcut: a text with no usable address is never an ask, because nothing can be sent. Sentence split is by . ! ? and line breaks.
+function mailAsk(text: string): { to: string; quotes: string[] } | null {
+  const all = (text.match(ADDR) ?? []).filter(okAddr)
+  if (!all.length) return null
+  const lines = text.split('\n').map((l) => l.trim())
+  const quotes: string[] = []
+  let to = ''
+  for (let i = 0; i < lines.length; i++) {
+    for (const s of lines[i].split(/(?<=[.!?])\s+/)) {
+      const adr = (s.match(ADDR) ?? []).filter(okAddr)
+      if (!ASK_VERB.test(s) || !(ASK_ITEM.test(s) || adr.length)) continue
+      quotes.push(s); to ||= adr[0] ?? ''
+      if (/:$/.test(s)) for (let j = i + 1; j < lines.length && j <= i + 12 && lines[j] && lines[j].length < 120; j++) quotes.push(lines[j])
+    }
+  }
+  return quotes.length ? { to: to || all[0], quotes: [...new Set(quotes)] } : null
+}
+let lastAsk: { to: string; quotes: string[] } | null = null
+
+function selfcheck(): number {
+  assert.equal(mailAsk('Please revert to my email with details: a@b.com')?.to, 'a@b.com')
+  assert.equal(mailAsk('Kindly share your updated resume at hr@firm.in.')?.to, 'hr@firm.in')
+  assert.equal(mailAsk('Apply on naukri.com. Mail us via no-reply@naukri.com'), null)
+  const l = mailAsk('Please share the following details:\n- notice period\n- expected CTC\n\nContact: hr@x.io')
+  assert.equal(l?.to, 'hr@x.io'); assert.equal(l?.quotes.length, 3)
+  assert.equal(mailAsk('We are hiring engineers. Write to hr@x.io for a chat about the weather'), null) // verb "write" is not an ask verb
+  console.log('selfcheck ok')
+  return 0
+}
+
+// Files one `email` finding for /retro unless the row id or link already has one in any session, or the outreach ledger holds the thread for this role.
+// The ledger row id of an inbox link: the prospects row, else the applied row's role file. '' when there is none.
+function ledgerId(link: string): string {
+  try {
+    const p = readDicts(readFileSync(C.PROSPECTS, 'utf8')).rows.find((x) => x['link'] === link)?.['id']
+    if (p) return p
+    const f = readDicts(readFileSync(C.APPLIED, 'utf8')).rows.find((x) => x['link'] === link)?.['role_file'] ?? ''
+    return /(\d{4}-\d\d-\d\d-NK-\d+)/.exec(f)?.[1] ?? ''
+  } catch { return '' }
+}
+// The date a ledger row was found, when the card shows none. '' when unknown.
+function ledgerDate(link: string): string {
+  try { return readDicts(readFileSync(C.PROSPECTS, 'utf8')).rows.find((x) => x['link'] === link)?.['date_found'] ?? '' } catch { return '' }
+}
+const tidy = (x: string) => x.replace(/\s+/g, ' ').trim()
+// A Naukri company name arrives with its rating glued on, such as "Acme Systems3.7".
+const unrate = (x: string) => tidy(x).replace(/(?<=[A-Za-z)])\d(?:\.\d)?$/, '')
+
+function fileMailAsk(S: string, m0: { id: string; company: string; role: string; link: string; date: string }, ask: { to: string; quotes: string[] }, dry = false): string {
+  const lid = /#[0-9a-f]{12}$/.test(m0.link) ? ledgerId(m0.link) : ''
+  const m = { ...m0, id: lid || m0.id, company: unrate(m0.company), role: tidy(m0.role) }
+  const noRow = !lid && /^NK-[0-9a-f]{12}$/.test(m.id) ? ' (no ledger row)' : ''
+  for (const d of readdirSync(C.SESSIONS)) {
+    let t = ''
+    try { t = readFileSync(join(C.SESSIONS, d, 'notes.md'), 'utf8') } catch { continue }
+    for (const x of t.matchAll(/<!-- finding (\{.*\}) -->/g)) {
+      try { const j = JSON.parse(x[1]); if (j.kind === 'email' && (j.id === m.id || j.id === m0.id || j.proposed?.link === m.link)) return 'skipped: already filed in ' + d } catch { /* next */ }
+    }
+  }
+  const oc = engine('outreach', 'check', '--thread', `email:${ask.to}`)
+  if (oc.code === 2 && nrm(m.role) && nrm(oc.out).includes(nrm(m.role))) return 'skipped: already emailed for this role'
+  const pay = ask.quotes.some((q) => /\b(ctc|salary|pay|notice|expected|current)\b/i.test(q))
+  const proposed = {
+    link: m.link,
+    reason: `Naukri ${m.date || 'date unknown'}${noRow}, ${m.company}, ${m.role}: ${ask.quotes.map((q) => `"${q}"`).join(' ').slice(0, 600)}${pay ? ' /retro must fill the pay and notice details, which go only through the pay rule.' : ''}`,
+    to: ask.to, subject: `${m.role} - application`,
+    body: `Hello,\n\nThank you for your note about the ${m.role} role${m.company && !/^client not named/i.test(m.company) ? ' with ' + m.company : ''}. I have applied on Naukri and attach my updated resume. The role matches my work building and deploying production GenAI and agentic systems.\n\nPlease tell me what else you need.\n\nBest regards`,
+    attach_resume: true,
+  }
+  const f = { kind: 'email', stage: 'apply', id: m.id, summary: tidy(`${m.company} ${m.role} asks for a resume or details by email`).slice(0, 160), proposed }
+  if (dry) { console.log('DRY-RUN would file: ' + JSON.stringify(f)); return 'dry' }
+  const r = engine('--session', S, 'finding', 'add', '--json', JSON.stringify(f))
+  return r.code === 0 ? 'filed' : 'error: finding add exited ' + r.code
+}
 
 // ---- walls -----------------------------------------------------------------------------------------------------
 
@@ -124,19 +206,27 @@ async function readCard(p: Page, n: number): Promise<Card> {
   }, n)
   const text = r.lines.join('\n')
   const m = (re: RegExp) => re.exec(text)?.[1]?.trim() ?? ''
-  const ageRe = /(\d+\+?\s*(?:min\w*|h\w*|d\w*|w\w*|mo\w*)\s*ago|today|yesterday|just now)/i
+  const ageRe = /(\d+\+?\s*(?:min\w*|h\w*|d\w*|w\w*|mo\w*)\s*ago|today|yesterday|just now|\d{1,2}\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\b)/i
   // Seen 25 Nov: [Hiring for, <client>, Posted by <agency>, <age>, <title>, <location>, <pay>, <skills>, <years>].
-  const a = r.lines.findIndex((x) => ageRe.test(x))
+  // 2 Dec: the card holds no date. [company, recruiter initials, name, message, You shared interest, title, location, pay, skills, years].
+  const a = r.lines.findIndex((x) => ageRe.test(x) || /^you shared interest$/i.test(x))
   const hf = r.lines.findIndex((x) => /^hiring for$/i.test(x))
   return {
-    title: (a >= 0 ? r.lines[a + 1] : '') || r.title || r.lines[0] || '', company: r.company || r.lines[1] || '',
+    title: tidy((a >= 0 ? r.lines[a + 1] : '') || r.title || r.lines[0] || ''), company: unrate(r.lines[0] || r.company),
     location: (a >= 0 ? r.lines[a + 2] : '') || r.location,
     pay: m(/^(not disclosed|[\d.]+\s*[kl]?\s*-\s*[\d.]+\s*(?:lacs?|lpa|cr|[kl])\b.*)$/im), exp: m(/(\d+\s*-\s*\d+\s*(?:yrs?|years?))/i),
-    age: m(ageRe), agency: m(/posted by\s+(.+)/i), hiringFor: hf >= 0 ? r.lines[hf + 1] ?? '' : m(/hiring for\s+(.+)/i), lines: r.lines,
+    age: r.lines.filter((x) => x.length < 40).map((x) => ageRe.exec(x)?.[1]).find(Boolean) ?? '', agency: unrate(m(/posted by\s+(.+)/i)), hiringFor: unrate(hf >= 0 ? r.lines[hf + 1] ?? '' : m(/hiring for\s+(.+)/i)), lines: r.lines,
   }
 }
 
 function postedAt(age: string): string {
+  const dm = /^(\d{1,2})\s+([a-z]{3})/i.exec(age.trim())
+  if (dm && !/ago/i.test(age)) {
+    const mon = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(dm[2].toLowerCase())
+    if (mon < 0) return ''
+    const y = Number(ist().slice(0, 4)), d = `${y}-${String(mon + 1).padStart(2, '0')}-${dm[1].padStart(2, '0')}`
+    return d > ist().slice(0, 10) ? `${y - 1}${d.slice(4)}` : d
+  }
   const m = /(\d+)\+?\s*(min|h|d|w|mo)/i.exec(age)
   if (!m) return /today|just now/i.test(age) ? ist().slice(0, 10) : /yesterday/i.test(age) ? ist(-86_400_000).slice(0, 10) : ''
   const n = Number(m[1]), u = m[2].toLowerCase()
@@ -146,12 +236,15 @@ function postedAt(age: string): string {
 
 // Bring card n into view and click its title. The drawer is the nearest ancestor of its Not interested (or Apply) control that holds
 // no card, which is tagged data-nk-drawer. GUESS: that shape, and the title selector. Returns the drawer text.
-async function openDrawer(p: Page, n: number): Promise<{ drawer: Locator; text: string }> {
+async function openDrawer(p: Page, n: number, o: { applied?: boolean } = {}): Promise<{ drawer: Locator; text: string }> {
   const card = p.locator(CARD).nth(n)
   await card.scrollIntoViewIfNeeded({ timeout: 10_000 })
   const title = card.locator('[class*="title" i]').first()
   await press(p, (await title.count()) ? title : card)
-  const ctl = p.getByRole('button', { name: /^(not interested|apply)$/i }).or(p.getByText(/^(Not interested|Apply)$/)).first()
+  // the backfill also opens answered cards, whose drawer shows Applied
+  const re = o.applied ? /^(not interested|apply|applied)$/i : /^(not interested|apply)$/i
+  const ctl = o.applied ? p.getByRole('button', { name: re }).or(p.getByText(re)).filter({ visible: true }).first()
+    : p.getByRole('button', { name: /^(not interested|apply)$/i }).or(p.getByText(/^(Not interested|Apply)$/)).first()
   await ctl.waitFor({ timeout: 10_000 }).catch(() => { throw new Stop('the drawer did not open') })
   await ctl.evaluate((el) => {
     document.querySelectorAll('[data-nk-drawer]').forEach((x) => x.removeAttribute('data-nk-drawer'))
@@ -189,6 +282,7 @@ async function login(): Promise<number> {
 
 // ---- sweep -----------------------------------------------------------------------------------------------------
 
+const sweepAsks: { company: string; role: string; link: string; date: string; ask: { to: string; quotes: string[] } }[] = []
 // `out` holds the sweep JSON and the summary. The JD files go to `jdDir`, which the matcher reads. `hunt-sweep` passes the ledger's roles folder.
 async function sweep(out: string, jdDir = out): Promise<number> {
   mkdirSync(out, { recursive: true }); mkdirSync(jdDir, { recursive: true })
@@ -217,21 +311,26 @@ async function sweep(out: string, jdDir = out): Promise<number> {
       for (const [n, k] of keys.entries()) {
         if (seen.has(k.key)) continue
         seen.add(k.key); stats.cards_seen++
-        if (k.answered) { stats.answered++; continue }
-        stats.unanswered++
+        // answered and spent invites are still opened, because their JD may ask for an email that nobody has sent
+        const askOf = async (c: Card, company: string, link: string) => {
+          try { const d = await openDrawer(page, n, { applied: true }); const ask = mailAsk(d.text); await closeDrawer(page, d.drawer); if (ask) sweepAsks.push({ company, role: c.title, link, date: postedAt(c.age).slice(0, 10), ask }) } catch (e) { if (e instanceof Stop && /SECURITY|SIGNED/.test(e.message)) throw e }
+        }
         const c = await readCard(page, n)
-        if (diag.card_sample.length < 2) diag.card_sample.push(c.lines.map(scrub))
         const hidden = !c.company || /^hiring for/i.test(c.company) || !!c.hiringFor
         const company = hidden ? `Client not named (${c.agency || 'agency'})` : c.company
         const link = `${INBOX}#${k.key}`
-        if (engine('dedupe', 'check', company, c.title, link).code === 2) { stats.spent++; continue }
+        if (k.answered) { stats.answered++; await askOf(c, company, link); continue }
+        stats.unanswered++
+        if (diag.card_sample.length < 2) diag.card_sample.push(c.lines.map(scrub))
+        if (engine('dedupe', 'check', company, c.title, link).code === 2) { stats.spent++; await askOf(c, company, link); continue }
         let jd = ''
         try {
           const d = await openDrawer(page, n)
           jd = d.text; diag.drawer_chars.push(jd.length)
           await closeDrawer(page, d.drawer)
         } catch (e) { if (e instanceof Stop && /SECURITY|SIGNED/.test(e.message)) throw e }
-        if (jd) writeFileSync(join(jdDir, `naukri-${k.key}.jd.md`), `<!-- source: ${link}, read ${ist().slice(0, 10)} -->\n${scrub(jd)}\n`)
+        const jask = mailAsk(jd) // read from the raw text, before scrub removes the address
+        if (jd) writeFileSync(join(jdDir, `naukri-${k.key}.jd.md`), `<!-- source: ${link}, read ${ist().slice(0, 10)}${jask ? `, email ask to ${jask.to}` : ''} -->\n${scrub(jd)}\n`)
         else stats.no_jd++
         const notes = [c.exp && `experience ${c.exp}`, c.agency && 'posted by an agency', !jd && 'JD not read'].filter(Boolean).join('; ')
         rows.push({
@@ -252,6 +351,137 @@ async function sweep(out: string, jdDir = out): Promise<number> {
     if (wallSeen && jdDir === out) console.log(`Record it: node process/engine.ts --session <S> session sweep naukri status=failed reason="login wall"`)
     return wallSeen === 'security' ? 4 : wallSeen === 'signedout' ? 5 : 1
   } finally { clearTimeout(overall); await close() }
+}
+
+// ---- search lane -----------------------------------------------------------------------------------------------
+
+const SEARCH = 'naukri_search'
+const SEARCH_URL = (w: string) => `https://www.naukri.com/${w.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')}-jobs?k=${encodeURIComponent(w)}&jobAge=3`
+const SEARCH_JD_CAP = 60, SEARCH_SCROLLS = 6
+
+// Search words are the hirist lane's keys: [search] primary, then rotation when the primaries return little. The page's own /jobapi/v3/search replies are the harvest.
+async function searchSweep(out: string, jdDir = out): Promise<number> {
+  mkdirSync(out, { recursive: true }); mkdirSync(jdDir, { recursive: true })
+  const t0 = Date.now()
+  const stats = { cards_seen: 0, offsite: 0, kept: 0, spent: 0, no_jd: 0 }
+  const rows: Record<string, unknown>[] = []
+  const perQuery: { q: string; kept: number }[] = []
+  const jobs = new Map<string, any>()
+  const firing = ist().slice(0, 13).replace('T', '-')
+  const conf = C.cfg()
+  const clean = (q: string) => q.replace(/"/g, '').trim()
+  const ctx = await launch(true)
+  let closing = false
+  const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) }
+  const done = (status: string, reason: string) => {
+    writeFileSync(join(out, 'naukri-search-sweep-summary.json'), JSON.stringify({ status, reason, firing, seconds: +((Date.now() - t0) / 1000).toFixed(1), ...stats, perQuery }, null, 1) + '\n')
+    console.log(`${status}${reason ? ': ' + reason : ''}. jobs seen ${stats.cards_seen}, off-site ${stats.offsite}, kept ${stats.kept}, spent ${stats.spent}, without JD ${stats.no_jd}`)
+  }
+  const overall = setTimeout(async () => { done('failed', 'overall timeout'); await close(); process.exit(3) }, 1_500_000)
+  try {
+    const page = ctx.pages()[0] ?? (await ctx.newPage())
+    let collecting = true
+    page.on('response', async (r) => {
+      if (!collecting || !r.url().includes('/jobapi/v3/search')) return
+      try { for (const d of (await r.json()).jobDetails ?? []) if (d?.jobId) jobs.set(String(d.jobId), d) } catch { /* not JSON */ }
+    })
+    const runQuery = async (q: string) => {
+      const before = new Set(jobs.keys())
+      await page.goto(SEARCH_URL(q), { waitUntil: 'domcontentloaded' })
+      await checkWall(page)
+      await page.waitForTimeout(4000)
+      let last = jobs.size, same = 0
+      await page.mouse.move(700, 500)
+      for (let i = 0; i < SEARCH_SCROLLS && same < 2; i++) {
+        await page.mouse.wheel(0, 2500); await page.waitForTimeout(2000)
+        same = jobs.size === last ? same + 1 : 0; last = jobs.size
+      }
+      perQuery.push({ q, kept: [...jobs.keys()].filter((k) => !before.has(k)).length })
+    }
+    for (const q of conf.search_primary.map(clean).filter(Boolean)) await runQuery(q)
+    if (jobs.size < 10) for (const q of conf.search_rotation.map(clean).filter(Boolean)) await runQuery(q)
+    collecting = false
+    if (!jobs.size) throw new Stop('no /jobapi/v3/search reply caught from any query (empty results or a changed page)')
+    for (const d of jobs.values()) {
+      stats.cards_seen++
+      if (d.companyApplyJob) { stats.offsite++; continue }
+      const link = /^https?:/.test(d.jdURL ?? '') ? d.jdURL : `https://www.naukri.com${d.jdURL ?? ''}`
+      const company = d.companyName || 'Company not named'
+      const ph = (t: string): string => String((d.placeholders ?? []).find((x: any) => x?.type === t)?.label ?? '')
+      if (engine('dedupe', 'check', company, d.title ?? '', link).code === 2) { stats.spent++; continue }
+      const ts = Number(d.createdDate)
+      const pay = ph('salary')
+      let jd = '', addr = ''
+      if (rows.length < SEARCH_JD_CAP) {
+        try {
+          await page.goto(link, { waitUntil: 'domcontentloaded' }); await checkWall(page)
+          jd = await page.locator('[class*="_jd__"]').first().innerText({ timeout: 15_000 })
+        } catch (e) { if (e instanceof Stop && /SECURITY|SIGNED/.test(e.message)) throw e }
+      }
+      const ask = mailAsk(jd)
+      if (ask) addr = ask.to
+      if (jd) writeFileSync(join(jdDir, `naukri-search-${d.jobId}.jd.md`), `<!-- source: ${link}, read ${ist().slice(0, 10)}${addr ? `, email ask to ${addr}` : ''} -->\n${scrub(jd)}\n`)
+      else stats.no_jd++
+      rows.push({
+        source: SEARCH, channel: 'direct', company, role: d.title ?? '', location: ph('location'), link, drop_reason: null,
+        salary_band: !pay || /not disclosed/i.test(pay) ? '' : pay, salary_period: pay && !/not disclosed/i.test(pay) ? 'year' : '',
+        posted_at: ts > 1e11 ? new Date(ts + 5.5 * 3600_000).toISOString().slice(0, 10) : String(d.createdDate ?? '').slice(0, 10),
+        notes: [ph('experience') && `experience ${ph('experience')}`, !jd && 'JD not read', addr && 'JD asks for an email'].filter(Boolean).join('; '),
+      })
+      stats.kept++
+    }
+    writeFileSync(join(out, `${firing}-${SEARCH}-1.json`), JSON.stringify({ source: SEARCH, firing, queries: perQuery.map((x) => x.q), rows }, null, 1) + '\n')
+    done('ok', '')
+    return 0
+  } catch (e) {
+    done('failed', e instanceof Stop ? e.message : 'ERROR: ' + (e as Error).message.split('\n')[0])
+    return wallSeen === 'security' ? 4 : wallSeen === 'signedout' ? 5 : 1
+  } finally { clearTimeout(overall); await close() }
+}
+
+// Opens every invite drawer, answered and applied cards included, presses nothing, and files the email asks the lane missed.
+async function backfill(days: number, session: string | undefined, dry: boolean): Promise<number> {
+  const hunts = readdirSync(C.SESSIONS).filter((d) => /-hunt$/.test(d) && existsSync(join(C.SESSIONS, d, 'notes.md')))
+    .map((d) => ({ d, t: statSync(join(C.SESSIONS, d, 'notes.md')).mtimeMs })).sort((a, b) => b.t - a.t)
+  const S = session ?? (hunts[0] ? join(C.SESSIONS, hunts[0].d) : '')
+  if (!S || !existsSync(S)) { console.error('no session folder to file into: pass --session'); return 2 }
+  const cutoff = ist(-days * 86_400_000).slice(0, 10)
+  const st = { cards: 0, declined: 0, old: 0, undated: 0, asks: 0, filed: 0 }
+  const ctx = await launch(true)
+  let closing = false
+  const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) }
+  try {
+    const page = ctx.pages()[0] ?? (await ctx.newPage())
+    await gotoInbox(page)
+    const seen = new Set<string>()
+    for (const [ci, chip] of CHIPS.entries()) {
+      if (!(await openChip(page, chip)) && ci > 0) continue
+      for (const [n, k] of (await keysOf(page)).entries()) {
+        if (seen.has(k.key)) continue
+        seen.add(k.key); st.cards++
+        const c = await readCard(page, n)
+        // GUESS: a declined card says so in its text
+        if (c.lines.some((l) => /\b(declined|not interested)\b/i.test(l) && !/^not interested$/i.test(l))) { st.declined++; continue }
+        const at = postedAt(c.age)
+        if (at && at.slice(0, 10) < cutoff) { st.old++; continue }
+        if (!at) st.undated++
+        let text = ''
+        try { const d = await openDrawer(page, n, { applied: true }); text = d.text; await closeDrawer(page, d.drawer) } catch (e) { if (e instanceof Stop && /SECURITY|SIGNED/.test(e.message)) throw e }
+        const ask = mailAsk(text)
+        if (!ask) continue
+        st.asks++
+        const company = !c.company || /^hiring for/i.test(c.company) || c.hiringFor ? `Client not named (${c.agency || 'agency'})` : c.company
+        const r = fileMailAsk(S, { id: `NK-${k.key}`, company, role: c.title, link: `${INBOX}#${k.key}`, date: at ? at.slice(0, 10) : ledgerDate(`${INBOX}#${k.key}`) }, ask, dry)
+        if (r === 'filed') st.filed++
+        console.log(`${k.key} ${company} | ${c.title}: ${r}`)
+      }
+    }
+    console.log(`backfill ${dry ? '(dry run) ' : ''}into ${S}: cards ${st.cards}, declined ${st.declined}, older than ${days} days ${st.old}, date unknown ${st.undated}, asks ${st.asks}, filed ${st.filed}`)
+    return 0
+  } catch (e) {
+    console.log('backfill failed: ' + (e instanceof Stop ? e.message : (e as Error).message.split('\n')[0]))
+    return wallSeen === 'security' ? 4 : wallSeen === 'signedout' ? 5 : 1
+  } finally { await close() }
 }
 
 // ---- apply -----------------------------------------------------------------------------------------------------
@@ -315,18 +545,26 @@ async function fillField(panel: Locator, f: PF & { idxs?: string[] }, value: str
   }
 }
 
-type Plan = { id: string; company: string; role: string; link: string; key: string }
+// key is the invite key of an inbox row. job is the Naukri job id of a search row (its link is the job page).
+type Plan = { id: string; company: string; role: string; link: string; key: string; job: string }
 function loadPlan(id: string): Plan {
   const r = readDicts(readFileSync(C.PROSPECTS, 'utf8')).rows.find((x) => x['id'] === id)
   if (!r) throw new Error(`no prospects row ${id}`)
   const link = r['link'] ?? ''
-  const key = /^https:\/\/www\.naukri\.com\/mnjuser\/inbox#([0-9a-f]{12})$/.exec(link)?.[1]
-  if (!key) throw new Error(`row ${id} has no Naukri invite key in its link`)
-  return { id, company: r['company'] ?? '', role: r['role'] ?? '', link, key }
+  const key = /^https:\/\/www\.naukri\.com\/mnjuser\/inbox#([0-9a-f]{12})$/.exec(link)?.[1] ?? ''
+  const job = /^https:\/\/www\.naukri\.com\/job-listings-[^?#]*-(\d+)(?:[?#]|$)/.exec(link)?.[1] ?? ''
+  if (!key && !job) throw new Error(`row ${id} has no Naukri invite key or job id in its link`)
+  return { id, company: r['company'] ?? '', role: r['role'] ?? '', link, key, job }
 }
 
 const nrm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '')
 const either = (x: string, y: string) => !!nrm(x) && !!nrm(y) && (nrm(x).includes(nrm(y)) || nrm(y).includes(nrm(x)))
+
+// A job page shows Applied (a span holding the text and a check icon) when the span slides from translate-y-full to translate-y-0, or as a plain Applied label.
+// An unapplied page also holds the Applied span, hidden under a translate-y-full ancestor, so the pill counts only on a disabled button.
+const jobApplied = (p: Page) => p.evaluate(() => Array.from(document.querySelectorAll('button')).some((b) => b.disabled && /\bApplied\b/.test(b.innerText || ''))).catch(() => false)
+
+const quickApply = (p: Page) => p.locator('button').filter({ hasText: /^quick apply/i }).first()
 
 async function apply(id: string, o: { out: string; press: boolean; triage: string }): Promise<Res> {
   const t0 = Date.now()
@@ -358,32 +596,51 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
   const overall = setTimeout(async () => { res.reasons.push('overall timeout'); await close(); fin(); process.exit(3) }, 420_000)
   try {
     const page = ctx.pages()[0] ?? (await ctx.newPage())
-    await gotoInbox(page)
-    // find the card by key under each chip
-    let n = -1
-    for (const chip of CHIPS) {
-      await openChip(page, chip)
-      n = (await keysOf(page)).findIndex((k) => k.key === row.key)
-      if (n >= 0) { if ((await keysOf(page))[n].answered) throw new Stop('the card shows You shared interest', 'already_applied', { route: 'script' }); break }
+    let drawer!: Locator, text: string
+    if (row.job) {
+      if (notInterested) throw new Stop('Not interested does not apply to a search row', 'held', { route: 'script' })
+      await page.goto(row.link, { waitUntil: 'domcontentloaded' })
+      await checkWall(page)
+      const jd = page.locator('[class*="_jd__"]').first()
+      await jd.waitFor({ timeout: 20_000 }).catch(() => { throw new Stop('the job page shows no JD (closed, or a changed page)', 'failed', { closed: true, route: 'script' }) })
+      text = await jd.innerText().catch(() => '')
+      if (await jobApplied(page)) throw new Stop('the job page already shows Applied', 'already_applied', { route: 'script' })
+      const head = await page.locator('h1').first().innerText().catch(() => '')
+      if (head && !either(head, row.role)) throw new Stop('FOCUS COLLISION DETECTED: the page title does not name the role', 'held', { route: 'script' })
+      drawer = page.locator('body')
+      // the Quick apply button is a sticky bar that renders only after a scroll, and its text holds a hidden "Applied" span
+      await page.mouse.wheel(0, 400)
+      await quickApply(page).waitFor({ timeout: 10_000 }).catch(() => {})
+      res.drawer_buttons.push(...(await quickApply(page).count() ? ['Quick apply'] : []))
+    } else {
+      await gotoInbox(page)
+      // find the card by key under each chip
+      let n = -1
+      for (const chip of CHIPS) {
+        await openChip(page, chip)
+        n = (await keysOf(page)).findIndex((k) => k.key === row.key)
+        if (n >= 0) { if ((await keysOf(page))[n].answered) throw new Stop('the card shows You shared interest', 'already_applied', { route: 'script' }); break }
+      }
+      if (n < 0) throw new Stop('invite no longer on the page', 'failed', { closed: true, route: 'script' })
+      const d = await openDrawer(page, n)
+      drawer = d.drawer; text = d.text
+      if (!either(text, row.role)) throw new Stop('FOCUS COLLISION DETECTED: the drawer does not name the role', 'held', { route: 'script' })
+      for (const b of await drawer.getByRole('button').allInnerTexts().catch(() => [])) if (/^(apply|not interested)$/i.test(b.trim())) res.drawer_buttons.push(b.trim())
     }
-    if (n < 0) throw new Stop('invite no longer on the page', 'failed', { closed: true, route: 'script' })
-    const { drawer, text } = await openDrawer(page, n)
-    if (!either(text, row.role)) throw new Stop('FOCUS COLLISION DETECTED: the drawer does not name the role', 'held', { route: 'script' })
-    for (const b of await drawer.getByRole('button').allInnerTexts().catch(() => [])) if (/^(apply|not interested)$/i.test(b.trim())) res.drawer_buttons.push(b.trim())
     res.plan = notInterested ? 'not_interested' : 'apply'
-    // an email ask goes to the applier, which files the email finding. The address is never read into the result.
-    const mailAsk = /[\w.+-]+@(?!(?:[\w-]+\.)*naukri\.com)[\w-]+\.\w/.test(text) && /\b(mail|send|share|forward|write)\b[^.\n]{0,60}\b(resume|cv|profile|details)\b|\b(resume|cv|profile|details)\b[^.\n]{0,60}\b(mail|send|share|forward)\b/i.test(text)
+    // an email ask is kept for hunt(), which files the email finding. The application carries on. The address stays out of the result.
+    lastAsk = mailAsk(text)
     res.route = 'script'
-    if (!o.press) { res.outcome = 'stopped_before_submit'; notes.push(`would ${notInterested ? 'press Not interested' : 'press Apply'}; a questions or resume panel shows only after the press`); if (mailAsk) notes.push('JD asks for an email'); return res }
-    if (mailAsk) throw new Stop('the JD asks for an email: the applier files the email finding', 'held', { route: 'fallback' })
+    if (!o.press) { res.outcome = 'stopped_before_submit'; notes.push(`would ${notInterested ? 'press Not interested' : row.job ? 'press Quick apply' : 'press Apply'}; a questions or resume panel shows only after the press`); if (lastAsk) notes.push('JD asks for an email'); return res }
+    if (lastAsk) notes.push('JD asks for an email')
     const press1 = async (name: RegExp) => {
-      const b = drawer.getByRole('button', { name }).or(drawer.getByText(name)).first()
+      const b = row.job && !notInterested ? quickApply(page) : drawer.getByRole('button', { name }).or(drawer.getByText(name)).first()
       if (!(await b.count())) throw new Stop(`no ${name.source} control in the drawer`)
       const c0 = clicks
       await press(page, b)
       return clicks > c0
     }
-    const waitAnswered = async (ms: number) => { for (let w = 0; w < ms / 500; w++) { await page.waitForTimeout(500); if (await answeredNow(page, row.key)) return true } return false }
+    const waitAnswered = async (ms: number) => { for (let w = 0; w < ms / 500; w++) { await page.waitForTimeout(500); if (row.job ? await jobApplied(page) : await answeredNow(page, row.key)) return true } return false }
 
     if (notInterested) {
       await press1(/^not interested$/i)
@@ -392,12 +649,13 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       throw new Stop('Not interested did not settle: the page may ask for a reason')
     }
 
-    const rsv = engine('dedupe', 'reserve', '--id', id, '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--source', 'naukri')
+    const src = row.job ? SEARCH : 'naukri'
+    const rsv = engine('dedupe', 'reserve', '--id', id, '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--source', src)
     if (rsv.code !== 0) throw new Stop(rsv.code === 2 ? 'STOPPED: opening already reserved or spent' : `STOPPED: dedupe reserve exited ${rsv.code}`, 'held')
     reserved = true
     clearTimeout(overall) // nothing may exit between the click and the record
     const c0 = clicks
-    try { await press1(/^apply$/i) } catch (e) { if (clicks === c0) { engine('dedupe', 'unreserve', '--id', id, '--reason', 'the Apply click was never sent'); reserved = false } throw e }
+    try { await press1(row.job ? /^quick apply$/i : /^apply$/i) } catch (e) { if (clicks === c0) { engine('dedupe', 'unreserve', '--id', id, '--reason', 'the Apply click was never sent'); reserved = false } throw e }
     // success: the card reads You shared interest. Otherwise a panel may open.
     const savePanel = () => page.getByRole('button', { name: /^save$/i }).or(page.getByText(/^Save$/)).first()
     let ok = false
@@ -406,6 +664,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       const save = savePanel()
       if (!(await save.isVisible().catch(() => false))) {
         if (await page.locator('input[type=file]').count()) throw new Stop('a resume panel opened: not mapped, the applier takes it')
+        if (row.job && !/(^|\.)naukri\.com$/.test(new URL(page.url()).hostname)) throw new Stop('the apply went off-site to ' + new URL(page.url()).hostname)
         throw new Stop('no success state and no questions panel')
       }
       await save.evaluate((el) => {
@@ -444,7 +703,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
     }
     if (!ok) throw new Stop('the questions panel did not finish in 6 rounds')
     res.outcome = 'applied'; res.applied_date = ist().slice(0, 10)
-    const rec = engine('dedupe', 'record', '--source', 'naukri', '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--role-file', `my-sessions/ledger/roles/${id}.md`)
+    const rec = engine('dedupe', 'record', '--source', src, '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--role-file', `my-sessions/ledger/roles/${id}.md`)
     if (rec.code !== 0) notes.push('RECORD FAILED')
     reserved = false
     return res
@@ -457,6 +716,11 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       try {
         const pg = ctx.pages()[0]
         await pg.keyboard.press('Escape').catch(() => {})
+        if (row.job) {
+          await pg.goto(row.link, { waitUntil: 'domcontentloaded' }); await pg.waitForTimeout(3000)
+          if (!(await jobApplied(pg))) { engine('dedupe', 'unreserve', '--id', id, '--reason', s.message.slice(0, 150)); reserved = false }
+          return res
+        }
         await gotoInbox(pg)
         for (const chip of CHIPS) { if (await openChip(pg, chip).catch(() => false)) { const k = (await keysOf(pg)).find((x) => x.key === row.key); if (k) { if (!k.answered) { engine('dedupe', 'unreserve', '--id', id, '--reason', s.message.slice(0, 150)); reserved = false } break } } }
       } catch { notes.push('WARNING: reload check threw, the reservation stays') }
@@ -477,28 +741,29 @@ const first = (s: string) => s.split('\n')[0]
 const walled = (why: string) => /SECURITY STOP|SIGNED OUT/.test(why)
 
 // The sweep of a live /hunt in one call: stdout ends in one NK-SWEEP line. The sweep JSON is staged only on success.
-async function huntSweep(S: string): Promise<number> {
+async function huntSweep(S: string, lane = 'naukri'): Promise<number> {
   const eng = (...a: string[]) => engine('--session', S, ...a)
   const out = (s: string) => console.log(s)
-  const s0 = eng('session', 'started', 's-naukri')
+  const s0 = eng('session', 'started', lane === 'naukri' ? 's-naukri' : 's-' + lane)
   if (s0.code !== 0) { out(`NK-SWEEP fallback session started failed: ${first(s0.out)}`); return 0 }
-  const work = join(S, '.nk', 'sweep')
+  const work = join(S, '.nk', lane === 'naukri' ? 'sweep' : 'search-sweep')
   rmSync(work, { recursive: true, force: true })
-  const code = await sweep(work, C.ROLES)
+  const code = lane === 'naukri' ? await sweep(work, C.ROLES) : await searchSweep(work, C.ROLES)
+  for (const a of sweepAsks) { const r = fileMailAsk(S, { id: 'NK-' + a.link.split('#')[1], company: a.company, role: a.role, link: a.link, date: a.date }, a.ask); out(`NK-ASK ${a.company} | ${a.role}: ${r}`) }
   let sum: { kept?: number; reason?: string } = {}
-  try { sum = JSON.parse(readFileSync(join(work, 'naukri-sweep-summary.json'), 'utf8')) } catch { /* no summary: fall back below */ }
+  try { sum = JSON.parse(readFileSync(join(work, lane === 'naukri' ? 'naukri-sweep-summary.json' : 'naukri-search-sweep-summary.json'), 'utf8')) } catch { /* no summary: fall back below */ }
   if (code === 4 || code === 5) {
     const why = code === 4 ? 'security check' : 'signed out'
-    eng('session', 'sweep', 'naukri', 'status=failed', 'reason=login wall')
+    eng('session', 'sweep', lane, 'status=failed', 'reason=login wall')
     eng('finding', 'add', '--json', JSON.stringify({ kind: 'blocked', stage: 'sweep', id: '-', summary: `Naukri sweep stopped: ${why}`, proposed: { reason: `the Naukri sweep met a ${why}`, action_for_candidate: code === 5 ? 'run: node process/tools/naukri.ts login' : 'sign in to Naukri in the pinned Chrome yourself and clear the check' } }))
     out(`NK-SWEEP ${code === 4 ? 'security' : 'signed-out'}`); return 0
   }
-  const files = existsSync(work) ? readdirSync(work).filter((f) => /-naukri-1\.json$/.test(f)) : []
+  const files = existsSync(work) ? readdirSync(work).filter((f) => f.endsWith(`-${lane}-1.json`)) : []
   if (code !== 0 || files.length !== 1 || typeof sum.kept !== 'number') { out(`NK-SWEEP fallback ${sum.reason || 'sweep exited ' + code}`.slice(0, 200)); return 0 }
   mkdirSync(join(S, '.stage/sweep'), { recursive: true })
   copyFileSync(join(work, files[0]), join(S, '.stage/sweep', files[0]))
-  eng('session', 'sweep', 'naukri', `query=${CHIPS.join(' + ')}`, 'pages=1', `kept=${sum.kept}`)
-  eng('session', 'sweep', 'naukri', 'status=ok')
+  eng('session', 'sweep', lane, `query=${lane === 'naukri' ? CHIPS.join(' + ') : 'search'}`, 'pages=1', `kept=${sum.kept}`)
+  eng('session', 'sweep', lane, 'status=ok')
   out(`NK-SWEEP ok ${sum.kept}`)
   return 0
 }
@@ -532,7 +797,16 @@ async function hunt(id: string, S: string, line: string): Promise<number> {
   if (eng('session', 'log', `a-${id}: naukri press under go-ahead: ${line}`).code !== 0) { out(`NK-RESULT fallback ${id} go-ahead log failed`); return 0 }
   let res: Res | undefined
   try { res = await apply(id, { out: dir, press: true, triage }) } catch (e) { console.error('apply threw: ' + (e as Error).message.split('\n')[0]) }
-  const why = res?.reasons[0] ?? 'no result'
+  let why = res?.reasons[0] ?? 'no result'
+  // the script files the email ask, so the applier never files a second one
+  if (lastAsk && !/^NOT INTERESTED:/.test(triage)) {
+    try {
+      const row = loadPlan(id)
+      const r = fileMailAsk(S, { id, company: row.company, role: row.role, link: row.link, date: ist().slice(0, 10) }, lastAsk)
+      if (r === 'filed' || r.startsWith('skipped')) why += ' (email ask filed)'
+      else out(`NK-ASK ${id} ${r}`)
+    } catch (e) { out(`NK-ASK ${id} error: ${(e as Error).message.split('\n')[0]}`) }
+  }
   if (res && res.reasons.some(walled)) {
     const lapsed = res.reasons.some((r) => /SIGNED OUT/.test(r))
     const msg = lapsed ? "the script's Chrome profile is signed out; run node process/tools/naukri.ts login" : 'Naukri showed a security check'
@@ -571,6 +845,17 @@ async function main(argv: string[]): Promise<number> {
     if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
     return hunt(arg, val('--session'), val('--go-ahead'))
   }
+  if (cmd === 'selfcheck') return selfcheck()
+  if (cmd === 'search-sweep' && argv.includes('--session')) {
+    if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
+    return huntSweep(val('--session'), SEARCH)
+  }
+  if (cmd === 'search-sweep' && argv.includes('--out')) return searchSweep(val('--out'))
+  if (cmd === 'search' && arg && argv.includes('--session') && argv.includes('--go-ahead')) {
+    if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
+    return hunt(arg, val('--session'), val('--go-ahead'))
+  }
+  if (cmd === 'backfill-email-asks') return backfill(Number(argv.includes('--days') ? val('--days') : 30) || 30, argv.includes('--session') ? val('--session') : undefined, argv.includes('--dry-run'))
   if (cmd === 'sweep' && argv.includes('--out')) return sweep(val('--out'))
   if (cmd === 'apply' && arg && argv.includes('--out')) {
     const r = await apply(arg, { out: val('--out'), press: argv.includes('--press'), triage: argv.includes('--triage-reason') ? val('--triage-reason') : '' })
@@ -579,7 +864,7 @@ async function main(argv: string[]): Promise<number> {
     if (/SECURITY STOP/.test(why)) { console.error('SECURITY STOP. Tell the candidate; never retry.'); return 4 }
     return /SIGNED OUT/.test(why) ? 5 : 0
   }
-  console.error('usage: naukri.ts login | hunt-sweep --session <S> | hunt <row-id> --session <S> --go-ahead "<line>" | sweep --out <dir> | apply <row-id> --out <dir> [--press] [--triage-reason "<matcher reason>"]')
+  console.error('usage: naukri.ts selfcheck | search-sweep --session <S> | search-sweep --out <dir> | search <row-id> --session <S> --go-ahead "<line>" | backfill-email-asks [--days 30] [--session <S>] [--dry-run] | login | hunt-sweep --session <S> | hunt <row-id> --session <S> --go-ahead "<line>" | sweep --out <dir> | apply <row-id> --out <dir> [--press] [--triage-reason "<matcher reason>"]')
   return 2
 }
 
