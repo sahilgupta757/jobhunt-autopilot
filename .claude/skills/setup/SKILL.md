@@ -176,7 +176,14 @@ through the pinned Chrome. `process/runners/gmail.md` has the send mechanics. `s
    user type. It needs no verification, and its sign-in does not expire after 7 days. Google makes a
    project for it. In that project they turn on the Gmail API, because `mail login` ends in a 403
    without it. Then they create an OAuth client of type Desktop app and download its file.
-   `artefact` 2026-11-22 If they decline, say
+   `artefact` 2026-11-22 Google may instead offer only the External user type and leave the app in Testing.
+   Then the sign-in fails with `Error 403: access_denied` until the app is published, and a Testing app signs
+   out every 7 days. To publish, fill the Branding page first: app name, support email, a home page and a
+   privacy policy link (any page the candidate owns, such as their GitHub profile), the developer email, and
+   that link's domain under Authorized domains. Then Publish app on the Audience page. The consent page then
+   shows an unverified-app warning, passed with Advanced. Adding the candidate under Test users also works,
+   but signs out every 7 days. `mail login` waits 5 minutes for the consent, so run it only once the app is
+   published. `artefact` 2026-12-05 If they decline, say
    that Phase 2 of `/retro` cannot read mail without it, note it, and go on to area 8.
 3. Have them set `mailbox` in `process/local.json` to their Gmail address and run
    `node process/engine.ts mail login <client.json>` in a terminal themselves. Never run it for them

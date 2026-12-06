@@ -103,7 +103,15 @@ async function login(): Promise<number> {
   const page = ctx.pages()[0] ?? (await ctx.newPage())
   await page.goto(BASE + '/login') // GUESS: the login path
   console.log('Sign in in the Chrome window, then close the window. Waiting up to 10 minutes.')
-  const closed = await settle(new Promise<void>((r) => ctx.on('close', () => r())), 600_000)
+  // On macOS closing the last window leaves Chrome running, so the context never closes. Finish when every page is closed too.
+  const allClosed = new Promise<void>((r) => {
+    const watch = (pg: Page) => pg.on('close', () => { if (ctx.pages().length === 0) r() })
+    ctx.pages().forEach(watch)
+    ctx.on('page', watch)
+    ctx.on('close', () => r())
+  })
+  const closed = await settle(allClosed, 600_000)
+  if (closed !== 'PENDING') await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) // flush the saved session to disk
   if (closed === 'PENDING') await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))])
   console.log(closed === 'PENDING' ? 'Timed out. The window was closed.' : 'Window closed. Run apply without --press to check the session.')
   return closed === 'PENDING' ? 1 : 0

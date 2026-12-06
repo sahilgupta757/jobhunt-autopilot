@@ -19,7 +19,7 @@ prints. Reachability is under `## Reachability` in the profile's `profile.md`.
 ## What you write
 
 1. One file per results page, as soon as it is harvested: `<S>/.stage/sweep/<firing>-<lane>-<n>.json`, with `n` from 1.
-2. For the `naukri` lane only, the full JD of each kept invite at `my-sessions/ledger/roles/naukri-<invite key>.jd.md`, as the runner says. Take each invite key from the snippet in Harvest step 3 of `process/runners/naukri.md`, and never read `data-inviteid` itself. A provisional board row for each kept row, straight after its page file:
+2. For the `naukri` lane only, the full JD of each kept invite at `my-sessions/ledger/roles/naukri-<invite key>.jd.md`, as the runner says. Take each invite key from the snippet in Harvest step 3 of `process/runners/naukri.md`, and never read `data-uniqueid` itself. A provisional board row for each kept row, straight after its page file:
    `node process/engine.ts --session <S> session board set "<link>" company="..." role="..." source=<source> channel=<channel> lane=swept`.
    Never set `owner`, because the tick claims only rows with no owner. These rows are provisional: never edit a row the tick has already claimed.
 3. Only the parent's `tick` ingests pending sweep files, so your page files move to `done/` when it runs. That is normal. `board set` ingests nothing.

@@ -79,7 +79,7 @@ const SOURCE_PATTERNS: [string, RegExp][] = [
   ['naukri', /naukri\.com\/job-listings-[^/?#]*?-(\p{Nd}+)/u],
   // A recruiter invite has no job link. Its row link is the inbox URL with the invite key as the fragment, and the
   // fragment stays in the canonical link so each invite keeps its own key. The key is the first 12 hex characters of the
-  // SHA-256 of the card's data-inviteid, computed in the page. `stated` 2026-11-02
+  // SHA-256 of the card's data-uniqueid, computed in the page. `stated` 2026-11-02
   ['naukri', /naukri\.com\/mnjuser\/inbox#([0-9a-f]{12})(?![0-9a-f])/u],
 ]
 

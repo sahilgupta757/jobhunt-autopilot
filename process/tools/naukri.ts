@@ -13,7 +13,7 @@ import { answerQuestions, engine, PAY_LABEL, payValue, type Answer, type Field }
 const PROFILE = join(C.REPO, '.playwright/naukri')
 const INBOX = 'https://www.naukri.com/mnjuser/inbox'
 const CHIPS = ['Most relevant', 'Others']
-const CARD = '[data-inviteid]'
+const CARD = '[data-uniqueid]'
 
 // shortcut: copied from ea-apply.ts, move to a shared module when a third script needs it
 function launch(headless: boolean) {
@@ -67,10 +67,15 @@ async function checkWall(p: Page) {
 // A real mouse click at the control's centre, as ea-apply does. Returns after the click is sent or 10 s pass.
 let clicks = 0
 async function press(page: Page, el: Locator) {
-  await el.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
+  // Centre it: scrolled only into view, a control sits under the sticky site header and the click lands on the header (seen 5 Dec).
+  await el.evaluate((e) => e.scrollIntoView({ block: 'center' }), undefined, { timeout: 5000 }).catch(() => {})
+  await page.waitForTimeout(300)
   const b = await el.boundingBox({ timeout: 10_000 })
   if (!b) throw new Stop('control not visible')
-  const sent = page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+  const x = b.x + b.width / 2, y = b.y + b.height / 2
+  const covered = await el.evaluate((e, [px, py]) => { const h = document.elementFromPoint(px, py); return h && (h === e || e.contains(h)) ? '' : (h ? h.tagName + '.' + String(h.className).slice(0, 40) : 'nothing') }, [x, y])
+  if (covered) throw new Stop(`control covered by ${covered}`)
+  const sent = page.mouse.click(x, y)
   clicks++
   await settle(sent, 10_000)
   await checkWall(page)
@@ -78,13 +83,13 @@ async function press(page: Page, el: Locator) {
 
 // ---- inbox -----------------------------------------------------------------------------------------------------
 
-// The runner's key snippet, as it stands: the first 12 hex characters of SHA-256 of the invite id, computed in the page.
+// The runner's key snippet, as it stands. A card is answered when it holds an Applied tag (seen 5 Dec), a Not interested tag (GUESS) or the older You shared interest text. The key is the first 12 hex characters of SHA-256 of the invite id, computed in the page.
 async function keysOf(p: Page): Promise<{ key: string; answered: boolean }[]> {
   const raw = await p.evaluate(async () => {
     const out: string[] = []
-    for (const c of Array.from(document.querySelectorAll('[data-inviteid]')) as HTMLElement[]) {
-      const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(c.dataset['inviteid']))
-      out.push([...new Uint8Array(h)].slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('') + (c.innerText.includes('You shared interest') ? ' answered' : ''))
+    for (const c of Array.from(document.querySelectorAll('[data-uniqueid]')) as HTMLElement[]) {
+      const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(c.dataset['uniqueid']))
+      out.push([...new Uint8Array(h)].slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('') + (c.innerText.includes('You shared interest') || Array.from(c.querySelectorAll('.tag')).some((t) => /^(Applied|Not interested)$/i.test((t as HTMLElement).innerText.trim())) ? ' answered' : ''))
     }
     return JSON.stringify(out)
   })
@@ -96,12 +101,15 @@ async function openChip(p: Page, chip: string): Promise<boolean> {
   const el = p.getByText(chip, { exact: true }).first()
   const found = (await el.count()) > 0
   if (found) { await press(p, el); await p.waitForTimeout(2000) }
+  // Seen 5 Dec: the page shows its total as "All (27)". Scroll until the list reaches it, and stop early only after 9 quiet seconds.
+  const total = Number(/\bAll\s*\((\d+)\)/.exec(await p.locator('body').innerText().catch(() => ''))?.[1] ?? 0)
   let last = -1, same = 0
-  for (let i = 0; i < 80 && same < 3; i++) {
+  for (let i = 0; i < 80 && same < (total ? 6 : 3); i++) {
     const n = await p.locator(CARD).count()
+    if (total && n >= total) break
     same = n === last ? same + 1 : 0
     last = n
-    await p.evaluate(() => { const c = document.querySelectorAll('[data-inviteid]'); c[c.length - 1]?.scrollIntoView({ block: 'end' }); window.scrollTo(0, document.body.scrollHeight) })
+    await p.evaluate(() => { const c = document.querySelectorAll('[data-uniqueid]'); c[c.length - 1]?.scrollIntoView({ block: 'end' }); window.scrollTo(0, document.body.scrollHeight) })
     await p.waitForTimeout(1500)
   }
   return found
@@ -118,9 +126,9 @@ type Card = { title: string; company: string; location: string; pay: string; exp
 // GUESS: the class fragments title, comp and loc. Everything else is read from the card's text lines.
 async function readCard(p: Page, n: number): Promise<Card> {
   const r = await p.evaluate((i) => {
-    const c = document.querySelectorAll('[data-inviteid]')[i] as HTMLElement
+    const c = document.querySelectorAll('[data-uniqueid]')[i] as HTMLElement
     const q = (s: string) => (c.querySelector(s) as HTMLElement | null)?.innerText.trim() ?? ''
-    return { lines: c.innerText.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean), title: q('[class*="title" i]'), company: q('[class*="comp" i]'), location: q('[class*="loc" i]') }
+    return { lines: c.innerText.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean), title: q('[class*="title" i]'), company: q('.comp-name') || q('[class*="comp" i]'), location: q('[class*="loc" i]'), date: q('.date-time-wrap'), salary: q('.salary') }
   }, n)
   const text = r.lines.join('\n')
   const m = (re: RegExp) => re.exec(text)?.[1]?.trim() ?? ''
@@ -131,12 +139,22 @@ async function readCard(p: Page, n: number): Promise<Card> {
   return {
     title: (a >= 0 ? r.lines[a + 1] : '') || r.title || r.lines[0] || '', company: r.company || r.lines[1] || '',
     location: (a >= 0 ? r.lines[a + 2] : '') || r.location,
-    pay: m(/^(not disclosed|[\d.]+\s*[kl]?\s*-\s*[\d.]+\s*(?:lacs?|lpa|cr|[kl])\b.*)$/im), exp: m(/(\d+\s*-\s*\d+\s*(?:yrs?|years?))/i),
-    age: m(ageRe), agency: m(/posted by\s+(.+)/i), hiringFor: hf >= 0 ? r.lines[hf + 1] ?? '' : m(/hiring for\s+(.+)/i), lines: r.lines,
+    // Seen 5 Dec: pay sits in its own .salary span on the same line as the years, so the line pattern misses it.
+    pay: r.salary || m(/^(not disclosed|[\d.]+\s*[kl]?\s*-\s*[\d.]+\s*(?:lacs?|lpa|cr|[kl])\b.*)$/im), exp: m(/(\d+\s*-\s*\d+\s*(?:yrs?|years?))/i),
+    age: m(ageRe) || r.date, agency: m(/posted by\s+(.+)/i), hiringFor: hf >= 0 ? r.lines[hf + 1] ?? '' : m(/hiring for\s+(.+)/i), lines: r.lines,
   }
 }
 
 function postedAt(age: string): string {
+  // Seen 5 Dec: the card shows a plain date such as "3 Dec". It is this year's unless that is still ahead.
+  const dm = /^(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*$/i.exec(age.trim())
+  if (dm) {
+    const today = ist().slice(0, 10), mon = 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(dm[2].toLowerCase()) / 3 + 1
+    let y = Number(today.slice(0, 4))
+    const d = (yy: number) => `${yy}-${String(mon).padStart(2, '0')}-${dm[1].padStart(2, '0')}`
+    if (d(y) > today) y--
+    return d(y)
+  }
   const m = /(\d+)\+?\s*(min|h|d|w|mo)/i.exec(age)
   if (!m) return /today|just now/i.test(age) ? ist().slice(0, 10) : /yesterday/i.test(age) ? ist(-86_400_000).slice(0, 10) : ''
   const n = Number(m[1]), u = m[2].toLowerCase()
@@ -150,17 +168,25 @@ async function openDrawer(p: Page, n: number): Promise<{ drawer: Locator; text: 
   const card = p.locator(CARD).nth(n)
   await card.scrollIntoViewIfNeeded({ timeout: 10_000 })
   const title = card.locator('[class*="title" i]').first()
+  const want = (await title.count()) ? (await title.innerText()).replace(/\s+/g, ' ').trim() : ''
   await press(p, (await title.count()) ? title : card)
-  const ctl = p.getByRole('button', { name: /^(not interested|apply)$/i }).or(p.getByText(/^(Not interested|Apply)$/)).first()
+  const ctl = p.getByRole('button', { name: /^(not interested|apply|applied)$/i }).or(p.getByText(/^(Not interested|Apply)$/)).first()
   await ctl.waitFor({ timeout: 10_000 }).catch(() => { throw new Stop('the drawer did not open') })
   await ctl.evaluate((el) => {
     document.querySelectorAll('[data-nk-drawer]').forEach((x) => x.removeAttribute('data-nk-drawer'))
     let a = el as HTMLElement
-    while (a.parentElement && a.parentElement !== document.body && !a.parentElement.querySelector('[data-inviteid]')) a = a.parentElement
+    while (a.parentElement && a.parentElement !== document.body && !a.parentElement.querySelector('[data-uniqueid]')) a = a.parentElement
     a.setAttribute('data-nk-drawer', '1')
   })
   const drawer = p.locator('[data-nk-drawer]').first()
-  return { drawer, text: await drawer.innerText().catch(() => '') }
+  // The pane sits beside the list and updates in place, so it can still hold the previous card. Read it once it names this card.
+  let text = ''
+  for (let w = 0; w < 20; w++) {
+    text = await drawer.innerText().catch(() => '')
+    if (!want || text.replace(/\s+/g, ' ').includes(want)) return { drawer, text }
+    await p.waitForTimeout(500)
+  }
+  throw new Stop('the drawer did not show the clicked card')
 }
 
 // GUESS: a close control labelled close, else Escape.
@@ -181,7 +207,15 @@ async function login(): Promise<number> {
   const page = ctx.pages()[0] ?? (await ctx.newPage())
   await page.goto('https://www.naukri.com/nlogin/login')
   console.log('Sign in in the Chrome window, then close the window. Waiting up to 10 minutes.')
-  const closed = await settle(new Promise<void>((r) => ctx.on('close', () => r())), 600_000)
+  // On macOS closing the last window leaves Chrome running, so the context never closes. Finish when every page is closed too.
+  const allClosed = new Promise<void>((r) => {
+    const watch = (pg: Page) => pg.on('close', () => { if (ctx.pages().length === 0) r() })
+    ctx.pages().forEach(watch)
+    ctx.on('page', watch)
+    ctx.on('close', () => r())
+  })
+  const closed = await settle(allClosed, 600_000)
+  if (closed !== 'PENDING') await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) // flush the saved session to disk
   if (closed === 'PENDING') await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))])
   console.log(closed === 'PENDING' ? 'Timed out. The window was closed.' : 'Window closed. Run sweep to check the session.')
   return closed === 'PENDING' ? 1 : 0
@@ -194,7 +228,7 @@ async function sweep(out: string, jdDir = out): Promise<number> {
   mkdirSync(out, { recursive: true }); mkdirSync(jdDir, { recursive: true })
   const t0 = Date.now()
   const stats = { cards_seen: 0, answered: 0, unanswered: 0, kept: 0, spent: 0, no_jd: 0 }
-  const diag: { chips_found: string[]; card_sample: string[][]; drawer_chars: number[] } = { chips_found: [], card_sample: [], drawer_chars: [] }
+  const diag: { chips_found: string[]; card_sample: string[][]; drawer_chars: number[]; drawer_errors: string[] } = { chips_found: [], card_sample: [], drawer_chars: [], drawer_errors: [] }
   const rows: Record<string, unknown>[] = []
   const seen = new Set<string>()
   const firing = ist().slice(0, 13).replace('T', '-')
@@ -230,7 +264,7 @@ async function sweep(out: string, jdDir = out): Promise<number> {
           const d = await openDrawer(page, n)
           jd = d.text; diag.drawer_chars.push(jd.length)
           await closeDrawer(page, d.drawer)
-        } catch (e) { if (e instanceof Stop && /SECURITY|SIGNED/.test(e.message)) throw e }
+        } catch (e) { if (e instanceof Stop && /SECURITY|SIGNED/.test(e.message)) throw e; diag.drawer_errors.push(`card ${n}: ${(e as Error).message.split('\n')[0].slice(0, 160)}`) }
         if (jd) writeFileSync(join(jdDir, `naukri-${k.key}.jd.md`), `<!-- source: ${link}, read ${ist().slice(0, 10)} -->\n${scrub(jd)}\n`)
         else stats.no_jd++
         const notes = [c.exp && `experience ${c.exp}`, c.agency && 'posted by an agency', !jd && 'JD not read'].filter(Boolean).join('; ')
@@ -364,7 +398,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
     for (const chip of CHIPS) {
       await openChip(page, chip)
       n = (await keysOf(page)).findIndex((k) => k.key === row.key)
-      if (n >= 0) { if ((await keysOf(page))[n].answered) throw new Stop('the card shows You shared interest', 'already_applied', { route: 'script' }); break }
+      if (n >= 0) { if ((await keysOf(page))[n].answered) throw new Stop('the card shows it was answered', 'already_applied', { route: 'script' }); break }
     }
     if (n < 0) throw new Stop('invite no longer on the page', 'failed', { closed: true, route: 'script' })
     const { drawer, text } = await openDrawer(page, n)

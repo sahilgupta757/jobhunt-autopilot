@@ -38,7 +38,7 @@ The resume is the file the row's `resume_file` names, one of the candidate's fix
 that exact file, byte for byte. The path may hold a subfolder under `my-profile/resume/`. Never edit, rebuild, rename, convert or regenerate it, and never pick
 a different file. If `resume_file` is empty or the file does not exist, write outcome `failed` with
 the notes `NO RESUME FILE`. The runner says how each channel attaches it. On a Naukri invite the Apply
-button sends the resume the Naukri profile holds, so you upload nothing unless the form asks for one. On Hirist the Apply button sends the resume its profile holds and offers no choice, and `process/runners/hirist.md` says what you record in the notes. You find the invite's card again by the snippet in Harvest step 3 of `process/runners/naukri.md`, matched to the invite key after `#` in the row's link. Never read `data-inviteid` itself.
+button sends the resume the Naukri profile holds, so you upload nothing unless the form asks for one. On Hirist the Apply button sends the resume its profile holds and offers no choice, and `process/runners/hirist.md` says what you record in the notes. You find the invite's card again by the snippet in Harvest step 3 of `process/runners/naukri.md`, matched to the invite key after `#` in the row's link. Never read `data-uniqueid` itself.
 
 ## The clean form
 
