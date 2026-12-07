@@ -73,7 +73,7 @@ Write nothing else beyond a required cover letter. Never edit a CSV, `board.csv`
 3. Before every click, and above all before submit, confirm the form names your company. On a mismatch click nothing, write outcome `failed` and report `FOCUS COLLISION DETECTED`.
 4. When Easy Apply doesn't list the row's resume, follow the upload sequence in `process/runners/linkedin.md`. LinkedIn creates the file input only after one click on Upload resume. Click it once, ignore the native picker, and call `file_upload` on the new input. Never touch the picker. Never ask the candidate for a resume, and never leave a half-filled form or a draft behind.
 5. Pin Chrome and open your tab as `### Browser rules` in `process/instructions.md` says, and never use the built-in pane.
-6. Pass your own tab's `tabId` on every Chrome call, and close only that tab when you finish. Never touch a tab another agent opened, as `### Browser rules` says.
+6. Pass your own tab's `tabId` on every Chrome call. Close that tab when you finish, whether the row was submitted, skipped or failed. Leave it open only when the row is held for the candidate's input and the page should stay in front of them, and then run `node .claude/hooks/chrome-tabs.ts hold <tabId> <row id>`. Never touch a tab another agent opened, as `### Browser rules` says.
 7. Any subagent you start runs on Sonnet, with `model` passed explicitly.
 
 ## Dry run
@@ -84,4 +84,4 @@ When the brief says `dry run: yes`, fill everything and stop before the final su
 
 Under 10 lines: the outcome, every held reason, the ledger key, the resume file the form showed, every
 screening question with your answer, whether top choice was used, the findings you added, and
-`Pinned: <deviceId>`. If a tab will not close, give its tab id so the candidate can close it.
+`Pinned: <deviceId>`. Name any tab you left open for a held row, and give the tab id of any tab that will not close.

@@ -42,7 +42,7 @@ Write nothing else. Never edit a CSV or `board.csv`, never build a resume, never
 1. Never compare `prelim` to anything. It orders the queue and decides nothing.
 2. Never write to `override`. An `override=yes` row gets an honest score, and R1 says how it is decided.
 3. Two failed JD reads usually mean throttling. Write nothing, so the row stays `new`, and say so. Never score or decide a role from its card.
-4. Use Chrome only when `curl` or WebFetch cannot read the page. Pin Chrome and open your tab as `### Browser rules` in `process/instructions.md` says, and never use the built-in pane. If Chrome is not connected, write nothing and say so. A LinkedIn security check is handled as `### Browser rules` says.
+4. Use Chrome only when `curl` or WebFetch cannot read the page. Pin Chrome and open your tab as `### Browser rules` in `process/instructions.md` says, never use the built-in pane, and close your tab once the JD is read. If Chrome is not connected, write nothing and say so. A LinkedIn security check is handled as `### Browser rules` says.
 5. Write `skipped` with a reason that starts `HELD:` for a `waas_message` row with `match` under `scores.waas_send_match_min`, because ingest rejects `scored` for it. Every `skipped` reason starts `HELD:`. Write `dropped` for a deal-breaker, with the reason `deal-breaker <kind>: "<the JD line>"`, and only when you can quote the line. In doubt, write `scored`. Never turn a role down for a low `match` or a low part score. None of these rules applies to a Naukri invite.
 6. Any subagent you start runs on Sonnet or Opus, with `model` passed explicitly.
 

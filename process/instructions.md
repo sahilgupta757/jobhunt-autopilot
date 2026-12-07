@@ -404,7 +404,11 @@ When the lanes drain, the parent groups what the appliers reported under Flags. 
 
 In a dry run, see R15 for the closing summary. It says that nothing was submitted and lists what would have gone out.
 
-The parent does this step alone. It closes the session, then validates:
+The parent does this step alone. It first closes the blank tab that kept the Chrome tab group alive,
+as `### Browser rules` in R6 says: run `node .claude/hooks/chrome-tabs.ts keepers` and close each tab it
+prints with `tabs_close_mcp`, after `select_browser`. This is the one Chrome call the parent makes, and
+it opens no page. Tabs held for the candidate stay open. `stated` 2026-12-07 It then closes the session
+and validates:
 
 ```bash
 node process/engine.ts --session my-sessions/<hunt> session phase closed 2>&1
@@ -798,9 +802,21 @@ once, then call it once with `createIfEmpty: true`. Open your own tab with `tabs
 its own and never inside `browser_batch`, and keep its `tabId`. Pass that `tabId` on every page call,
 `navigate` included, because a call with no `tabId` acts on the group's first tab, which may be a
 sibling's. Never use, navigate or close a tab you did not create, even when `tabs_context_mcp` lists
-it, and ignore the tool's advice to close every remaining tab. Close only your own tab when you finish.
-The hook `.claude/hooks/chrome-tabs.ts` enforces this and denies any call on another agent's tab.
-`stated` 2026-12-07 Use
+it, and ignore the tool's advice to close every remaining tab. The hook `.claude/hooks/chrome-tabs.ts`
+enforces this and denies any call on another agent's tab. `stated` 2026-12-07
+
+Everything a run does in Chrome happens in that one group, in one window. Close your own tab with
+`tabs_close_mcp`, on its own and never inside `browser_batch`, as soon as you are done with it. Leave a
+tab open only when its row is held for the candidate's input and the page should stay in front of
+them. Then run `node .claude/hooks/chrome-tabs.ts hold <tabId> <row id>` and name the tab in your report.
+If your tab is the group's last tab, the hook refuses the close, because an empty group vanishes and
+the next agent would open a new window. Navigate that tab to `about:blank` and leave it, and it is done.
+The hook stops an agent from finishing while it still holds a tab that is neither closed nor held. If a
+tab no longer exists, run `node .claude/hooks/chrome-tabs.ts gone <tabId>`. When the run closes, the
+parent runs `node .claude/hooks/chrome-tabs.ts keepers` and closes each tab it prints with
+`tabs_close_mcp`. `stated` 2026-12-07
+
+Use
 top-level `await` in the JavaScript tool, and strip URLs from page text as R3 shows. Take a
 screenshot, then click real coordinates. When Easy Apply does not list the row's resume, follow the
 upload sequence in `process/runners/linkedin.md`. `stated` 2026-10-24, tab rule `ours` 2026-11-02

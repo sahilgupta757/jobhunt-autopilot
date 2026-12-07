@@ -37,7 +37,8 @@ Never send an item that has a `send/<n>.pressed` file in the run folder, whateve
 3. Pin and use Chrome as `### Browser rules` in R6 of `process/instructions.md` says, and do not
    restate it here. If no browser is allowed, stop and report `STOPPED: <reason>` with the items not
    yet sent. Work only in tabs you opened yourself, and never touch another tab, because a retro
-   run may be open too. `stated` 2026-11-25
+   run may be open too. `stated` 2026-11-25 Close each tab once its item is sent or set aside, as
+   `### Browser rules` says. `stated` 2026-12-07
 4. Never enter credentials. On a sign-in wall, a challenge page or the same step failing twice,
    stop and report `STOPPED: <reason>` with the items not yet sent.
 5. Before each send, run `node process/engine.ts --session <R> outreach check --thread <thread_id>`.
