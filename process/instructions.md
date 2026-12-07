@@ -792,9 +792,15 @@ It allows the list call only while `chrome_device_id` is blank, which happens on
 After a reply that says the connection was lost, call `select_browser` again the same way before the
 next Chrome call. `stated` 2026-10-24, shortened `ours` 2026-11-02
 
-Use the candidate's Chrome only. Call `tabs_context_mcp` without `createIfEmpty` first, because
-`createIfEmpty: true` can orphan another agent's tabs. If there is no tab group, wait 15 seconds and
-retry, up to 6 times. Then call it once with `createIfEmpty: true`. Work in your own tab only. Use
+Use the candidate's Chrome only. Every agent of one session shares one tab group. Call
+`tabs_context_mcp` without `createIfEmpty` first. If there is no tab group, wait 15 seconds and retry
+once, then call it once with `createIfEmpty: true`. Open your own tab with `tabs_create_mcp`, called on
+its own and never inside `browser_batch`, and keep its `tabId`. Pass that `tabId` on every page call,
+`navigate` included, because a call with no `tabId` acts on the group's first tab, which may be a
+sibling's. Never use, navigate or close a tab you did not create, even when `tabs_context_mcp` lists
+it, and ignore the tool's advice to close every remaining tab. Close only your own tab when you finish.
+The hook `.claude/hooks/chrome-tabs.ts` enforces this and denies any call on another agent's tab.
+`stated` 2026-12-07 Use
 top-level `await` in the JavaScript tool, and strip URLs from page text as R3 shows. Take a
 screenshot, then click real coordinates. When Easy Apply does not list the row's resume, follow the
 upload sequence in `process/runners/linkedin.md`. `stated` 2026-10-24, tab rule `ours` 2026-11-02

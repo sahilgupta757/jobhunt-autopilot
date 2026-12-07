@@ -217,6 +217,19 @@ async function closeDrawer(p: Page, drawer: Locator) {
 
 const answeredNow = async (p: Page, key: string) => (await keysOf(p)).find((k) => k.key === key)?.answered ?? false
 
+// The inbox total from its "All (N)" chip, or 0 when the page does not show one.
+const inboxTotal = async (p: Page) => Number(/\bAll\s*\((\d+)\)/.exec(await p.locator('body').innerText().catch(() => ''))?.[1] ?? 0)
+
+// The Not interested reason chip that fits the triage reason. Seen 7 Dec: Job role, Salary, Location, Company, Key skills, Other.
+function reasonChip(triage: string): string {
+  const t = triage.toLowerCase()
+  if (/\b(pay|salary|band|ctc|lpa|floor|compensation)\b/.test(t)) return 'Salary'
+  if (/\b(location|relocat\w*|onsite|on-site|office|city|commute)\b/.test(t)) return 'Location'
+  if (/\b(stack|skills?|language|java|\.net|php|sap|frontend|front-end|mobile)\b/.test(t)) return 'Key skills'
+  if (/\b(company|employer|agency|consultancy|staffing)\b/.test(t)) return 'Company'
+  return 'Job role'
+}
+
 // ---- login -----------------------------------------------------------------------------------------------------
 
 // One window, headed. The candidate types their own credentials and closes the window when signed in. The script types nothing.
@@ -316,9 +329,28 @@ type Res = {
 
 type PF = Field & { idx: string }
 // Reads the controls of the questions panel. GUESS: the label is the control's aria-label or placeholder, else the nearest text block above it.
+// Seen 7 Dec: the panel is a chat. It asks one question at a time as a bot message, and the answer box is a contenteditable div with a
+// placeholder, not an input. So a panel with a contenteditable box takes its label from the newest text block above the box.
+const BOX = 'input, select, textarea, [contenteditable="true"], [contenteditable=""]'
 async function readPanel(panel: Locator): Promise<PF[]> {
-  const raw = await panel.evaluate((m) => {
+  const raw = await panel.evaluate((m, BOX) => {
+    m.querySelectorAll('[data-nk]').forEach((x) => x.removeAttribute('data-nk'))
     const clean = (x: string | null | undefined) => (x ?? '').replace(/\s+/g, ' ').trim()
+    const NOISE = /^(save|skip|send|submit|cancel|close|typing\.*|type (your )?(message|answer) here\.*)$/i
+    // The newest text block before el in document order that holds no control: the bot's last message in a chat.
+    const lastAbove = (el: HTMLElement) => {
+      let best = ''
+      const w = document.createTreeWalker(m, NodeFilter.SHOW_TEXT)
+      for (let t = w.nextNode(); t; t = w.nextNode()) {
+        const host = t.parentElement
+        if (!host || host.closest(BOX) || host.closest('button, [role=button], label')) continue
+        if (!(el.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING)) break
+        if ((host as HTMLElement).offsetParent === null) continue
+        const v = clean(t.textContent)
+        if (v.length > 2 && !NOISE.test(v)) best = clean(host.innerText) || v
+      }
+      return best
+    }
     const above = (e: HTMLElement) => {
       for (let a: HTMLElement | null = e, d = 0; a && a !== m && d < 5; a = a.parentElement, d++) {
         for (let s = a.previousElementSibling as HTMLElement | null; s; s = s.previousElementSibling as HTMLElement | null) {
@@ -328,10 +360,17 @@ async function readPanel(panel: Locator): Promise<PF[]> {
       return ''
     }
     const out: any[] = []; const groups = new Map<string, any>(); let n = 0
-    for (const e of Array.from(m.querySelectorAll('input, select, textarea')) as any[]) {
+    const all = (Array.from(m.querySelectorAll(BOX)) as any[]).filter((e) => !(e.parentElement && e.parentElement.closest('[contenteditable="true"], [contenteditable=""]')))
+    const chat = all.some((e) => e.isContentEditable)
+    for (const e of all) {
       if (e.type === 'hidden' || e.type === 'file' || e.offsetParent === null) continue
       const idx = String(n++); e.setAttribute('data-nk', idx)
-      const label = clean(e.getAttribute('aria-label')) || above(e) || clean(e.placeholder)
+      if (e.isContentEditable) {
+        out.push({ key: '', label: lastAbove(e), idx, required: true, kind: 'textarea', value: clean(e.innerText), options: undefined })
+        continue
+      }
+      const ph = clean(e.placeholder)
+      const label = clean(e.getAttribute('aria-label')) || (chat ? lastAbove(e) : above(e)) || (NOISE.test(ph) ? '' : ph)
       if (e.type === 'radio') {
         let g = groups.get(e.name)
         if (!g) { g = { key: '', label, kind: 'radio', required: true, value: '', options: [], idx: '', idxs: [] }; groups.set(e.name, g); out.push(g) }
@@ -347,7 +386,7 @@ async function readPanel(panel: Locator): Promise<PF[]> {
       })
     }
     return out
-  }) as (PF & { idxs?: string[] })[]
+  }, BOX) as (PF & { idxs?: string[] })[]
   const seen = new Map<string, number>()
   for (const f of raw) { const k = seen.get(f.label) ?? 0; seen.set(f.label, k + 1); f.key = k ? `${f.label}#${k + 1}` : f.label }
   return raw
@@ -363,7 +402,8 @@ async function fillField(panel: Locator, f: PF & { idxs?: string[] }, value: str
   } else if (f.kind === 'checkbox') await at(f.idx).setChecked(value === 'true', { force: true, timeout: 5000 })
   else {
     await at(f.idx).fill(value, { timeout: 10_000 }).catch(() => { throw new Stop(`filling failed: ${f.label}`) }) // the error text of a failed fill holds the value
-    if (!isPay && (await at(f.idx).inputValue().catch(() => '')) !== value) throw new Stop(`could not set: ${f.label}`)
+    const now = await at(f.idx).evaluate((e: any) => (e.isContentEditable ? e.innerText : e.value) as string).catch(() => '')
+    if (!isPay && now.replace(/\s+/g, ' ').trim() !== value.replace(/\s+/g, ' ').trim()) throw new Stop(`could not set: ${f.label}`)
   }
 }
 
@@ -438,10 +478,36 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
     const waitAnswered = async (ms: number) => { for (let w = 0; w < ms / 500; w++) { await page.waitForTimeout(500); if (await answeredNow(page, row.key)) return true } return false }
 
     if (notInterested) {
+      const total0 = await inboxTotal(page)
       await press1(/^not interested$/i)
-      if (await waitAnswered(12_000)) { res.outcome = 'declined'; notes.splice(0, notes.length, o.triage); return res }
-      // GUESS: a reason picker shows as radios or a list; the script picks nothing
-      throw new Stop('Not interested did not settle: the page may ask for a reason')
+      // Seen 7 Dec: Naukri asks for a reason first. A panel shows the chips Job role, Salary, Location, Company, Key skills and Other,
+      // an optional text box and a Mark not interested button. On confirm a "Thanks for your feedback" toast shows and the invite
+      // leaves the list. It is not tagged, so a declined invite is one whose key is gone while the All (N) total fell.
+      const confirm = page.getByRole('button', { name: /^mark not interested$/i }).or(page.getByText(/^Mark not interested$/i)).first()
+      await confirm.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
+      if (await confirm.isVisible().catch(() => false)) {
+        const chip = reasonChip(o.triage)
+        await confirm.evaluate((el) => {
+          document.querySelectorAll('[data-nk-reason]').forEach((x) => x.removeAttribute('data-nk-reason'))
+          let a = el as HTMLElement
+          while (a.parentElement && a.parentElement !== document.body && !/\bSalary\b/.test(a.innerText)) a = a.parentElement
+          a.setAttribute('data-nk-reason', '1')
+        })
+        const reason = page.locator('[data-nk-reason]').first().getByText(chip, { exact: true }).first()
+        if (!(await reason.count())) throw new Stop(`Not interested asked for a reason and the ${chip} chip was not found`)
+        await press(page, reason)
+        await page.waitForTimeout(500)
+        await press(page, confirm)
+        notes.push(`reason chip: ${chip}`)
+      }
+      for (let w = 0; w < 24; w++) {
+        await page.waitForTimeout(500)
+        if (await page.getByText(/thanks for your feedback/i).first().isVisible().catch(() => false)) break
+        if (await answeredNow(page, row.key)) break
+        if (total0 && (await inboxTotal(page)) === total0 - 1 && !(await keysOf(page)).some((k) => k.key === row.key)) break
+        if (w === 23) throw new Stop('Not interested did not settle: no feedback toast, no tag and the invite is still listed')
+      }
+      res.outcome = 'declined'; notes.unshift(o.triage); return res
     }
 
     const rsv = engine('dedupe', 'reserve', '--id', id, '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--source', 'naukri')
@@ -452,22 +518,40 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
     try { await press1(/^apply$/i) } catch (e) { if (clicks === c0) { engine('dedupe', 'unreserve', '--id', id, '--reason', 'the Apply click was never sent'); reserved = false } throw e }
     // success: the card reads You shared interest. Otherwise a panel may open.
     const savePanel = () => page.getByRole('button', { name: /^save$/i }).or(page.getByText(/^Save$/)).first()
+    // Seen 7 Dec: after the last answer the page can move to /myapply/saveApply ("Apply Confirmation"), which holds no inbox cards.
+    // That page is no proof either way, so go back to the inbox and read the card's tag.
+    const answeredInInbox = async () => {
+      if (/^\/mnjuser\/inbox/.test(new URL(page.url()).pathname)) return false
+      await gotoInbox(page)
+      for (const chip of CHIPS) { await openChip(page, chip); const k = (await keysOf(page)).find((x) => x.key === row.key); if (k) return k.answered }
+      return false
+    }
     let ok = false
-    for (let round = 0; round < 6 && !ok; round++) {
+    const typed: string[] = []
+    for (let round = 0; round < 10 && !ok; round++) {
       if (await waitAnswered(round === 0 ? 8000 : 4000)) { ok = true; break }
       const save = savePanel()
       if (!(await save.isVisible().catch(() => false))) {
+        if (await answeredInInbox()) { ok = true; break }
         if (await page.locator('input[type=file]').count()) throw new Stop('a resume panel opened: not mapped, the applier takes it')
         throw new Stop('no success state and no questions panel')
       }
-      await save.evaluate((el) => {
+      // The panel is the nearest ancestor of Save that holds an answer box and some text besides the controls, and no inbox card.
+      await save.evaluate((el, BOX) => {
         document.querySelectorAll('[data-nk-panel]').forEach((x) => x.removeAttribute('data-nk-panel'))
+        const own = (a: HTMLElement) => { let t = a.innerText; a.querySelectorAll(BOX + ', button').forEach((b) => { t = t.replace((b as HTMLElement).innerText, '') }); return t.replace(/\s+/g, ' ').replace(/\bsave\b/gi, '').trim().length }
         let a = el as HTMLElement
-        while (a.parentElement && a.parentElement !== document.body && !a.querySelector('input, textarea, select')) a = a.parentElement
+        while (a.parentElement && a.parentElement !== document.body && !a.parentElement.querySelector('[data-uniqueid]') && !(a.querySelector(BOX) && own(a) > 8)) a = a.parentElement
         a.setAttribute('data-nk-panel', '1')
-      })
+      }, BOX)
       const panel = page.locator('[data-nk-panel]').first()
-      const fields = (await readPanel(panel)).filter((f) => f.label)
+      // A chat shows a typing indicator before the next question, and until then the newest text is our own last answer.
+      let fields: PF[] = []
+      for (let w = 0; w < 16; w++) {
+        fields = (await readPanel(panel)).filter((f) => f.label && !typed.includes(f.label.replace(/\s+/g, ' ').trim()))
+        if (fields.length) break
+        await page.waitForTimeout(500)
+      }
       if (!fields.length) throw new Stop('a panel with a Save button but no readable question')
       res.questions.push(...fields.map((f) => ({ label: f.label, kind: f.kind })))
       const r = await answerQuestions({ company: row.company, role: row.role }, fields.map(({ key, label, kind, required, value, options }) => ({ key, label, kind, required, value, options })))
@@ -487,6 +571,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
         if (a.action === 'pay' && !/^\d+(\.\d+)?$/u.test(value)) throw new Stop('pay value is not numeric')
         try { await fillField(panel, f, value, isPay) } catch (e) { throw isPay && !(e instanceof Stop) ? new Stop('ERROR: filling a pay answer failed') : e }
         res.answers.push({ label: f.label, kind: f.kind, action: a.action, value: isPay ? 'filled, not shown' : value })
+        if (!isPay) typed.push(value.replace(/\s+/g, ' ').trim())
       }
       if (held.length) throw new Stop('screening questions the bank cannot answer', 'held', { question: held.join(' | '), reasons: res.reasons })
       const s2 = savePanel()
@@ -494,7 +579,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       if (!(await s2.isEnabled().catch(() => false))) throw new Stop('Save stayed disabled after the answers')
       await press(page, s2)
     }
-    if (!ok) throw new Stop('the questions panel did not finish in 6 rounds')
+    if (!ok) throw new Stop('the questions panel did not finish in 10 rounds')
     res.outcome = 'applied'; res.applied_date = ist().slice(0, 10)
     const rec = engine('dedupe', 'record', '--source', 'naukri', '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--role-file', `my-sessions/ledger/roles/${id}.md`)
     if (rec.code !== 0) notes.push('RECORD FAILED')

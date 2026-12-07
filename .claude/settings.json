@@ -8,11 +8,14 @@
       { "matcher": "Bash",
         "hooks": [ { "type": "command", "if": "Bash(git commit *)", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/commit-gate.sh", "timeout": 300 } ] },
       { "matcher": "mcp__claude-in-chrome__.*",
-        "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/chrome-pin.sh pre" } ] }
+        "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/chrome-pin.sh pre" },
+                   { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/chrome-tabs.sh pre" } ] }
     ],
     "PostToolUse": [
       { "matcher": "mcp__claude-in-chrome__select_browser",
-        "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/chrome-pin.sh post" } ] }
+        "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/chrome-pin.sh post" } ] },
+      { "matcher": "mcp__claude-in-chrome__tabs_(create|close|context)_mcp",
+        "hooks": [ { "type": "command", "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/hooks/chrome-tabs.sh post" } ] }
     ]
   }
 }

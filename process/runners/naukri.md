@@ -74,7 +74,7 @@ Apply sends the resume the Naukri profile holds. The row's `resume_file` is the 
 A row whose triage `reason` starts `NOT INTERESTED:` is a plainly wrong invite, and the recruiter still gets an answer. `stated` 2026-11-02
 
 1. Open the drawer as Apply steps 1 and 3 say.
-2. Click "Not interested" by coordinates from a screenshot. If the page asks for a reason, pick the option that fits the triage reason, and type nothing. Whether it asks is unconfirmed. `ours` 2026-11-02
+2. Click "Not interested" by coordinates from a screenshot. Naukri then asks for a reason. A panel shows the chips Job role, Salary, Location, Company, Key skills and Other, an optional text box and a "Mark not interested" button. Pick the chip that fits the triage reason, type nothing, and click "Mark not interested". A "Thanks for your feedback" toast shows and the invite leaves the list without a tag, so the inbox total drops by one. `artefact` 2026-12-07
 3. Write outcome `declined` with `notes` set to the triage reason verbatim. Ingest settles the row as `skipped`. Run no `dedupe record`, because nothing was applied.
 
 ## Email asks
@@ -122,6 +122,8 @@ A refresh is one small edit that changes no fact, such as rewording one sentence
 - Age stamps are whole days, so two cards can show the same age, such as "10d ago". The list runs newest first within the unanswered cards, so the later of two tied cards is taken as the older. `ours` 2026-11-03
 - The 12-digit number in an invite mail's apply link is the Naukri job id. It equalled the id at the end of the job's link in the "You applied" digest in 4 of 4 pairs checked, from October 2026. Its first six digits read as a DDMMYY date, which matched the mail's sent date in only 6 of 8 mails, so they are not the send date. The number appeared nowhere on the inbox page, so a mail still has to be matched to a row by title, company, experience band and location. `artefact` 2026-11-03
 - The list is not strictly newest first. Unanswered invites run newest first, then the answered ones, then older unanswered ones. `artefact` 2026-11-02
+- The questions panel after Apply is a chat. It asks one question at a time as a bot message, after a typing indicator. The answer box is a contenteditable box with a placeholder, not an input, and Save sends the answer and brings the next question. Questions seen on 7 Dec 2026 were total and relevant experience, years in full-stack, years in DevOps, a recent interview or call with a named company, and a PAN number. After the last Save the tab can move to `/myapply/saveApply` titled "Apply Confirmation". That page proves nothing either way, so check the card's tag in the inbox. `artefact` 2026-12-07
+- Closing the questions panel part-way keeps the answers already saved, and the invite stays unanswered. `artefact` 2026-12-07
 
 ## Open findings
 

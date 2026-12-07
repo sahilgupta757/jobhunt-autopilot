@@ -73,7 +73,7 @@ Write nothing else beyond a required cover letter. Never edit a CSV, `board.csv`
 3. Before every click, and above all before submit, confirm the form names your company. On a mismatch click nothing, write outcome `failed` and report `FOCUS COLLISION DETECTED`.
 4. When Easy Apply doesn't list the row's resume, follow the upload sequence in `process/runners/linkedin.md`. LinkedIn creates the file input only after one click on Upload resume. Click it once, ignore the native picker, and call `file_upload` on the new input. Never touch the picker. Never ask the candidate for a resume, and never leave a half-filled form or a draft behind.
 5. Pin Chrome and open your tab as `### Browser rules` in `process/instructions.md` says, and never use the built-in pane.
-6. Close your own tab when you finish, and no other.
+6. Pass your own tab's `tabId` on every Chrome call, and close only that tab when you finish. Never touch a tab another agent opened, as `### Browser rules` says.
 7. Any subagent you start runs on Sonnet, with `model` passed explicitly.
 
 ## Dry run

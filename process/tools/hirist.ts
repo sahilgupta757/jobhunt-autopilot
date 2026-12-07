@@ -394,7 +394,13 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
     const job = await readJob(page, row.link)
     if (job.closed) throw new Stop('posting no longer on Hirist', 'failed', { closed: true, route: 'script' })
     const text = await bodyText(page)
-    if (!either(text, row.role)) throw new Stop('FOCUS COLLISION DETECTED: the page does not name the role', 'held', { route: 'script' })
+    if (!either(text, row.role)) {
+      // Seen 7 Dec: a reCAPTCHA page replaced the JD, and the wall check missed it because its frame was not yet visible.
+      const captcha = /captcha|not a robot|verify (that )?you.re (a )?human|are you a human/i.test(text) ||
+        (await page.locator('iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[src*="turnstile" i], iframe[src*="bframe"]').count().catch(() => 0)) > 0
+      if (captcha) { wallSeen = 'security'; throw new Stop('SECURITY STOP: a CAPTCHA replaced the JD page', 'held') }
+      throw new Stop('FOCUS COLLISION DETECTED: the page does not name the role', 'held', { route: 'script' })
+    }
     const btn = page.getByRole('button', { name: /^apply( now)?$/i }).first() // GUESS: the label, and that the first one is the top button
     if (!(await btn.count())) throw new Stop(/applied/i.test(text.slice(0, 1500)) ? 'the page shows an applied state' : 'no Apply button on the page')
     // an email ask goes to the applier, which files the email finding. The address is never read into the result.

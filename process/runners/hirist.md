@@ -41,6 +41,18 @@ The matcher opens the row's link in the pinned Chrome and reads the page text. T
 
 An unpublished posting says so ("This job was unpublished on <date>") on the Applied Jobs page, and probably on its own page. Treat an unpublished or removed posting as closed. `ours` 2026-11-09
 
+## Money rule
+
+This is the money rule that rows 2 and 5 of the R1 decision table in `process/instructions.md` cite for a Hirist row. The floor is `pay.naukri_invite_floor_inr_lakh`, the lowest home pay the candidate will take, and the same floor a Naukri invite meets. The matcher never prints its value. `stated` 2026-12-07
+
+1. Read the band from the JD or the card, in lakh rupees a year. Write it in the role file's Score breakdown as read.
+2. Compare the top of the band, never its bottom or middle: `node process/engine.ts pay below invite <top>`. It prints `below` or `not below`. A band whose top the candidate can reach is worth applying to, so a band of 24 to 38 is compared at 38. `stated` 2026-12-07
+3. `below` is row 2. The decision is `skipped` and the reason is `HELD: pay band below floor`, naming the band.
+4. `not below` passes. Note it and score on.
+5. A band in another unit, such as a monthly figure, is converted to lakh a year first. A band whose unit cannot be read is row 5, and the reason names the reading assumed.
+6. Never compare against `pay.expected_india_inr_lakh`, which is the pay the candidate asks for and not a floor. `pay below india` reads that key, so it is not used here.
+7. No band, or "Not disclosed", is not a drop. Score normally and note it.
+
 ## Apply
 
 What the apply button does: pressing Apply on a job page sends the application with no form. Hirist then shows "Your application has been submitted successfully." The press takes the resume stored on the candidate's Hirist profile. It offers no resume choice and does not let the applier attach the row's `resume_file`. `stated` 2026-11-09
@@ -71,6 +83,7 @@ A JD that asks for a CV or details by email still gets Apply. The hunt never sen
 - The JD page can name a different employer from its header. Read the text before you name the company. `artefact` 2026-11-09
 - A `/j/` page lists five similar jobs below the JD. Never harvest from them. `artefact` 2026-11-09
 - Hirist also runs a `diversity.hirist.tech` site, which carries no jobs for this lane. `artefact` 2026-11-09
+- A reCAPTCHA page can replace a JD page. On 7 Dec 2026 it showed on two JD pages in one hunt, after several JD reads close together, and `hirist.ts` first reported it as a focus collision. It now reports `SECURITY STOP: a CAPTCHA replaced the JD page`. Hold the row, as Access says. Never solve it. `artefact` 2026-12-07
 - Since December 2026 `www.hirist.tech` redirects to `www.hirist.com`, and the same paths work there. A row link may carry either host, and `dedupe` keys both by the job id. `artefact` 2026-12-07
 
 ## Open findings
