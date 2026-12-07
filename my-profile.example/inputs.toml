@@ -55,6 +55,8 @@ contract_floor_usd_hour = 0  # set me
 contract_ideal_usd_hour = 0  # set me
 # Their current pay at home, in lakh rupees a year.
 current_inr_lakh = 0  # set me
+# Their current variable pay at home, such as the last performance bonus, in lakh rupees a year. Optional. A form or profile with a separate variable-pay field gets it.
+current_variable_inr_lakh = 0
 # The pay they expect from a home role, in lakh rupees a year.
 expected_india_inr_lakh = 0  # set me
 # Floor for a recruiter invite on Naukri, in lakh rupees a year. An invite whose band sits wholly below it gets Not interested, as R1 says.

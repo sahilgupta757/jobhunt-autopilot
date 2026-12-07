@@ -24,7 +24,7 @@ No other [pay] value is ever printed.
 `
 
 // The pay keys faq.md names for the applier. notice_days_max is a day count and config prints it.
-const FORM_KEYS = ['current_inr_lakh', 'expected_india_inr_lakh', 'floor_abroad_usd_year', 'contract_floor_usd_hour', 'contract_ideal_usd_hour']
+const FORM_KEYS = ['current_inr_lakh', 'current_variable_inr_lakh', 'expected_india_inr_lakh', 'floor_abroad_usd_year', 'contract_floor_usd_hour', 'contract_ideal_usd_hour']
 
 class PayError extends Error {}
 
