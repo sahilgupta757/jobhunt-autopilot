@@ -64,17 +64,35 @@ async function checkWall(p: Page) {
   throw new Stop(w === 'signedout' ? 'SIGNED OUT at ' + path : 'SECURITY STOP at ' + path, w === 'signedout' ? 'failed' : 'held')
 }
 
+// A backdrop, overlay or modal layer that sits over the inbox. It is closed, never answered.
+const OVERLAY = /backdrop|overlay|modal/i
+
+// Close whatever layer covers the page: Escape first, then a close control inside a dialog or an mc__ popup. It presses nothing else.
+async function dismissOverlay(p: Page) {
+  await p.keyboard.press('Escape').catch(() => {})
+  await p.waitForTimeout(600)
+  const x = p.locator('[role=dialog] [aria-label*="close" i], [role=dialog] [class*="close" i], [class*="mc__"] [aria-label*="close" i], [class*="mc__"] [class*="close" i], [class*="mc__"] [class*="cross" i]').locator('visible=true').first()
+  if (await x.count().catch(() => 0)) await x.click({ timeout: 3000 }).catch(() => {})
+  await p.waitForTimeout(600)
+}
+
 // A real mouse click at the control's centre, as ea-apply does. Returns after the click is sent or 10 s pass.
 let clicks = 0
 async function press(page: Page, el: Locator) {
   // Centre it: scrolled only into view, a control sits under the sticky site header and the click lands on the header (seen 5 Dec).
-  await el.evaluate((e) => e.scrollIntoView({ block: 'center' }), undefined, { timeout: 5000 }).catch(() => {})
-  await page.waitForTimeout(300)
-  const b = await el.boundingBox({ timeout: 10_000 })
-  if (!b) throw new Stop('control not visible')
-  const x = b.x + b.width / 2, y = b.y + b.height / 2
-  const covered = await el.evaluate((e, [px, py]) => { const h = document.elementFromPoint(px, py); return h && (h === e || e.contains(h)) ? '' : (h ? h.tagName + '.' + String(h.className).slice(0, 40) : 'nothing') }, [x, y])
-  if (covered) throw new Stop(`control covered by ${covered}`)
+  let x = 0, y = 0
+  for (let attempt = 0; ; attempt++) {
+    await el.evaluate((e) => e.scrollIntoView({ block: 'center' }), undefined, { timeout: 5000 }).catch(() => {})
+    await page.waitForTimeout(300)
+    const b = await el.boundingBox({ timeout: 10_000 })
+    if (!b) throw new Stop('control not visible')
+    x = b.x + b.width / 2; y = b.y + b.height / 2
+    const covered = await el.evaluate((e, [px, py]) => { const h = document.elementFromPoint(px, py); return h && (h === e || e.contains(h)) ? '' : (h ? h.tagName + '.' + String(h.className).slice(0, 40) : 'nothing') }, [x, y])
+    if (!covered) break
+    // Seen 7 Dec: an open menu or site popup (DIV.mc__backdrop--show) covered every card, and each drawer click failed.
+    if (attempt === 0 && OVERLAY.test(covered)) { await dismissOverlay(page); continue }
+    throw new Stop(`control covered by ${covered}`)
+  }
   const sent = page.mouse.click(x, y)
   clicks++
   await settle(sent, 10_000)
@@ -519,7 +537,7 @@ async function huntSweep(S: string): Promise<number> {
   const work = join(S, '.nk', 'sweep')
   rmSync(work, { recursive: true, force: true })
   const code = await sweep(work, C.ROLES)
-  let sum: { kept?: number; reason?: string } = {}
+  let sum: { kept?: number; reason?: string; no_jd?: number; diag?: { drawer_errors?: string[] } } = {}
   try { sum = JSON.parse(readFileSync(join(work, 'naukri-sweep-summary.json'), 'utf8')) } catch { /* no summary: fall back below */ }
   if (code === 4 || code === 5) {
     const why = code === 4 ? 'security check' : 'signed out'
@@ -529,6 +547,8 @@ async function huntSweep(S: string): Promise<number> {
   }
   const files = existsSync(work) ? readdirSync(work).filter((f) => /-naukri-1\.json$/.test(f)) : []
   if (code !== 0 || files.length !== 1 || typeof sum.kept !== 'number') { out(`NK-SWEEP fallback ${sum.reason || 'sweep exited ' + code}`.slice(0, 200)); return 0 }
+  // A row without its JD file leaves the matcher with nothing to read, so a sweep that missed any JD is no success (seen 7 Dec).
+  if ((sum.no_jd ?? 0) > 0) { out(`NK-SWEEP fallback JD not read for ${sum.no_jd} of ${sum.kept} invites: ${sum.diag?.drawer_errors?.[0] ?? 'no drawer text'}`.slice(0, 200)); return 0 }
   mkdirSync(join(S, '.stage/sweep'), { recursive: true })
   copyFileSync(join(work, files[0]), join(S, '.stage/sweep', files[0]))
   eng('session', 'sweep', 'naukri', `query=${CHIPS.join(' + ')}`, 'pages=1', `kept=${sum.kept}`)

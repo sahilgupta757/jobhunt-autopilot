@@ -11,7 +11,8 @@ import { readDicts } from '../lib/csv.ts'
 import { engine } from './ea-apply.ts'
 
 const PROFILE = join(C.REPO, '.playwright/hirist')
-const BASE = 'https://www.hirist.tech'
+// hirist.tech redirects to hirist.com since Dec 2026, and a row link may carry either host. `artefact` 2026-12-07
+const BASE = 'https://www.hirist.com'
 const APPLIED = BASE + '/applied-jobs'
 const PAGES_MAX = 5 // the runner's cap per query
 const PAGE_SIZE = 20 // the runner's cards per page
@@ -53,7 +54,7 @@ const nrm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '')
 const either = (x: string, y: string) => !!nrm(x) && !!nrm(y) && (nrm(x).includes(nrm(y)) || nrm(y).includes(nrm(x)))
 const first = (s: string) => s.split('\n')[0]
 const walled = (why: string) => /SECURITY STOP|SIGNED OUT/.test(why)
-const idOf = (link: string) => /^https:\/\/www\.hirist\.tech\/j\/[^/?#]+-(\d+)$/.exec(link)?.[1]
+const idOf = (link: string) => /^https:\/\/www\.hirist\.(?:tech|com)\/j\/[^/?#]+-(\d+)$/.exec(link)?.[1]
 
 // ---- walls -----------------------------------------------------------------------------------------------------
 
@@ -129,7 +130,7 @@ async function readCards(p: Page): Promise<Card[]> {
     const paths = (e: Element) => new Set(Array.from(e.querySelectorAll('a[href*="/j/"]')).map((a) => new URL((a as HTMLAnchorElement).href, location.href).pathname))
     for (const a of Array.from(document.querySelectorAll('a[href*="/j/"]')) as HTMLAnchorElement[]) {
       const u = new URL(a.href, location.href)
-      if (!u.pathname.startsWith('/j/') || !/(^|\.)hirist\.tech$/.test(u.hostname) || seen.has(u.pathname)) continue
+      if (!u.pathname.startsWith('/j/') || !/(^|\.)hirist\.(tech|com)$/.test(u.hostname) || seen.has(u.pathname)) continue
       seen.add(u.pathname)
       let c: HTMLElement = a
       for (let d = 0; d < 6 && c.parentElement && c.parentElement !== document.body && paths(c.parentElement).size === 1; d++) c = c.parentElement
@@ -414,7 +415,7 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
     let ok = false
     for (let w = 0; w < 24 && !ok; w++) { await page.waitForTimeout(500); ok = /submitted successfully/i.test(await bodyText(page)) }
     if (!ok) {
-      const other = (await page.locator('dialog[open], [role=dialog], form input:visible, form textarea:visible').count().catch(() => 0)) > 0 || new URL(page.url()).hostname !== 'www.hirist.tech'
+      const other = (await page.locator('dialog[open], [role=dialog], form input:visible, form textarea:visible').count().catch(() => 0)) > 0 || !/^www\.hirist\.(tech|com)$/.test(new URL(page.url()).hostname)
       throw new Stop(other ? 'the press opened a form or another page: the applier takes it' : 'no success message after the press')
     }
     record()
