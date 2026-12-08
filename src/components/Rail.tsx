@@ -178,13 +178,13 @@ export function Rail({ tab, jobsView, onTab, onJobsView, counts, claude, run, co
     }
   }
   const go = (p: Place) => (p.view ? onJobsView(p.view) : onTab(p.tab))
-  const decided = stats.applied + stats.held
+  const decided = stats.applied + stats.held + stats.pair
   const foot = run === 'offline' ? 'Runs unavailable' : claude.title
 
   return (
     <nav className="rail nav-rail" aria-label="Sections" ref={nav}>
       <button className="rail-card" onClick={() => onTab('campaigns')} title="Open Campaigns">
-        <span className="rc-fig"><b className="num">{stats.applied}</b><span>applied, {stats.held} held</span></span>
+        <span className="rc-fig"><b className="num">{stats.applied}</b><span>applied, {stats.held} held{stats.pair > 0 ? `, ${stats.pair} pair` : ''}</span></span>
         <span className="rc-bar" aria-hidden="true"><i style={{ width: `${decided > 0 ? (stats.applied / decided) * 100 : 0}%` }} /></span>
         <Spark values={stats.days} className="rc-spark" label={`Applications per day over the last 14 days: ${stats.days.join(', ')}`} />
         <span className="rc-foot">

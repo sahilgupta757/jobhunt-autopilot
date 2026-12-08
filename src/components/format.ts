@@ -12,7 +12,7 @@ const TONES: Record<string, Tone> = {
   ready: 'cyan', matched: 'cyan',
   scored: 'violet', tailoring: 'violet', tailored: 'violet',
   queued: 'amber', applying: 'amber',
-  held: 'orange', blocked: 'orange',
+  held: 'orange', blocked: 'orange', pair: 'amber',
   applied: 'green', sent: 'green',
   dropped: 'red',
   // Evidence values in a role's missing keywords.
@@ -30,7 +30,7 @@ export const LABELS: Readonly<Record<string, string>> = {
   easy_apply: 'Easy Apply', external_ats: 'Company form', direct: 'Direct', waas_message: 'Work at a Startup message',
   outreach: 'Outreach', unknown: 'Unknown',
   message: 'Message', inmail: 'InMail', connect: 'Connection request', email: 'Email',
-  new: 'New', processing: 'Processing', held: 'Held', applied: 'Applied', dropped: 'Dropped', blocked: 'Blocked',
+  new: 'New', processing: 'Processing', held: 'Held', pair: 'Pair', applied: 'Applied', dropped: 'Dropped', blocked: 'Blocked',
   no: 'No', partial: 'Partial', yes: 'Yes',
 }
 // The five match components, in plain words. The maximum is shown beside each bar, so the key's suffix is dropped.

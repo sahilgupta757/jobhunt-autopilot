@@ -141,7 +141,7 @@ export function App() {
   const [exactDue, setExactDue] = useState<number | null>(null)
   const seenLearn = useRef(false)
   // The Hunt title counts the roles held now, in every hunt. The sub line describes the latest hunt from its own board.
-  const heldCount = allBoard.columns.find((c) => c.key === 'held')?.cards.length ?? 0
+  const heldCount = allBoard.columns.filter((c) => c.key === 'held' || c.key === 'pair').reduce((n, c) => n + c.cards.length, 0)
   const heldTitle = heldCount === 0 ? 'Nothing needs you' : `${heldCount} ${heldCount === 1 ? 'role needs' : 'roles need'} you`
   const latest = useMemo(() => (sessions[0] ? { sortKey: sessions[0].sortKey, a: getBoard(sessions[0].name).analytics } : null), [sessions])
   const lastLine = latest ? lastHunt(latest.sortKey, latest.a.found, latest.a.applied) : ''
