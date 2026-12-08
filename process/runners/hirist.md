@@ -55,7 +55,7 @@ This is the money rule that rows 2 and 5 of the R1 decision table in `process/in
 
 ## Apply
 
-What the apply button does: pressing Apply on a job page sends the application with no form. Hirist then shows "Your application has been submitted successfully." The press takes the resume stored on the candidate's Hirist profile. It offers no resume choice and does not let the applier attach the row's `resume_file`. `stated` 2026-11-09
+What the apply button does: pressing Apply on a job page sends the application with no form on most roles. Hirist then shows "Your application has been submitted successfully." The press takes the resume stored on the candidate's Hirist profile. On some roles Apply opens the recruiter's screening questions instead, such as pay, notice period and years per skill, and nothing is sent until "Submit Application" is pressed. `hirist.ts` spots that form, releases the reservation and hands the row back, and the applier answers it as step 7 says. `artefact` 2026-12-08 It offers no resume choice and does not let the applier attach the row's `resume_file`. `stated` 2026-11-09
 
 The Apply button on the JD page is a plain `button`, with a second one below the description. The page may also show Save. Never press Save. `artefact` 2026-11-09
 

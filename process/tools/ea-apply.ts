@@ -256,7 +256,9 @@ export async function readPage(modal: Locator): Promise<Snap> {
       if (e.type === 'hidden' || e.type === 'file') continue
       const tag = String(n++)
       e.setAttribute('data-ea', tag)
-      const own = clean(e.labels?.[0]?.innerText) || clean(e.getAttribute('aria-label'))
+      let own = clean(e.labels?.[0]?.innerText) || clean(e.getAttribute('aria-label')) || clean(e.getAttribute('aria-labelledby')?.split(' ').map((id: string) => m.ownerDocument.getElementById(id)?.textContent).join(' '))
+      // the 2026-12 markup gives the Follow-company box no <label for>: its text sits in a parent element
+      if (!own && e.type === 'checkbox') for (let o = e.parentElement as HTMLElement | null, i = 0; o && !own && i < 3; o = o.parentElement, i++) own = clean(o.innerText)
       if (e.type === 'radio') {
         const fs = e.closest('fieldset') ?? e.closest('[role=radiogroup]') ?? e.parentElement
         let g = groups.get(fs)
@@ -359,20 +361,29 @@ export async function setField(page: Page, modal: Locator, f: PF, a: Answer): Pr
 
 async function pickResume(page: Page, modal: Locator, pdf: string): Promise<void> {
   const name = basename(pdf)
-  // each card is a radio whose aria-label is the filename; the card text is what a click can hit
-  const radio = modal.locator('input[type=radio]').and(modal.locator(`[aria-label="${name}"]`)).first()
-  if (!(await radio.count())) {
+  // A resume card is an element with role radio whose aria-label is the filename: a div[role=radio] holding a bare
+  // <input type=radio> in the 2026-12 markup, an input[type=radio] with the label in older markup. The first match is
+  // the newest upload of that name.
+  const card = modal.locator(`[role="radio"][aria-label="${name}"], input[type=radio][aria-label="${name}"]`).first()
+  const checked = async () => {
+    const aria = await card.getAttribute('aria-checked').catch(() => null)
+    if (aria !== null) return aria === 'true'
+    const inner = card.locator('input[type=radio]').first()
+    if (await inner.count()) return inner.isChecked()
+    return card.isChecked().catch(() => false)
+  }
+  if (!(await card.count())) {
     const up = modal.getByRole('button', { name: /upload resume/i }).first()
     if (!(await up.count())) throw new Stop(`RESUME UPLOAD FAILED: ${name}: no upload control`, 'held', 'script')
     const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10_000 }), press(page, up)])
     await fc.setFiles(pdf)
-    await radio.waitFor({ state: 'attached', timeout: 15_000 }).catch(() => { throw new Stop(`RESUME UPLOAD FAILED: ${name}: card never appeared`, 'held', 'script') })
+    await card.waitFor({ state: 'attached', timeout: 15_000 }).catch(() => { throw new Stop(`RESUME UPLOAD FAILED: ${name}: card never appeared`, 'held', 'script') })
   }
-  if (!(await radio.isChecked())) {
-    await press(page, modal.getByText(name, { exact: true }).first()).catch(() => {})
+  if (!(await checked())) {
+    await press(page, card).catch(() => {})
     await page.waitForTimeout(800)
   }
-  if (!(await radio.isChecked())) throw new Stop(`RESUME UPLOAD FAILED: ${name}: card not selected`, 'held', 'script')
+  if (!(await checked())) throw new Stop(`RESUME UPLOAD FAILED: ${name}: card not selected`, 'held', 'script')
 }
 
 async function capture(modal: Locator, n: number) {
