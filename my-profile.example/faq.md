@@ -13,7 +13,7 @@ Numbers that live in inputs.toml are not repeated in this file. A row that needs
 | Notice period | <answer, naming `pay.notice_days_max`> | `stated` <date> |
 | Total experience | <years, with the start date> | `stated` <date> |
 | Current location | <city, region, country> | `stated` <date> |
-| Phone country code | <code, and any form default to override> | `stated` <date> |
+| Phone country code | Use the code of the phone number in `profile.md` `## Identity`, and override any other default the form sets. | `stated` <date> |
 | Employer city | <city for each employer> | `stated` <date> |
 | Years with a specific skill | <see "Years rule" below> | `ours` <date> |
 

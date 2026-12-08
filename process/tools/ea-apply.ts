@@ -44,13 +44,16 @@ export function loadRow(id: string): Row {
   return { id, company: r['company'] ?? '', role: r['role'] ?? '', link: r['link'] ?? '', jobId, match: Number(r['match']) || 0, resume }
 }
 
-// The Phone row of faq.md, as "+<code>-<number>".
+// The phone in profile.md's `## Identity`, as "Phone: +<code>-<number>", and the country that ends its Location.
+// The answer bank does not repeat it: a fact lives in one file. `stated` 2026-12-08
 export function contact(): { country: string; number: string; countryName: string } {
-  const row = /^\| Phone \|.*$/mu.exec(readFileSync(join(C.profileDir(), 'faq.md'), 'utf8'))?.[0] ?? ''
-  const m = /^\| Phone \| \+(\d+)-(\d+)/u.exec(row)
-  if (!m) throw new Error('faq.md has no Phone row of the form +<code>-<number>')
-  // the row names the country as "<Name> (+NN)"; without it a shared code stays ambiguous
-  return { country: `+${m[1]}`, number: m[2], countryName: /\b([A-Z][A-Za-z ]+?) \(\+\d+\)/u.exec(row)?.[1]?.trim() ?? '' }
+  const profile = readFileSync(join(C.profileDir(), 'profile.md'), 'utf8')
+  const identity = profile.split(/^## Identity$/mu)[1]?.split(/^## /mu)[0] ?? ''
+  const m = /\bPhone: \+(\d{1,3})[-\s]+(\d[\d\s-]*\d)/u.exec(identity)
+  if (!m) throw new Error('profile.md ## Identity has no "Phone: +<code>-<number>"')
+  // the Location names the country last, as "<City>, <Region>, <Country>."; without it a shared code stays ambiguous
+  const countryName = /\bLocation: ([^.]+)\./u.exec(identity)?.[1]?.split(',').pop()?.trim() ?? ''
+  return { country: `+${m[1]}`, number: m[2].replace(/\D/gu, ''), countryName }
 }
 
 // A label that asks for pay or notice. The model may only answer these with `pay` or `hold`, and no value is ever written down.
