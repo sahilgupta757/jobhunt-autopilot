@@ -148,7 +148,7 @@ export function Today({ sessions, cards, jobs, retroCount, learnDue, onTab, onRe
   const stats: Stat[] = [
     { label: 'Applied', value: applied.applied, sub: `${applied.week} in the last 7 days`, spark: { values: applied.days, label: `Applications per day over the last 14 days: ${applied.days.join(', ')}` } },
     { label: 'Held', value: applied.held, sub: answerHeld === 0 ? 'None wait on your answer' : `${answerHeld} ${answerHeld === 1 ? 'waits' : 'wait'} on your answer` },
-    { label: 'Pair', value: applied.pair, sub: applied.pair === 0 ? 'None wait on you' : `${applied.pair} ${applied.pair === 1 ? 'waits' : 'wait'} on your sign-in or input` },
+    { label: 'Pair applications', value: applied.pair, sub: applied.pair === 0 ? 'None wait on you' : `${applied.pair} ${applied.pair === 1 ? 'waits' : 'wait'} on your sign-in or input` },
     { label: 'Replies', value: replied, sub: waiting === 0 ? 'None wait on you' : `${waiting} ${waiting === 1 ? 'waits' : 'wait'} on you` },
     ...(prep ? [{ label: 'Prep confidence', value: `${prep.pct}%`, sub: `${prep.tried} of ${prep.total} tried` }] : []),
   ]
