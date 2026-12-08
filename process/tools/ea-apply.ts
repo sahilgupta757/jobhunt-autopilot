@@ -106,7 +106,11 @@ function claudeJson(prompt: string): Promise<{ text: string; tokens: number }> {
 export async function answerQuestions(job: Job, fields: Field[]): Promise<{ answers: Record<string, Answer>; usage: Usage & { calls: number }; failed?: boolean; malformed?: boolean }> {
   const faq = readFileSync(join(C.profileDir(), 'faq.md'), 'utf8')
   const portfolio = readFileSync(join(C.profileDir(), 'work-portfolio.md'), 'utf8')
-  const prompt = `You fill one page of a LinkedIn Easy Apply form for the role "${job.role}" at ${job.company}. Answer only from the answer bank and the work portfolio below. Never invent a fact. Respect the caveats in the portfolio, and never claim work that is not the candidate's. The bank says years-of-experience answers come from the portfolio.
+  // The bank does not repeat profile facts such as the LinkedIn URL, so the profile is the fallback. Its
+  // `## Private pay` section is cut out here and never reaches the model. `stated` 2026-12-08
+  const profile = readFileSync(join(C.profileDir(), 'profile.md'), 'utf8').replace(/^## Private pay$[\s\S]*?(?=^## |(?![\s\S]))/mu, '')
+  if (/^## Private pay$/mu.test(profile)) throw new Error('profile.md: the Private pay section could not be cut out')
+  const prompt = `You fill one page of a LinkedIn Easy Apply form for the role "${job.role}" at ${job.company}. Answer only from the answer bank, the profile and the work portfolio below. The bank comes first; a fact the bank does not hold, such as a URL or a city, comes from the profile. Never invent a fact. Respect the caveats in the portfolio, and never claim work that is not the candidate's. The bank says years-of-experience answers come from the portfolio.
 
 Reply with one JSON object and nothing else. Its keys are the field keys, and each value is one of:
 {"action":"answer","value":"..."}  the answer. For a select or radio, value is exactly one of the field's options. For a checkbox, "true" or "false". A number or years field takes a whole number only, so write 1.5 as 2.
@@ -121,6 +125,9 @@ ${JSON.stringify(fields.map((f) => (PAY_LABEL.test(f.label) ? { ...f, value: '' 
 
 Answer bank:
 ${faq}
+
+Profile:
+${profile}
 
 Work portfolio:
 ${portfolio}`

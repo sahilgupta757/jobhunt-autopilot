@@ -853,8 +853,10 @@ conflicts with `P/faq.md` is changed to the bank's answer, and the Send list bod
 When the board's title and the ATS title differ for the same JD, go on if the company and the JD
 match, and name both titles in the Send list body. `ours` 2026-10-12
 
-An answer that follows directly from a recorded fact in `P/faq.md` or `P/profile.md` counts as
-from the bank, as `P/faq.md` says, and the applier files an `answer_gap` so the bank gains the row.
+`P/faq.md` comes first, and `P/profile.md` is the fallback for every fact the bank does not hold,
+such as a URL, a city or a date. A fact lives in one file only, so the bank never copies one from the
+profile, and an answer read from the profile files no `answer_gap`. An answer that follows directly
+from a recorded fact in either file counts as from the bank. `stated` 2026-12-08
 A question the bank cannot answer is never guessed. It holds the row, and the applier files an
 `answer_gap` with the question verbatim, so `/retro` can add the answer:
 

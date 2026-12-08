@@ -24,7 +24,12 @@ No other [pay] value is ever printed.
 `
 
 // The pay keys faq.md names for the applier. notice_days_max is a day count and config prints it.
-const FORM_KEYS = ['current_inr_lakh', 'current_variable_inr_lakh', 'expected_india_inr_lakh', 'floor_abroad_usd_year', 'contract_floor_usd_hour', 'contract_ideal_usd_hour']
+const FORM_KEYS = ['current_total_inr_lakh', 'current_inr_lakh', 'current_variable_inr_lakh', 'expected_india_inr_lakh', 'floor_abroad_usd_year', 'contract_floor_usd_hour', 'contract_ideal_usd_hour']
+// Derived keys, so no agent adds two figures by hand. current_total is fixed plus variable, the figure a current-pay
+// field gets unless it asks for the fixed part alone. `stated` 2026-12-08
+const DERIVED: Record<string, () => number> = {
+  current_total_inr_lakh: () => Math.round((figure('current_inr_lakh') + figure('current_variable_inr_lakh')) * 100) / 100,
+}
 
 class PayError extends Error {}
 
@@ -40,7 +45,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     if (argv.length === 1 && argv[0] === 'ask') { out(`${figure('waas_ask_usd_year')}\n`); return 0 }
     if (argv.length === 2 && argv[0] === 'value') {
       if (!FORM_KEYS.includes(argv[1])) throw new PayError(`pay.${argv[1].slice(0, 60)} is not a key that pay value prints`)
-      out(`${figure(argv[1])}\n`); return 0
+      out(`${(DERIVED[argv[1]] ?? (() => figure(argv[1])))()}\n`); return 0
     }
     if (argv.length === 3 && argv[0] === 'below' && (argv[1] === 'abroad' || argv[1] === 'india' || argv[1] === 'hourly' || argv[1] === 'invite')) {
       const top = /^\s*\d+(?:\.\d+)?\s*$/u.test(argv[2]) ? Number(argv[2]) : NaN
