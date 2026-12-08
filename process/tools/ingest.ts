@@ -515,10 +515,7 @@ function applyApply(rows: Row[], dataFiles: Loaded[], counts: Counts): string[] 
       r['status'] = 'applied'
       r['applied_date'] = date
       if (out === 'already_applied') note(r, 'already applied before this run')
-    } else if (C.HELD_OUTCOMES.has(out) && /(^|;\s*)ACCOUNT:/u.test(session_.heldReasons(d))) {
-      r['status'] = 'skipped'                               // account wall: skipped, never held (R6, stated 2026-11-20)
-      note(r, 'skipped: ' + session_.heldReasons(d))
-    } else if (C.HELD_OUTCOMES.has(out)) {                  // not clean: held for /retro with every reason
+    } else if (C.HELD_OUTCOMES.has(out)) {                  // not clean, or an account wall: held for /retro with every reason (R6)
       r['status'] = 'held'
       note(r, 'held: ' + session_.heldReasons(d))
       note(r, `held_on ${today()}`)

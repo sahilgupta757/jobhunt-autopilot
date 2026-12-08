@@ -396,8 +396,9 @@ When the lanes drain, the parent groups what the appliers reported under Flags. 
    never a request to the candidate. `stated` 2026-10-24
 2. An override that hit a wall comes next, with the count of `OVERRIDE HIT A WALL:` rows.
 3. Held rows whose reason starts `DOMAIN:` are listed together as one item. The candidate grants
-   the domains in one sitting, and `/retro` then releases the rows group by group. A row with an
-   `ACCOUNT:` reason is skipped, as the account wall rule in R6 says, and is only counted.
+   the domains in one sitting, and `/retro` then releases the rows group by group. Held rows whose
+   reason starts `ACCOUNT:` are listed together the same way, grouped by site, as the account wall
+   rule in R6 says.
 4. Every other held row waits for `/retro`, which lists it with its reasons.
 
 ## Step 4: close
@@ -879,8 +880,8 @@ A form is clean only when all four of these hold. `stated` 2026-10-16
    `P/work-portfolio.md` under R5 is allowed.
 3. Neither the row nor the resume carries a flag. A flag is any of these: a conflict with the
    portfolio, a claim the caveats in `P/work-portfolio.md` deny, a doubt about pay or location, a
-   new domain, a CAPTCHA, or a question the bank cannot answer. An account wall is not held. It
-   ends the row as the account wall rule in R6 says.
+   new domain, a CAPTCHA, or a question the bank cannot answer. An account wall holds the row too,
+   as the account wall rule in R6 says.
 4. The only box ticked is the employer's standard consent to process the application data. A
    marketing opt-in or an account's terms of service holds the row.
 
@@ -935,14 +936,14 @@ answered Not interested. A `held` outcome carries
 answer is also quoted verbatim in `question`. A reason that needs a site permission starts `DOMAIN:`.
 The shape is in `process/contracts.md`. Never leave a half-filled form behind.
 
-The account wall rule. A form that cannot be reached without creating an account or signing in is not
-held for `/retro`. The row ends as `skipped`, and the reason `ACCOUNT: <ATS or site> at <host>` stays
-in its notes so the board shows why. A session that lapsed on a site where the candidate already has
-an account is the same case. The candidate chose this on 2026-11-20 and nothing else about holds
-changes: `DOMAIN:`, `ANSWER GAP:`, `STOPPED:` and the rest still hold. The apply JSON has no skip
-outcome for it. The applier writes outcome `held` with the `ACCOUNT:` reason, and ingest is to settle
-that row as `skipped`. Until it does, `/retro` skips each such row with `ingest skip`, quoting the
-reason, and never asks the candidate. `stated` 2026-11-20
+The account wall rule. A form that cannot be reached without creating an account or signing in is
+held for `/retro` with the reason `ACCOUNT: <ATS or site> at <host>`. A session that lapsed on a site
+where the candidate already has an account is the same case. No agent ever creates the account or
+signs in. `/retro` lists these rows grouped by site, and the candidate creates the account or signs in
+in the pinned Chrome. On the candidate's "done" for a site, `/retro` releases each of its rows with
+`ingest release`, and the submit path works them with the site taken as `signed_in`. A password
+prompt after that is a lapsed session, and the row is held again. `stated` 2026-12-08, replacing the
+skip the candidate chose on 2026-11-20
 
 ## R7: the go-ahead
 
@@ -959,7 +960,7 @@ scheduled task. `stated` 2026-11-02
 ## R8: held rows
 
 A held row has status `held` and waits for `/retro`. Its notes name every reason. An `ACCOUNT:` reason
-is the exception, and R6's account wall rule skips that row. An applier holds
+waits for the candidate to create the account or sign in, as R6's account wall rule says. An applier holds
 a row through its apply JSON. The parent or `/retro` changes a row only through these commands,
 because nobody edits `L/prospects.csv` by hand.
 
@@ -1191,8 +1192,8 @@ A held row gets one of three answers. `stated` 2026-10-16
 Tick a question once its answer is acted on: `--session my-sessions/<hunt> findings question-tick Q-<n>
 --note "<what was done>"`.
 
-Agents never create accounts or sign in. A row with an `ACCOUNT:` reason is never asked about: it is
-skipped by the account wall rule in R6. A `DOMAIN:` hold is grouped by domain and answered "granted" or
+Agents never create accounts or sign in. Rows with an `ACCOUNT:` reason are listed by site, and the
+candidate creates the account or signs in, as the account wall rule in R6 says. A `DOMAIN:` hold is grouped by domain and answered "granted" or
 "drop", after the candidate grants the domain in Chrome's site permissions. On "granted" each row goes
 by the submit path. `ours` 2026-10-16
 

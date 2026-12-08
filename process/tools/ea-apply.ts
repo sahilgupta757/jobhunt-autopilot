@@ -58,6 +58,11 @@ export function contact(): { country: string; number: string; countryName: strin
 
 // A label that asks for pay or notice. The model may only answer these with `pay` or `hold`, and no value is ever written down.
 export const PAY_LABEL = /salary|ctc|compensation|remuneration|expected pay|current pay|pay expectation|notice period/i
+// A pay or notice question that offers only Yes and No carries no figure, so it may take an answer of Yes. `stated` 2026-12-08
+export function yesNoOnly(f: { kind: string; options?: string[] }): boolean {
+  const o = (f.options ?? []).map((x) => x.trim().toLowerCase()).filter((x) => x && !/^(select( an)?( option)?|choose|please select)/u.test(x))
+  return (f.kind === 'radio' || f.kind === 'select') && o.length === 2 && o.includes('yes') && o.includes('no')
+}
 
 export const linkedinClear = (): boolean => engine('outreach', 'cooldown').out === 'clear'
 
@@ -113,14 +118,14 @@ export async function answerQuestions(job: Job, fields: Field[]): Promise<{ answ
   // `## Private pay` section is cut out here and never reaches the model. `stated` 2026-12-08
   const profile = readFileSync(join(C.profileDir(), 'profile.md'), 'utf8').replace(/^## Private pay$[\s\S]*?(?=^## |(?![\s\S]))/mu, '')
   if (/^## Private pay$/mu.test(profile)) throw new Error('profile.md: the Private pay section could not be cut out')
-  const prompt = `You fill one page of a LinkedIn Easy Apply form for the role "${job.role}" at ${job.company}. Answer only from the answer bank, the profile and the work portfolio below. The bank comes first; a fact the bank does not hold, such as a URL or a city, comes from the profile. Never invent a fact. Respect the caveats in the portfolio, and never claim work that is not the candidate's. The bank says years-of-experience answers come from the portfolio.
+  const prompt = `You fill one page of a LinkedIn Easy Apply form for the role "${job.role}" at ${job.company}. Answer only from the answer bank, the profile and the work portfolio below. The bank comes first; a fact the bank does not hold, such as a URL or a city, comes from the profile. Never invent a fact. Respect the caveats in the portfolio, and never claim work that is not the candidate's. A years-of-experience question, or a Yes/No asking whether the candidate has a skill, follows the bank's Years rule. Its floor of 1 for a skill with no evidence is the candidate's own chosen answer, so it is a bank answer and never a hold.
 
 Reply with one JSON object and nothing else. Its keys are the field keys, and each value is one of:
 {"action":"answer","value":"..."}  the answer. For a select or radio, value is exactly one of the field's options. For a checkbox, "true" or "false". A number or years field takes a whole number only, so write 1.5 as 2.
 {"action":"keep"}  the pre-filled value already matches the bank.
 {"action":"pay","key":"pay.<name>"}  a pay, salary, CTC or notice-period question. Name the pay key the bank row gives. Never write a figure yourself.
 {"action":"hold","reason":"..."}  the bank cannot answer it truthfully. A required field with no truthful answer must be a hold.
-Use pay only for a text or number field. For a select or radio about notice period, pay is also allowed and the script picks the option.
+Use pay only for a text or number field. For a select or radio about notice period, pay is also allowed and the script picks the option. A pay or notice question that offers only Yes and No gets {"action":"answer","value":"Yes"}, because it carries no figure.
 Where the bank and a pre-filled value conflict, the bank wins.
 
 Fields:
@@ -152,6 +157,7 @@ ${portfolio}`
     const choice = f.kind === 'select' || f.kind === 'radio'
     const payField = PAY_LABEL.test(f.label)
     if (a?.action === 'hold' && s('reason')) answers[f.key] = { action: 'hold', reason: s('reason') }
+    else if (payField && a?.action === 'answer' && yesNoOnly(f) && s('value') === 'Yes' && f.options?.includes('Yes')) answers[f.key] = { action: 'answer', value: 'Yes' }
     else if (payField && a?.action !== 'pay') answers[f.key] = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
     else if (a?.action === 'pay' && /^(pay\.)?[a-z_]+$/u.test(s('key'))) answers[f.key] = payField ? { action: 'pay', key: s('key') } : { action: 'hold', reason: 'pay action on a field that is not a pay question' }
     else if (a?.action === 'keep') answers[f.key] = { action: 'keep' }
@@ -560,7 +566,7 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
           for (const f of qs) {
             const isPay = PAY_LABEL.test(f.label)
             let a: Answer = answers[f.key] ?? answers[f.label] ?? { action: 'hold', reason: 'no answer given' }
-            if (isPay && a.action !== 'pay' && a.action !== 'hold') a = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
+            if (isPay && a.action !== 'pay' && a.action !== 'hold' && !(yesNoOnly(f) && a.action === 'answer' && a.value === 'Yes')) a = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
             if (!isPay && a.action === 'pay') a = { action: 'hold', reason: 'pay action on a field that is not a pay question' }
             if (a.action === 'hold') { if (f.required) held.push({ label: f.label, reason: a.reason }); else notes.push(`optional left blank: ${f.label}`); continue }
             let value: string

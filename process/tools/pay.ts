@@ -24,11 +24,14 @@ No other [pay] value is ever printed.
 `
 
 // The pay keys faq.md names for the applier. notice_days_max is a day count and config prints it.
-const FORM_KEYS = ['current_total_inr_lakh', 'current_inr_lakh', 'current_variable_inr_lakh', 'expected_india_inr_lakh', 'floor_abroad_usd_year', 'contract_floor_usd_hour', 'contract_ideal_usd_hour']
+const FORM_KEYS = ['current_total_inr_lakh', 'current_total_inr_month', 'expected_india_inr_month', 'current_inr_lakh', 'current_variable_inr_lakh', 'expected_india_inr_lakh', 'floor_abroad_usd_year', 'contract_floor_usd_hour', 'contract_ideal_usd_hour']
 // Derived keys, so no agent adds two figures by hand. current_total is fixed plus variable, the figure a current-pay
 // field gets unless it asks for the fixed part alone. `stated` 2026-12-08
 const DERIVED: Record<string, () => number> = {
   current_total_inr_lakh: () => Math.round((figure('current_inr_lakh') + figure('current_variable_inr_lakh')) * 100) / 100,
+  // A form that asks for pay a month gets whole rupees: the yearly figure in lakh times 100000, over 12. `stated` 2026-12-08
+  current_total_inr_month: () => Math.round(((figure('current_inr_lakh') + figure('current_variable_inr_lakh')) * 100000) / 12),
+  expected_india_inr_month: () => Math.round((figure('expected_india_inr_lakh') * 100000) / 12),
 }
 
 class PayError extends Error {}

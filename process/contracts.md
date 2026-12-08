@@ -769,7 +769,7 @@ reads a `scored` file for a row already `scored` as a resume update. It changes 
 `outcome` is one of `OUTCOMES`. `applied` needs `applied_date`. `held` needs `reasons`, a list
 with one line for each clean-form rule that failed, or `question` when the bank cannot answer one.
 The older `blocked_info` needs `question`. A reason for an account wall has the shape `ACCOUNT: <vendor or site> at <host>`. It is written
-with outcome `held`, and R6 of `process/instructions.md` says the row is then skipped, because `OUTCOMES` has no skip outcome for it. A reason that needs a site permission is
+with outcome `held`, and the row stays held until the candidate creates the account or signs in, as R6 of `process/instructions.md` says. A reason that needs a site permission is
 `DOMAIN: <domain> not granted`. `declined` is for a Naukri invite whose Not interested button the applier
 pressed, and it needs `notes` giving the reason. ingest settles it as `skipped` and refuses it on any other source.
 Optional keys are `ledger_key`, `notes` and `closed` (true when the listing is gone). On a `waas_message` row the applier starts `notes` with `contact: <first
