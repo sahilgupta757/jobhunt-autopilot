@@ -186,8 +186,14 @@ function onPhrase(q: string): RegExp {
 // shortcut: the agent's `adjacent` tranche was a judgement. An AI term plus a role noun in an off-phrase title, five at most per keyword.
 const ADJ_AI = /(^|[^a-z0-9])(ai|a\.i\.|genai|gen ai|agentic|llm|llms|ml|machine learning|generative)([^a-z0-9]|$)/i
 const ADJ_ROLE = /engineer|architect|developer|scientist|lead|manager|specialist|consultant/i
-// A hard filter a card can show: the title says intern, trainee or fresher. Every other hard filter needs the JD, so it stays with scoring.
-const JUNIOR = /(^|[^a-z])(intern|interns|internship|internships|trainee|trainees|fresher|freshers)([^a-z]|$)/i
+// A hard filter a card can show: the title says a junior word, such as intern, trainee or fresher. Every other hard filter needs the JD, so it stays with scoring.
+// The words come from hard_filters.junior_title_words, each also matched with a trailing "s" or "ship". An empty list turns the test off.
+function juniorTitle(title: string): boolean {
+  const words = C.cfg().hard_filters.junior_title_words.map((w) => w.trim()).filter(Boolean)
+  if (!words.length) return false
+  const alt = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
+  return new RegExp(`(^|[^a-z])(?:${alt})(?:s|ship|ships)?([^a-z]|$)`, 'i').test(title)
+}
 
 const normKw = (q: string) => q.replace(/"/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 // shortcut: R2 name normalisation by rule, not by reading. Strips brackets, "in India", a trailing country and "-ad".
@@ -441,7 +447,7 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
         const lane = to && lanes.includes(to) ? to : null
         const rec = recs.get(lane ?? lanes[0])!
         const on = re.test(c.title)
-        const adjacent = !on && (adj.get(lane ?? lanes[0]) ?? 0) < ADJACENT_MAX && ADJ_AI.test(c.title) && ADJ_ROLE.test(c.title) && !JUNIOR.test(c.title)
+        const adjacent = !on && (adj.get(lane ?? lanes[0]) ?? 0) < ADJACENT_MAX && ADJ_AI.test(c.title) && ADJ_ROLE.test(c.title) && !juniorTitle(c.title)
         if (!on && !adjacent) { rec.discarded++; if (rec.discarded_titles.length < 50) rec.discarded_titles.push(c.title); continue }
         seen.add(c.id)
         if (!lane) continue // a lane this sweep does not work
@@ -456,7 +462,7 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
           _page: `${q}\u0000${page}`, _q: q, _id: c.id, _lane: lane,
           source: 'linkedin', channel: ex ? 'external_ats' : 'easy_apply', company: c.company, role: c.title, location: c.location, link, posted_at: c.postedAt,
           notes: [adjacent && 'adjacent', c.company === 'UNPARSED' && 'company name did not parse', c.postedNote, caveat].filter(Boolean).join('; '),
-          drop_reason: JUNIOR.test(c.title) ? 'internship, trainee or fresher role, by its title' : null,
+          drop_reason: juniorTitle(c.title) ? 'internship, trainee or fresher role, by its title' : null,
         })
         rec.kept++
       }

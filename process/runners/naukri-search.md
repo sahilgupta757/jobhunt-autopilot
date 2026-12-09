@@ -31,7 +31,7 @@ The Next.js results page shows cards with no links in the markup. The script rea
 - Read the JD for an email ask before the press. Many Naukri JDs say to share named details (CTC, notice period, a CV) at an email address. Quick apply alone loses that opening. When the JD asks, file an `email` finding for /retro with the details filled from the profile, and still press Quick apply. When email is the only way to apply, file the finding and hold the row with `EMAIL: JD asks to apply by email`. `stated` 2026-12-02
 
 - When the JD, or the page's Apply button, gives an external link (a company site or career page), the row is an external application. The applier opens that link and applies in the same hunt, as R6 says for any external form, and sends it to /retro only when the link meets an account wall, a CAPTCHA or a question it cannot answer. `stated` 2026-12-02
-- A role whose JD or apply chat asks the candidate to attend a walk-in or in-person drive to be interviewed is never applied to. The matcher drops it with a reason starting `DROP: in-person drive`. An applier that meets the ask after the press, in the JD or a chat panel, answers No or Skip, files no email, and reports it. `stated` 2026-12-02
+- When `hard_filters.reject_drives` is true, a role whose JD or apply chat asks the candidate to attend a walk-in or in-person drive to be interviewed is never applied to. The matcher drops it with a reason starting `DROP: in-person drive`. An applier that meets the ask after the press, in the JD or a chat panel, answers No or Skip, files no email, and reports it. `stated` 2026-12-02
 
 ## Open findings
 

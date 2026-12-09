@@ -31,7 +31,7 @@ const FROM_NOTE: Record<string, [RegExp, string][]> = {
   'Turned down by a rule': [[/pay|money|band|salary/iu, 'Pay below band'], [/./u, 'Low match']],
   'Failed a hard filter': [
     [/contract|freelance|gig/iu, 'Contract role'],
-    [/not an? .*(?:role|hiring)|wrong discipline|not engineer/iu, 'Wrong role'],
+    [/not an? .*(?:role|hiring)|wrong discipline|not .* role/iu, 'Wrong role'],
     [/staffing|agency|recruit|client|consultanc/iu, 'Agency posting'],
     [/junior|intern|entry|years|level|senior/iu, 'Wrong level'],
     [/location|on-?site|relocat|hybrid/iu, 'Location'],

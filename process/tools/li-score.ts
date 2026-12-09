@@ -16,7 +16,7 @@ import { checkStageData } from './ingest.ts'
 const BUDGET_S = 420 // the parent's Bash call has 480 s. No new call starts after this many seconds, and the run exits 3 40 s later.
 const CALL_MS = 180_000
 const PARTS = { fd_30: 30, ai_25: 25, reach_20: 20, level_15: 15, stack_10: 10 } as const
-const KINDS = 'primary skill|strict stack|not building|domain years'
+const KINDS = 'primary skill|strict stack|not building|jd phrase|domain years'
 const LANE_CHANNEL: Record<string, string> = { 'easy_apply': 'easy_apply', 'external_ats': 'external_ats' }
 
 type Prow = Record<string, string>
@@ -212,7 +212,12 @@ function check(j: Record<string, unknown>, row: Prow, jd: string, vs: Variant[],
       if (typeof top === 'number' && !amb) {
         const r = engine('pay', 'below', 'abroad', String(Math.round(top)))
         if (r.code !== 0 || !/^(below|not below)$/.test(r.out)) throw fb('pay below failed')
-        if (r.out === 'below') { decision = 'dropped'; reason = `pay band below floor, band ${str(j['pay_band_text']) || 'as stated in the JD'}`; notes.push('row 2') }
+        if (r.out === 'below') {
+          const band = str(j['pay_band_text']) || 'as stated in the JD'
+          if (C.cfg().hard_filters.pay_below_floor === 'drop') { decision = 'dropped'; reason = `pay band below floor, band ${band}` }
+          else { decision = 'skipped'; reason = `${C.HELD_PREFIX} pay band below floor, band ${band}` }
+          notes.push('row 2')
+        }
       }
       if (decision === 'scored' && amb) { decision = 'skipped'; reason = `HELD: pay band ambiguous, ${str(j['pay_band_text']) || 'period or currency unclear'}`; notes.push('row 5') }
     }

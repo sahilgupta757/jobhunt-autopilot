@@ -47,7 +47,7 @@ This is the money rule that rows 2 and 5 of the R1 decision table in `process/in
 
 1. Read the band from the JD or the card, in lakh rupees a year. Write it in the role file's Score breakdown as read.
 2. Compare the top of the band, never its bottom or middle: `node process/engine.ts pay below invite <top>`. It prints `below` or `not below`. A band whose top the candidate can reach is worth applying to, so a band of 24 to 38 is compared at 38. `stated` 2026-12-07
-3. `below` is row 2. The decision is `dropped` and the reason is `pay band below floor`, naming the band. `stated` 2026-12-09
+3. `below` is row 2. The decision and the reason follow `hard_filters.pay_below_floor`, as decision row 2 says, and the reason names the band.
 4. `not below` passes. Note it and score on.
 5. A band in another unit, such as a monthly figure, is converted to lakh a year first. A band whose unit cannot be read is row 5, and the reason names the reading assumed.
 6. Never compare against `pay.expected_india_inr_lakh`, which is the pay the candidate asks for and not a floor. `pay below india` reads that key, so it is not used here.

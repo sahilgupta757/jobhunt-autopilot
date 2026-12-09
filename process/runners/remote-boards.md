@@ -17,7 +17,7 @@ Himalayas pages stop at an empty page or when the offset reaches `totalCount`. `
 
 ## JD reading
 
-The matcher reads the staged JD and opens no browser. A board's "Worldwide" or "Anywhere" tag is not proof. Read the JD's own eligibility words. Drop the role under R1 when it hires only in named countries or regions that leave out India, or needs work authorisation outside India. A role that hires contractors anywhere, or hires through an employer of record, passes. A time-zone or working-hours requirement never drops a role and never lowers reach. `stated` 2026-11-10
+The matcher reads the staged JD and opens no browser. A board's "Worldwide" or "Anywhere" tag is not proof. Read the JD's own eligibility words. Drop the role under R1 when it hires only in named countries or regions that leave out the candidate's home market, or needs work authorisation outside it. A role that hires contractors anywhere, or hires through an employer of record, passes. A time-zone or working-hours requirement never drops a role and never lowers reach. `stated` 2026-11-10
 
 ## Money rule
 

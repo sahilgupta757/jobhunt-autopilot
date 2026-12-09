@@ -534,7 +534,7 @@ wording wins. Any other row that also fires goes in the role file's Score breakd
 | # | Condition | Decision |
 |---|---|---|
 | 1 | The JD states a fact that fails a hard filter | `dropped` |
-| 2 | The runner's money rule fails | `dropped`, reason `pay band below floor`, naming the band |
+| 2 | The runner's money rule fails | By `hard_filters.pay_below_floor`: `drop` gives `dropped` with the reason `pay band below floor`, naming the band. `hold` gives `skipped` with the reason `HELD: pay band below floor`, naming the band |
 | 3 | The JD states a deal-breaker in a line the matcher can quote | `dropped`, reason `deal-breaker <kind>: "<the JD line>"` |
 | 4 | Semantic is under `scores.semantic_floor` | `wrong_job` |
 | 5 | The money rule is ambiguous | `skipped`, reason starts `HELD:` |
@@ -565,7 +565,7 @@ These are the only grounds on which a sweep may drop a row. Each is a fact no JD
 - The role is on-site or hybrid outside a reachable market.
 - The role is remote but scoped to another country. Work at a Startup is the exception.
   A board's "Worldwide" or "Anywhere" tag is not proof. The JD's own words decide. A role that hires contractors anywhere, or through an employer of record, passes. `stated` 2026-11-10
-- The role is not an engineering role, or it is in the wrong discipline.
+- `targets.discipline` is set and the role is outside it, or is in the wrong discipline for it. An empty `targets.discipline` turns this test off.
 - The role is for an intern, trainee or fresher, or is junior. A JD body whose stated maximum is
   `scores.junior_max_years` years or fewer is junior, so a range that reaches above it passes. A bare
   minimum of `scores.junior_bare_min_years` years or fewer, with no maximum, is junior too. The JD
@@ -573,17 +573,17 @@ These are the only grounds on which a sweep may drop a row. Each is a fact no JD
   drops a row on years. `stated` 2026-11-26 "Early-career" or "entry-level" wording with no year
   count is intern level and drops. A bare "Associate" title is not a level mismatch. `ours`
   2026-10-12 for the wording
-- The JD makes another language a hard requirement.
+- `hard_filters.languages_ok` is not empty and the JD makes another language a hard requirement.
 - The advert is a staffing-agency pipeline advert: it collects resumes and describes no real role. A
   recruiting marketplace, staffing firm or consultancy that posts a real role is an aggregator
   listing and takes the penalty, whether or not it names its client. A hidden client is never a
   ground to drop, because recruiters hide the client from each other and share it on the first call.
   `stated` 2026-11-25
-- The role is part-time work. `ours` 2026-10-12 Contract and freelance work is not a drop: the candidate wants it as much as full-time work, hourly included, at no less than `pay.contract_floor_usd_hour`. `stated` 2026-11-10 A stated contract rate below that floor is a pay case, not a hard filter. `stated` 2026-11-03
-- The role is gig work: paid interviewing, data gathering or labelling, screen recording, or coding tasks that train a model. `stated` 2026-11-25
-- The role or its form asks the candidate to join a hiring drive, walk-in drive or mass-hiring event. `stated` 2026-12-03
-- The role needs a move outside India. `stated` 2026-12-03
-- The JD turns on SOC 2, ISO 27001 or threat modelling, is an audit-type security architect role, or requires fine-tuning, open-source LLMs or small language models. `stated` 2026-12-03
+- `hard_filters.reject_part_time` is true and the role is part-time work. `ours` 2026-10-12 Contract and freelance work is not a drop, and `targets.employment` says which types the candidate wants. A stated contract rate below `pay.contract_floor_usd_hour` is a pay case, not a hard filter. `stated` 2026-11-03
+- `hard_filters.reject_gig_work` is true and the role is gig work: paid interviewing, data gathering or labelling, screen recording, or tasks that train a model.
+- `hard_filters.reject_drives` is true and the role or its form asks the candidate to join a hiring drive, walk-in drive or mass-hiring event.
+- `hard_filters.reject_relocation` is true and the role needs a move outside the home country.
+- The JD states, as a requirement, a phrase in `hard_filters.avoid_in_jd`. The matcher drops it as a deal-breaker of the kind `jd phrase`, and the reason quotes the JD line. With no line to quote there is no drop.
 - The stated maximum budget is below the candidate's ask by more than `pay_tolerance.below_pct` per cent. `stated` 2026-12-03
 
 An aggregator listing is not a drop. It takes the prelim penalty and is otherwise scored.
@@ -591,8 +591,8 @@ An aggregator listing is not a drop. It takes the prelim penalty and is otherwis
 A band counts as below only when its top is at least `pay_tolerance.below_pct` per cent under the figure it is compared with. `stated` 2026-11-26
 
 A published pay band below the floor is not a hard filter, so neither a sweep nor an extract drops
-on it. The matcher drops it at triage under decision row 2, because the candidate drops a role that does
-not pay. `stated` 2026-12-09
+on it. The matcher settles it at triage under decision row 2, as `hard_filters.pay_below_floor` says:
+`drop` turns the role down, and `hold` keeps it for `/retro`.
 
 A row still `new` after `budgets.stale_days` days is stale, because the posting is usually closed.
 Step 1 runs `engine.ts ingest age`, which sets each such row to `skipped` with the note `aged out,
@@ -610,13 +610,14 @@ a JD it has read. A sweep never drops a row on one, and a title alone never prov
 the keys of `[deal_breakers]`, and the candidate adds to them. An empty list means no deal-breaker of
 that kind. `stated` 2026-11-26
 
-A role whose JD or apply chat asks the candidate to attend a walk-in or in-person drive to be interviewed is never applied to. The matcher drops it with a reason starting `DROP: in-person drive`. An applier that meets the ask after the press, in the JD or a chat panel, answers No or Skip, files no email, and reports it. `stated` 2026-12-02
+When `hard_filters.reject_drives` is true, a role whose JD or apply chat asks the candidate to attend a walk-in or in-person drive to be interviewed is never applied to. The matcher drops it with a reason starting `DROP: in-person drive`. An applier that meets the ask after the press, in the JD or a chat panel, answers No or Skip, files no email, and reports it. `stated` 2026-12-02
 
 | Kind | When it fires |
 |---|---|
 | `primary skill` | The main work of the job is a skill in `deal_breakers.primary_skills`. The skill is the job itself or a core demanded requirement. One mention in a long list is not enough. An employer's name is not a skill, so an AI job at a company that sells such a platform is not that platform's job |
 | `strict stack` | The JD demands a stack in `deal_breakers.stacks_lacked` in strict wording, with no alternative, and that stack is the job's main stack |
 | `not building` | The job is a kind of work in `deal_breakers.work_not_wanted`. A role that still designs and builds AI systems passes, whatever its title |
+| `jd phrase` | The JD states a phrase in `hard_filters.avoid_in_jd` as a requirement. Only that list makes this kind |
 | `domain years` | The JD demands, in strict wording, years inside a domain that `P/work-portfolio.md` does not show |
 
 Strict wording demands the thing as a core requirement: "must have", "mandatory", "strong
@@ -645,9 +646,9 @@ is implausible for the seniority all get Apply. An invite is plainly wrong only 
 of these facts, which the hard filters above already name:
 
 1. The role is on-site or hybrid outside a reachable market, or remote but scoped to another country.
-2. The role is not an engineering role, is in the wrong discipline, or is for an intern, trainee or
+2. The role is outside `targets.discipline`, is in the wrong discipline, or is for an intern, trainee or
    fresher.
-3. The role is part-time or gig work, or makes another language a hard requirement. Contract and freelance work passes. `stated` 2026-11-03
+3. The role is part-time or gig work, or makes another language a hard requirement, each as the `hard_filters` keys say. Contract and freelance work passes. `stated` 2026-11-03
 4. The pay band is a credible band in rupees a year and sits wholly below `pay.naukri_invite_floor_inr_lakh`. Check the top of the band with `node process/engine.ts pay below invite <top>`, which prints `below` or `not below`. The invite floor is its own key, lower than the expected pay. `stated` 2026-11-25
    A band that mixes thousands with lakhs, such as one that runs from a few thousand to a few lakh, is
    implausible and passes. A band that straddles the figure, a band with an unclear period or currency,
