@@ -183,7 +183,7 @@ export function Rail({ tab, jobsView, onTab, onJobsView, counts, claude, run, co
     }
   }
   const go = (p: Place) => (p.view ? onJobsView(p.view) : onTab(p.tab))
-  const decided = stats.applied + stats.held
+  const decided = stats.applied + stats.held + stats.pair
   const n = stats.days.length
   const dayName = (i: number): string => {
     const back = n - 1 - i
@@ -197,7 +197,7 @@ export function Rail({ tab, jobsView, onTab, onJobsView, counts, claude, run, co
   return (
     <nav className="rail nav-rail" aria-label="Sections" ref={nav}>
       <button className="rail-card" onClick={() => onTab('campaigns')} title="Open Campaigns">
-        <span className="rc-fig"><b className="num">{stats.applied}</b><span>applied, {stats.held} held · {stats.days[n - 1] ?? 0} today</span></span>
+        <span className="rc-fig"><b className="num">{stats.applied}</b><span>applied, {stats.held} held{stats.pair > 0 ? `, ${stats.pair} pair` : ''} · {stats.days[n - 1] ?? 0} today</span></span>
         <span className="rc-bar" aria-hidden="true"><i style={{ width: `${decided > 0 ? (stats.applied / decided) * 100 : 0}%` }} /></span>
         <span className="rc-chart" onMouseMove={(e) => { const r = e.currentTarget.getBoundingClientRect(); setHover(Math.max(0, Math.min(n - 1, Math.round(((e.clientX - r.left) / r.width) * (n - 1))))) }} onMouseLeave={() => setHover(null)}>
           <Spark values={stats.days} className="rc-spark" label={`Applications per day over the last ${n} days, oldest first: ${stats.days.map((v, i) => `${dayName(i)} ${v}`).join(', ')}`} />

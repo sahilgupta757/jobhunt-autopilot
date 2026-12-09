@@ -44,17 +44,25 @@ export function loadRow(id: string): Row {
   return { id, company: r['company'] ?? '', role: r['role'] ?? '', link: r['link'] ?? '', jobId, match: Number(r['match']) || 0, resume }
 }
 
-// The Phone row of faq.md, as "+<code>-<number>".
+// The phone in profile.md's `## Identity`, as "Phone: +<code>-<number>", and the country that ends its Location.
+// The answer bank does not repeat it: a fact lives in one file. `stated` 2026-12-08
 export function contact(): { country: string; number: string; countryName: string } {
-  const row = /^\| Phone \|.*$/mu.exec(readFileSync(join(C.profileDir(), 'faq.md'), 'utf8'))?.[0] ?? ''
-  const m = /^\| Phone \| \+(\d+)-(\d+)/u.exec(row)
-  if (!m) throw new Error('faq.md has no Phone row of the form +<code>-<number>')
-  // the row names the country as "<Name> (+NN)"; without it a shared code stays ambiguous
-  return { country: `+${m[1]}`, number: m[2], countryName: /\b([A-Z][A-Za-z ]+?) \(\+\d+\)/u.exec(row)?.[1]?.trim() ?? '' }
+  const profile = readFileSync(join(C.profileDir(), 'profile.md'), 'utf8')
+  const identity = profile.split(/^## Identity$/mu)[1]?.split(/^## /mu)[0] ?? ''
+  const m = /\bPhone: \+(\d{1,3})[-\s]+(\d[\d\s-]*\d)/u.exec(identity)
+  if (!m) throw new Error('profile.md ## Identity has no "Phone: +<code>-<number>"')
+  // the Location names the country last, as "<City>, <Region>, <Country>."; without it a shared code stays ambiguous
+  const countryName = /\bLocation: ([^.]+)\./u.exec(identity)?.[1]?.split(',').pop()?.trim() ?? ''
+  return { country: `+${m[1]}`, number: m[2].replace(/\D/gu, ''), countryName }
 }
 
 // A label that asks for pay, notice or joining time. The model may only answer these with `pay` or `hold`, and no value is ever written down.
 export const PAY_LABEL = /salary|ctc|compensation|remuneration|(current|expected|present|annual) package|expected pay|current pay|variable pay|\bbonus\b|incentives?|pay expectation|notice period|\bnp\b|how soon|when can you (join|start)|joining (date|time)/i
+// A pay or notice question that offers only Yes and No carries no figure, so it may take an answer of Yes. `stated` 2026-12-08
+export function yesNoOnly(f: { kind: string; options?: string[] }): boolean {
+  const o = (f.options ?? []).map((x) => x.trim().toLowerCase()).filter((x) => x && !/^(select( an)?( option)?|choose|please select)/u.test(x))
+  return (f.kind === 'radio' || f.kind === 'select') && o.length === 2 && o.includes('yes') && o.includes('no')
+}
 
 export const linkedinClear = (): boolean => engine('outreach', 'cooldown').out === 'clear'
 
@@ -106,14 +114,18 @@ function claudeJson(prompt: string): Promise<{ text: string; tokens: number }> {
 export async function answerQuestions(job: Job, fields: Field[]): Promise<{ answers: Record<string, Answer>; usage: Usage & { calls: number }; failed?: boolean; malformed?: boolean }> {
   const faq = readFileSync(join(C.profileDir(), 'faq.md'), 'utf8')
   const portfolio = readFileSync(join(C.profileDir(), 'work-portfolio.md'), 'utf8')
-  const prompt = `You fill one page of a LinkedIn Easy Apply form for the role "${job.role}" at ${job.company}. Answer only from the answer bank and the work portfolio below. Never invent a fact. Respect the caveats in the portfolio, and never claim work that is not the candidate's. The bank says years-of-experience answers come from the portfolio.
+  // The bank does not repeat profile facts such as the LinkedIn URL, so the profile is the fallback. Its
+  // `## Private pay` section is cut out here and never reaches the model. `stated` 2026-12-08
+  const profile = readFileSync(join(C.profileDir(), 'profile.md'), 'utf8').replace(/^## Private pay$[\s\S]*?(?=^## |(?![\s\S]))/mu, '')
+  if (/^## Private pay$/mu.test(profile)) throw new Error('profile.md: the Private pay section could not be cut out')
+  const prompt = `You fill one page of a LinkedIn Easy Apply form for the role "${job.role}" at ${job.company}. Answer only from the answer bank, the profile and the work portfolio below. The bank comes first; a fact the bank does not hold, such as a URL or a city, comes from the profile. Never invent a fact. Respect the caveats in the portfolio, and never claim work that is not the candidate's. A years-of-experience question, or a Yes/No asking whether the candidate has a skill, follows the bank's Years rule. Its floor of 1 for a skill with no evidence is the candidate's own chosen answer, so it is a bank answer and never a hold.
 
 Reply with one JSON object and nothing else. Its keys are the field keys, and each value is one of:
 {"action":"answer","value":"..."}  the answer. For a select or radio, value is exactly one of the field's options. For a checkbox, "true" or "false". A number or years field takes a whole number only, so write 1.5 as 2.
 {"action":"keep"}  the pre-filled value already matches the bank.
 {"action":"pay","key":"pay.<name>"}  a pay, salary, CTC or notice-period question. Name the pay key the bank row gives. Never write a figure yourself.
 {"action":"hold","reason":"..."}  the bank cannot answer it truthfully. A required field with no truthful answer must be a hold.
-Use pay only for a text or number field. For a select or radio about notice period, pay is also allowed and the script picks the option.
+Use pay only for a text or number field. For a select or radio about notice period, pay is also allowed and the script picks the option. A pay or notice question that offers only Yes and No gets {"action":"answer","value":"Yes"}, because it carries no figure.
 Where the bank and a pre-filled value conflict, the bank wins.
 
 Fields:
@@ -121,6 +133,9 @@ ${JSON.stringify(fields.map((f) => (PAY_LABEL.test(f.label) ? { ...f, value: '' 
 
 Answer bank:
 ${faq}
+
+Profile:
+${profile}
 
 Work portfolio:
 ${portfolio}`
@@ -142,6 +157,7 @@ ${portfolio}`
     const choice = f.kind === 'select' || f.kind === 'radio'
     const payField = PAY_LABEL.test(f.label)
     if (a?.action === 'hold' && s('reason')) answers[f.key] = { action: 'hold', reason: s('reason') }
+    else if (payField && a?.action === 'answer' && yesNoOnly(f) && s('value') === 'Yes' && f.options?.includes('Yes')) answers[f.key] = { action: 'answer', value: 'Yes' }
     else if (payField && a?.action !== 'pay') answers[f.key] = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
     else if (a?.action === 'pay' && /^(pay\.)?[a-z_]+$/u.test(s('key'))) answers[f.key] = payField ? { action: 'pay', key: s('key') } : { action: 'hold', reason: 'pay action on a field that is not a pay question' }
     else if (a?.action === 'keep') answers[f.key] = { action: 'keep' }
@@ -256,7 +272,9 @@ export async function readPage(modal: Locator): Promise<Snap> {
       if (e.type === 'hidden' || e.type === 'file') continue
       const tag = String(n++)
       e.setAttribute('data-ea', tag)
-      const own = clean(e.labels?.[0]?.innerText) || clean(e.getAttribute('aria-label'))
+      let own = clean(e.labels?.[0]?.innerText) || clean(e.getAttribute('aria-label')) || clean(e.getAttribute('aria-labelledby')?.split(' ').map((id: string) => m.ownerDocument.getElementById(id)?.textContent).join(' '))
+      // the 2026-12 markup gives the Follow-company box no <label for>: its text sits in a parent element
+      if (!own && e.type === 'checkbox') for (let o = e.parentElement as HTMLElement | null, i = 0; o && !own && i < 3; o = o.parentElement, i++) own = clean(o.innerText)
       if (e.type === 'radio') {
         const fs = e.closest('fieldset') ?? e.closest('[role=radiogroup]') ?? e.parentElement
         let g = groups.get(fs)
@@ -359,20 +377,29 @@ export async function setField(page: Page, modal: Locator, f: PF, a: Answer): Pr
 
 async function pickResume(page: Page, modal: Locator, pdf: string): Promise<void> {
   const name = basename(pdf)
-  // each card is a radio whose aria-label is the filename; the card text is what a click can hit
-  const radio = modal.locator('input[type=radio]').and(modal.locator(`[aria-label="${name}"]`)).first()
-  if (!(await radio.count())) {
+  // A resume card is an element with role radio whose aria-label is the filename: a div[role=radio] holding a bare
+  // <input type=radio> in the 2026-12 markup, an input[type=radio] with the label in older markup. The first match is
+  // the newest upload of that name.
+  const card = modal.locator(`[role="radio"][aria-label="${name}"], input[type=radio][aria-label="${name}"]`).first()
+  const checked = async () => {
+    const aria = await card.getAttribute('aria-checked').catch(() => null)
+    if (aria !== null) return aria === 'true'
+    const inner = card.locator('input[type=radio]').first()
+    if (await inner.count()) return inner.isChecked()
+    return card.isChecked().catch(() => false)
+  }
+  if (!(await card.count())) {
     const up = modal.getByRole('button', { name: /upload resume/i }).first()
     if (!(await up.count())) throw new Stop(`RESUME UPLOAD FAILED: ${name}: no upload control`, 'held', 'script')
     const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 10_000 }), press(page, up)])
     await fc.setFiles(pdf)
-    await radio.waitFor({ state: 'attached', timeout: 15_000 }).catch(() => { throw new Stop(`RESUME UPLOAD FAILED: ${name}: card never appeared`, 'held', 'script') })
+    await card.waitFor({ state: 'attached', timeout: 15_000 }).catch(() => { throw new Stop(`RESUME UPLOAD FAILED: ${name}: card never appeared`, 'held', 'script') })
   }
-  if (!(await radio.isChecked())) {
-    await press(page, modal.getByText(name, { exact: true }).first()).catch(() => {})
+  if (!(await checked())) {
+    await press(page, card).catch(() => {})
     await page.waitForTimeout(800)
   }
-  if (!(await radio.isChecked())) throw new Stop(`RESUME UPLOAD FAILED: ${name}: card not selected`, 'held', 'script')
+  if (!(await checked())) throw new Stop(`RESUME UPLOAD FAILED: ${name}: card not selected`, 'held', 'script')
 }
 
 async function capture(modal: Locator, n: number) {
@@ -569,7 +596,7 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
           for (const f of qs) {
             const isPay = PAY_LABEL.test(f.label)
             let a: Answer = answers[f.key] ?? answers[f.label] ?? { action: 'hold', reason: 'no answer given' }
-            if (isPay && a.action !== 'pay' && a.action !== 'hold') a = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
+            if (isPay && a.action !== 'pay' && a.action !== 'hold' && !(yesNoOnly(f) && a.action === 'answer' && a.value === 'Yes')) a = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
             if (!isPay && a.action === 'pay') a = { action: 'hold', reason: 'pay action on a field that is not a pay question' }
             if (a.action === 'hold') { if (f.required) held.push({ label: f.label, reason: a.reason }); else notes.push(`optional left blank: ${f.label}`); continue }
             let value: string

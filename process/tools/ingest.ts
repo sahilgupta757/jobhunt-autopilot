@@ -127,13 +127,7 @@ function ledgerMigrate(out: Out): number {
       out(`migrated ${path}: added ${added.join(', ')}\n`)
       changed = true
     }
-    let moved: string[]
-    try { moved = accountMigrate() } catch (exc) {
-      if (!(exc instanceof IngestError)) throw exc
-      problems(exc)
-      return 1
-    }
-    for (const id of moved) { out(`migrated ${id}: skipped -> account\n`); changed = true }
+    // The `account` status was replaced on 2026-12-08: an account wall is a held row with an ACCOUNT: reason, so `accountMigrate` no longer runs.
     if (!changed) out('ledger already up to date, nothing changed\n')
     return 0
   })
@@ -549,22 +543,7 @@ function applyApply(rows: Row[], dataFiles: Loaded[], counts: Counts): string[] 
       r['status'] = 'applied'
       r['applied_date'] = date
       if (out === 'already_applied') note(r, 'already applied before this run')
-    } else if (C.HELD_OUTCOMES.has(out) && /(^|;\s*)ACCOUNT:/u.test(session_.heldReasons(d))) {
-      const why = session_.heldReasons(d)
-      const made = [...(r['notes'] || '').matchAll(ACCOUNT_MADE)].pop()?.[1]
-      if (SITE_LAPSED.test(why)) {                          // the login command fixes it, not an account: skipped as before
-        r['status'] = 'skipped'
-        note(r, 'skipped: ' + why)
-      } else if (made) {                                    // the candidate made the account and the wall came back: it is a question
-        r['status'] = 'held'
-        note(r, `held: ${why}, again after the account was created on ${made}`)
-        note(r, `held_on ${today()}`)
-      } else {                                              // account wall: the candidate makes the account (R6, stated 2026-11-26)
-        r['status'] = 'account'
-        note(r, `account: ${why}`)
-        note(r, `held_on ${today()}`)
-      }
-    } else if (C.HELD_OUTCOMES.has(out)) {                  // not clean: held for /retro with every reason
+    } else if (C.HELD_OUTCOMES.has(out)) {                  // not clean, or an account wall: held for /retro with every reason (R6)
       r['status'] = 'held'
       note(r, 'held: ' + session_.heldReasons(d))
       note(r, `held_on ${today()}`)

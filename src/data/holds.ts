@@ -86,6 +86,16 @@ export function holdReasons(column: string, ledgerNotes: string, boardNote: stri
 
 export type Hold = { kind: HoldKind; text: string; raw: string }
 
+// Two kinds of hold. Held waits only on an answer from the candidate, which goes into the answer bank, or on a Rerun.
+// Pair waits on the candidate doing something themselves: making an account, signing in, clearing a check, or filling a
+// field no run ever enters (a government ID, a payslip, a date of birth, a parent's name, a reference, a full address).
+// `stated` 2026-12-08
+const PAIR_KINDS: ReadonlySet<HoldKind> = new Set(['account', 'signin', 'domain', 'captcha', 'checkpoint', 'stopped'])
+const PRIVATE_FIELD = /\b(?:pan|aadhaa?r|passport|payslips?|salary slips?|date of birth|dob|father'?s|mother'?s|parent'?s|references?|street address|full address|login|log in|sign[- ]?in)\b/iu
+export function needsPair(reasons: string[] | null, blocked: boolean): boolean {
+  return (reasons ?? []).some((r) => { const h = classify(r, blocked); return PAIR_KINDS.has(h.kind) || (h.kind === 'question' && PRIVATE_FIELD.test(r)) })
+}
+
 export function classify(raw: string, blocked: boolean): Hold {
   if (blocked) return { kind: 'failed', text: raw, raw }
   const m = TYPE.exec(raw)

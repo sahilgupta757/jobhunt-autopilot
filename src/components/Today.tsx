@@ -112,6 +112,8 @@ export function Today({ sessions, cards, jobs, retroCount, learnDue, onTab, onRe
   const waitingRows = useMemo(() => groupByWait(loadContacts()).you, [])
   const waiting = waitingRows.length
   const blocked = useMemo(() => new Set(open.flatMap((it) => it.rows.map((r) => r.card.id))).size, [open])
+  // The Held cell counts only the roles in Held. A Pair role waits on the candidate's own step and has its own cell.
+  const answerHeld = useMemo(() => new Set(open.flatMap((it) => it.rows.filter((r) => r.card.column === 'held').map((r) => r.card.id))).size, [open])
   const latest = sessions[0]
   const hunt = useMemo(() => (latest ? lastHunt(latest.sortKey, getBoard(latest.name).analytics.found, getBoard(latest.name).analytics.applied) : ''), [latest])
   // The applied counts read the ledger rows (via cards) so they match Hunt and Retro, not the hunts' own tallies.
@@ -145,7 +147,8 @@ export function Today({ sessions, cards, jobs, retroCount, learnDue, onTab, onRe
 
   const stats: Stat[] = [
     { label: 'Applied', value: applied.applied, sub: `${applied.week} in the last 7 days`, spark: { values: applied.days, label: `Applications per day over the last 14 days: ${applied.days.join(', ')}` } },
-    { label: 'Held', value: applied.held, sub: blocked === 0 ? 'None wait on your answer' : `${blocked} ${blocked === 1 ? 'waits' : 'wait'} on your answer` },
+    { label: 'Held', value: applied.held, sub: answerHeld === 0 ? 'None wait on your answer' : `${answerHeld} ${answerHeld === 1 ? 'waits' : 'wait'} on your answer` },
+    { label: 'Pair applications', value: applied.pair, sub: applied.pair === 0 ? 'None wait on you' : `${applied.pair} ${applied.pair === 1 ? 'waits' : 'wait'} on your sign-in or input` },
     { label: 'Replies', value: replied, sub: waiting === 0 ? 'None wait on you' : `${waiting} ${waiting === 1 ? 'waits' : 'wait'} on you` },
     ...(prep ? [{ label: 'Prep confidence', value: `${prep.pct}%`, sub: `${prep.tried} of ${prep.total} tried` }] : []),
   ]

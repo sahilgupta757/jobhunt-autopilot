@@ -114,6 +114,7 @@ with no `--session`.
 2. Pin and use Chrome as `### Browser rules` in R6 of `process/instructions.md` says, and do not
    restate it here. `staged-linkedin` mode uses no browser. `linkedin` mode uses the browser throughout. `gmail` mode uses it only for the
    attachment preview in step 6 above. If no browser is allowed, stop and report `STOPPED: <reason>`.
+   Close each tab once you are done with it. `stated` 2026-12-07
 3. Never enter credentials. On a sign-in wall, a challenge page or the same read failing twice, stop and
    report `STOPPED: <reason>`, with the threads you had not yet opened. In `linkedin` mode a restriction
    notice or a challenge page also means you run `outreach stop --reason "<what you saw>"`.

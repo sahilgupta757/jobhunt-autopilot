@@ -85,7 +85,9 @@ The Prep tab opens on a room where the candidate picks a section or takes a quic
 
 Two rules shape anything added to the dashboard. The board shows one status for each outcome, and the
 cause goes inside it as a reason. Before adding a status, a chip or a lane, check whether it is a
-reason under a status that exists. The engine may keep finer statuses underneath. The one exception is Needs an account, a column of its own between Held and Applied for rows at `account`. Most holds are account walls, and they need the candidate rather than Claude, so they keep them apart from the questions. `stated` 2026-11-26 The Prep tab stays
+reason under a status that exists. The engine may keep finer statuses underneath. A held row shows as Held when it waits
+only on an answer for the answer bank, and as Pair applications when it waits on the candidate doing something themselves, such as
+making an account or signing in. Both are `held` in the ledger. `stated` 2026-12-08 The Prep tab stays
 calm and nearly monochrome. Labels are muted grey and sit inside the line they label. Coaching goes in
 one Tips section, a follow-up opens as one plain paragraph, and Prep never shows evidence. Ask the
 candidate before adding colour. `stated` 2026-11-02

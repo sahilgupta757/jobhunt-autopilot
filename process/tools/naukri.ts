@@ -14,7 +14,7 @@ import { answerQuestions, engine, PAY_LABEL, payValue, type Answer, type Field }
 const PROFILE = join(C.REPO, '.playwright/naukri')
 const INBOX = 'https://www.naukri.com/mnjuser/inbox'
 const CHIPS = ['Most relevant', 'Others']
-const CARD = '[data-inviteid]'
+const CARD = '[data-uniqueid]'
 
 // shortcut: copied from ea-apply.ts, move to a shared module when a third script needs it
 function launch(headless: boolean) {
@@ -146,13 +146,36 @@ async function checkWall(p: Page) {
   throw new Stop(w === 'signedout' ? 'SIGNED OUT at ' + path : 'SECURITY STOP at ' + path, w === 'signedout' ? 'failed' : 'held')
 }
 
+// A backdrop, overlay or modal layer that sits over the inbox. It is closed, never answered.
+const OVERLAY = /backdrop|overlay|modal/i
+
+// Close whatever layer covers the page: Escape first, then a close control inside a dialog or an mc__ popup. It presses nothing else.
+async function dismissOverlay(p: Page) {
+  await p.keyboard.press('Escape').catch(() => {})
+  await p.waitForTimeout(600)
+  const x = p.locator('[role=dialog] [aria-label*="close" i], [role=dialog] [class*="close" i], [class*="mc__"] [aria-label*="close" i], [class*="mc__"] [class*="close" i], [class*="mc__"] [class*="cross" i]').locator('visible=true').first()
+  if (await x.count().catch(() => 0)) await x.click({ timeout: 3000 }).catch(() => {})
+  await p.waitForTimeout(600)
+}
+
 // A real mouse click at the control's centre, as ea-apply does. Returns after the click is sent or 10 s pass.
 let clicks = 0
 async function press(page: Page, el: Locator) {
-  await el.scrollIntoViewIfNeeded({ timeout: 5000 }).catch(() => {})
-  const b = await el.boundingBox({ timeout: 10_000 })
-  if (!b) throw new Stop('control not visible')
-  const sent = page.mouse.click(b.x + b.width / 2, b.y + b.height / 2)
+  // Centre it: scrolled only into view, a control sits under the sticky site header and the click lands on the header (seen 5 Dec).
+  let x = 0, y = 0
+  for (let attempt = 0; ; attempt++) {
+    await el.evaluate((e) => e.scrollIntoView({ block: 'center' }), undefined, { timeout: 5000 }).catch(() => {})
+    await page.waitForTimeout(300)
+    const b = await el.boundingBox({ timeout: 10_000 })
+    if (!b) throw new Stop('control not visible')
+    x = b.x + b.width / 2; y = b.y + b.height / 2
+    const covered = await el.evaluate((e, [px, py]) => { const h = document.elementFromPoint(px, py); return h && (h === e || e.contains(h)) ? '' : (h ? h.tagName + '.' + String(h.className).slice(0, 40) : 'nothing') }, [x, y])
+    if (!covered) break
+    // Seen 7 Dec: an open menu or site popup (DIV.mc__backdrop--show) covered every card, and each drawer click failed.
+    if (attempt === 0 && OVERLAY.test(covered)) { await dismissOverlay(page); continue }
+    throw new Stop(`control covered by ${covered}`)
+  }
+  const sent = page.mouse.click(x, y)
   clicks++
   await settle(sent, 10_000)
   await checkWall(page)
@@ -160,13 +183,13 @@ async function press(page: Page, el: Locator) {
 
 // ---- inbox -----------------------------------------------------------------------------------------------------
 
-// The runner's key snippet, as it stands: the first 12 hex characters of SHA-256 of the invite id, computed in the page.
+// The runner's key snippet, as it stands. A card is answered when it holds an Applied tag (seen 5 Dec), a Not interested tag (GUESS) or the older You shared interest text. The key is the first 12 hex characters of SHA-256 of the invite id, computed in the page.
 async function keysOf(p: Page): Promise<{ key: string; answered: boolean }[]> {
   const raw = await p.evaluate(async () => {
     const out: string[] = []
-    for (const c of Array.from(document.querySelectorAll('[data-inviteid]')) as HTMLElement[]) {
-      const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(c.dataset['inviteid']))
-      out.push([...new Uint8Array(h)].slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('') + (c.innerText.includes('You shared interest') ? ' answered' : ''))
+    for (const c of Array.from(document.querySelectorAll('[data-uniqueid]')) as HTMLElement[]) {
+      const h = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(c.dataset['uniqueid']))
+      out.push([...new Uint8Array(h)].slice(0, 6).map((b) => b.toString(16).padStart(2, '0')).join('') + (c.innerText.includes('You shared interest') || Array.from(c.querySelectorAll('.tag')).some((t) => /^(Applied|Not interested)$/i.test((t as HTMLElement).innerText.trim())) ? ' answered' : ''))
     }
     return JSON.stringify(out)
   })
@@ -178,12 +201,15 @@ async function openChip(p: Page, chip: string): Promise<boolean> {
   const el = p.getByText(chip, { exact: true }).first()
   const found = (await el.count()) > 0
   if (found) { await press(p, el); await p.waitForTimeout(2000) }
+  // Seen 5 Dec: the page shows its total as "All (27)". Scroll until the list reaches it, and stop early only after 9 quiet seconds.
+  const total = Number(/\bAll\s*\((\d+)\)/.exec(await p.locator('body').innerText().catch(() => ''))?.[1] ?? 0)
   let last = -1, same = 0
-  for (let i = 0; i < 80 && same < 3; i++) {
+  for (let i = 0; i < 80 && same < (total ? 6 : 3); i++) {
     const n = await p.locator(CARD).count()
+    if (total && n >= total) break
     same = n === last ? same + 1 : 0
     last = n
-    await p.evaluate(() => { const c = document.querySelectorAll('[data-inviteid]'); c[c.length - 1]?.scrollIntoView({ block: 'end' }); window.scrollTo(0, document.body.scrollHeight) })
+    await p.evaluate(() => { const c = document.querySelectorAll('[data-uniqueid]'); c[c.length - 1]?.scrollIntoView({ block: 'end' }); window.scrollTo(0, document.body.scrollHeight) })
     await p.waitForTimeout(1500)
   }
   return found
@@ -200,9 +226,9 @@ type Card = { title: string; company: string; location: string; pay: string; exp
 // GUESS: the class fragments title, comp and loc. Everything else is read from the card's text lines.
 async function readCard(p: Page, n: number): Promise<Card> {
   const r = await p.evaluate((i) => {
-    const c = document.querySelectorAll('[data-inviteid]')[i] as HTMLElement
+    const c = document.querySelectorAll('[data-uniqueid]')[i] as HTMLElement
     const q = (s: string) => (c.querySelector(s) as HTMLElement | null)?.innerText.trim() ?? ''
-    return { lines: c.innerText.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean), title: q('[class*="title" i]'), company: q('[class*="comp" i]'), location: q('[class*="loc" i]') }
+    return { lines: c.innerText.split('\n').map((x) => x.replace(/\s+/g, ' ').trim()).filter(Boolean), title: q('[class*="title" i]'), company: q('.comp-name') || q('[class*="comp" i]'), location: q('[class*="loc" i]'), date: q('.date-time-wrap'), salary: q('.salary') }
   }, n)
   const text = r.lines.join('\n')
   const m = (re: RegExp) => re.exec(text)?.[1]?.trim() ?? ''
@@ -214,18 +240,21 @@ async function readCard(p: Page, n: number): Promise<Card> {
   return {
     title: tidy((a >= 0 ? r.lines[a + 1] : '') || r.title || r.lines[0] || ''), company: unrate(r.lines[0] || r.company),
     location: (a >= 0 ? r.lines[a + 2] : '') || r.location,
-    pay: m(/^(not disclosed|[\d.]+\s*[kl]?\s*-\s*[\d.]+\s*(?:lacs?|lpa|cr|[kl])\b.*)$/im), exp: m(/(\d+\s*-\s*\d+\s*(?:yrs?|years?))/i),
-    age: r.lines.filter((x) => x.length < 40).map((x) => ageRe.exec(x)?.[1]).find(Boolean) ?? '', agency: unrate(m(/posted by\s+(.+)/i)), hiringFor: unrate(hf >= 0 ? r.lines[hf + 1] ?? '' : m(/hiring for\s+(.+)/i)), lines: r.lines,
+    // Seen 5 Dec: pay sits in its own .salary span on the same line as the years, so the line pattern misses it.
+    pay: r.salary || m(/^(not disclosed|[\d.]+\s*[kl]?\s*-\s*[\d.]+\s*(?:lacs?|lpa|cr|[kl])\b.*)$/im), exp: m(/(\d+\s*-\s*\d+\s*(?:yrs?|years?))/i),
+    age: m(ageRe) || r.date, agency: unrate(m(/posted by\s+(.+)/i)), hiringFor: unrate(hf >= 0 ? r.lines[hf + 1] ?? '' : m(/hiring for\s+(.+)/i)), lines: r.lines,
   }
 }
 
 function postedAt(age: string): string {
-  const dm = /^(\d{1,2})\s+([a-z]{3})/i.exec(age.trim())
-  if (dm && !/ago/i.test(age)) {
-    const mon = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'].indexOf(dm[2].toLowerCase())
-    if (mon < 0) return ''
-    const y = Number(ist().slice(0, 4)), d = `${y}-${String(mon + 1).padStart(2, '0')}-${dm[1].padStart(2, '0')}`
-    return d > ist().slice(0, 10) ? `${y - 1}${d.slice(4)}` : d
+  // Seen 5 Dec: the card shows a plain date such as "3 Dec". It is this year's unless that is still ahead.
+  const dm = /^(\d{1,2})\s+(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)\w*$/i.exec(age.trim())
+  if (dm) {
+    const today = ist().slice(0, 10), mon = 'janfebmaraprmayjunjulaugsepoctnovdec'.indexOf(dm[2].toLowerCase()) / 3 + 1
+    let y = Number(today.slice(0, 4))
+    const d = (yy: number) => `${yy}-${String(mon).padStart(2, '0')}-${dm[1].padStart(2, '0')}`
+    if (d(y) > today) y--
+    return d(y)
   }
   const m = /(\d+)\+?\s*(min|h|d|w|mo)/i.exec(age)
   if (!m) return /today|just now/i.test(age) ? ist().slice(0, 10) : /yesterday/i.test(age) ? ist(-86_400_000).slice(0, 10) : ''
@@ -240,6 +269,7 @@ async function openDrawer(p: Page, n: number, o: { applied?: boolean } = {}): Pr
   const card = p.locator(CARD).nth(n)
   await card.scrollIntoViewIfNeeded({ timeout: 10_000 })
   const title = card.locator('[class*="title" i]').first()
+  const want = (await title.count()) ? (await title.innerText()).replace(/\s+/g, ' ').trim() : ''
   await press(p, (await title.count()) ? title : card)
   // the backfill also opens answered cards, whose drawer shows Applied
   const re = o.applied ? /^(not interested|apply|applied)$/i : /^(not interested|apply)$/i
@@ -249,11 +279,18 @@ async function openDrawer(p: Page, n: number, o: { applied?: boolean } = {}): Pr
   await ctl.evaluate((el) => {
     document.querySelectorAll('[data-nk-drawer]').forEach((x) => x.removeAttribute('data-nk-drawer'))
     let a = el as HTMLElement
-    while (a.parentElement && a.parentElement !== document.body && !a.parentElement.querySelector('[data-inviteid]')) a = a.parentElement
+    while (a.parentElement && a.parentElement !== document.body && !a.parentElement.querySelector('[data-uniqueid]')) a = a.parentElement
     a.setAttribute('data-nk-drawer', '1')
   })
   const drawer = p.locator('[data-nk-drawer]').first()
-  return { drawer, text: await drawer.innerText().catch(() => '') }
+  // The pane sits beside the list and updates in place, so it can still hold the previous card. Read it once it names this card.
+  let text = ''
+  for (let w = 0; w < 20; w++) {
+    text = await drawer.innerText().catch(() => '')
+    if (!want || text.replace(/\s+/g, ' ').includes(want)) return { drawer, text }
+    await p.waitForTimeout(500)
+  }
+  throw new Stop('the drawer did not show the clicked card')
 }
 
 // GUESS: a close control labelled close, else Escape.
@@ -266,6 +303,19 @@ async function closeDrawer(p: Page, drawer: Locator) {
 
 const answeredNow = async (p: Page, key: string) => (await keysOf(p)).find((k) => k.key === key)?.answered ?? false
 
+// The inbox total from its "All (N)" chip, or 0 when the page does not show one.
+const inboxTotal = async (p: Page) => Number(/\bAll\s*\((\d+)\)/.exec(await p.locator('body').innerText().catch(() => ''))?.[1] ?? 0)
+
+// The Not interested reason chip that fits the triage reason. Seen 7 Dec: Job role, Salary, Location, Company, Key skills, Other.
+function reasonChip(triage: string): string {
+  const t = triage.toLowerCase()
+  if (/\b(pay|salary|band|ctc|lpa|floor|compensation)\b/.test(t)) return 'Salary'
+  if (/\b(location|relocat\w*|onsite|on-site|office|city|commute)\b/.test(t)) return 'Location'
+  if (/\b(stack|skills?|language|java|\.net|php|sap|frontend|front-end|mobile)\b/.test(t)) return 'Key skills'
+  if (/\b(company|employer|agency|consultancy|staffing)\b/.test(t)) return 'Company'
+  return 'Job role'
+}
+
 // ---- login -----------------------------------------------------------------------------------------------------
 
 // One window, headed. The candidate types their own credentials and closes the window when signed in. The script types nothing.
@@ -274,7 +324,15 @@ async function login(): Promise<number> {
   const page = ctx.pages()[0] ?? (await ctx.newPage())
   await page.goto('https://www.naukri.com/nlogin/login')
   console.log('Sign in in the Chrome window, then close the window. Waiting up to 10 minutes.')
-  const closed = await settle(new Promise<void>((r) => ctx.on('close', () => r())), 600_000)
+  // On macOS closing the last window leaves Chrome running, so the context never closes. Finish when every page is closed too.
+  const allClosed = new Promise<void>((r) => {
+    const watch = (pg: Page) => pg.on('close', () => { if (ctx.pages().length === 0) r() })
+    ctx.pages().forEach(watch)
+    ctx.on('page', watch)
+    ctx.on('close', () => r())
+  })
+  const closed = await settle(allClosed, 600_000)
+  if (closed !== 'PENDING') await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) // flush the saved session to disk
   if (closed === 'PENDING') await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))])
   console.log(closed === 'PENDING' ? 'Timed out. The window was closed.' : 'Window closed. Run sweep to check the session.')
   return closed === 'PENDING' ? 1 : 0
@@ -288,7 +346,7 @@ async function sweep(out: string, jdDir = out): Promise<number> {
   mkdirSync(out, { recursive: true }); mkdirSync(jdDir, { recursive: true })
   const t0 = Date.now()
   const stats = { cards_seen: 0, answered: 0, unanswered: 0, kept: 0, spent: 0, no_jd: 0 }
-  const diag: { chips_found: string[]; card_sample: string[][]; drawer_chars: number[] } = { chips_found: [], card_sample: [], drawer_chars: [] }
+  const diag: { chips_found: string[]; card_sample: string[][]; drawer_chars: number[]; drawer_errors: string[] } = { chips_found: [], card_sample: [], drawer_chars: [], drawer_errors: [] }
   const rows: Record<string, unknown>[] = []
   const seen = new Set<string>()
   const firing = ist().slice(0, 13).replace('T', '-')
@@ -328,7 +386,7 @@ async function sweep(out: string, jdDir = out): Promise<number> {
           const d = await openDrawer(page, n)
           jd = d.text; diag.drawer_chars.push(jd.length)
           await closeDrawer(page, d.drawer)
-        } catch (e) { if (e instanceof Stop && /SECURITY|SIGNED/.test(e.message)) throw e }
+        } catch (e) { if (e instanceof Stop && /SECURITY|SIGNED/.test(e.message)) throw e; diag.drawer_errors.push(`card ${n}: ${(e as Error).message.split('\n')[0].slice(0, 160)}`) }
         const jask = mailAsk(jd) // read from the raw text, before scrub removes the address
         if (jd) writeFileSync(join(jdDir, `naukri-${k.key}.jd.md`), `<!-- source: ${link}, read ${ist().slice(0, 10)}${jask ? `, email ask to ${jask.to}` : ''} -->\n${scrub(jd)}\n`)
         else stats.no_jd++
@@ -494,9 +552,28 @@ type Res = {
 
 type PF = Field & { idx: string }
 // Reads the controls of the questions panel. GUESS: the label is the control's aria-label or placeholder, else the nearest text block above it.
+// Seen 7 Dec: the panel is a chat. It asks one question at a time as a bot message, and the answer box is a contenteditable div with a
+// placeholder, not an input. So a panel with a contenteditable box takes its label from the newest text block above the box.
+const BOX = 'input, select, textarea, [contenteditable="true"], [contenteditable=""]'
 async function readPanel(panel: Locator): Promise<PF[]> {
-  const raw = await panel.evaluate((m) => {
+  const raw = await panel.evaluate((m, BOX) => {
+    m.querySelectorAll('[data-nk]').forEach((x) => x.removeAttribute('data-nk'))
     const clean = (x: string | null | undefined) => (x ?? '').replace(/\s+/g, ' ').trim()
+    const NOISE = /^(save|skip|send|submit|cancel|close|typing\.*|type (your )?(message|answer) here\.*)$/i
+    // The newest text block before el in document order that holds no control: the bot's last message in a chat.
+    const lastAbove = (el: HTMLElement) => {
+      let best = ''
+      const w = document.createTreeWalker(m, NodeFilter.SHOW_TEXT)
+      for (let t = w.nextNode(); t; t = w.nextNode()) {
+        const host = t.parentElement
+        if (!host || host.closest(BOX) || host.closest('button, [role=button], label')) continue
+        if (!(el.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_PRECEDING)) break
+        if ((host as HTMLElement).offsetParent === null) continue
+        const v = clean(t.textContent)
+        if (v.length > 2 && !NOISE.test(v)) best = clean(host.innerText) || v
+      }
+      return best
+    }
     const above = (e: HTMLElement) => {
       for (let a: HTMLElement | null = e, d = 0; a && a !== m && d < 5; a = a.parentElement, d++) {
         for (let s = a.previousElementSibling as HTMLElement | null; s; s = s.previousElementSibling as HTMLElement | null) {
@@ -506,10 +583,17 @@ async function readPanel(panel: Locator): Promise<PF[]> {
       return ''
     }
     const out: any[] = []; const groups = new Map<string, any>(); let n = 0
-    for (const e of Array.from(m.querySelectorAll('input, select, textarea')) as any[]) {
+    const all = (Array.from(m.querySelectorAll(BOX)) as any[]).filter((e) => !(e.parentElement && e.parentElement.closest('[contenteditable="true"], [contenteditable=""]')))
+    const chat = all.some((e) => e.isContentEditable)
+    for (const e of all) {
       if (e.type === 'hidden' || e.type === 'file' || e.offsetParent === null) continue
       const idx = String(n++); e.setAttribute('data-nk', idx)
-      const label = clean(e.getAttribute('aria-label')) || above(e) || clean(e.placeholder)
+      if (e.isContentEditable) {
+        out.push({ key: '', label: lastAbove(e), idx, required: true, kind: 'textarea', value: clean(e.innerText), options: undefined })
+        continue
+      }
+      const ph = clean(e.placeholder)
+      const label = clean(e.getAttribute('aria-label')) || (chat ? lastAbove(e) : above(e)) || (NOISE.test(ph) ? '' : ph)
       if (e.type === 'radio') {
         let g = groups.get(e.name)
         if (!g) { g = { key: '', label, kind: 'radio', required: true, value: '', options: [], idx: '', idxs: [] }; groups.set(e.name, g); out.push(g) }
@@ -525,7 +609,7 @@ async function readPanel(panel: Locator): Promise<PF[]> {
       })
     }
     return out
-  }) as (PF & { idxs?: string[] })[]
+  }, BOX) as (PF & { idxs?: string[] })[]
   const seen = new Map<string, number>()
   for (const f of raw) { const k = seen.get(f.label) ?? 0; seen.set(f.label, k + 1); f.key = k ? `${f.label}#${k + 1}` : f.label }
   return raw
@@ -541,7 +625,8 @@ async function fillField(panel: Locator, f: PF & { idxs?: string[] }, value: str
   } else if (f.kind === 'checkbox') await at(f.idx).setChecked(value === 'true', { force: true, timeout: 5000 })
   else {
     await at(f.idx).fill(value, { timeout: 10_000 }).catch(() => { throw new Stop(`filling failed: ${f.label}`) }) // the error text of a failed fill holds the value
-    if (!isPay && (await at(f.idx).inputValue().catch(() => '')) !== value) throw new Stop(`could not set: ${f.label}`)
+    const now = await at(f.idx).evaluate((e: any) => (e.isContentEditable ? e.innerText : e.value) as string).catch(() => '')
+    if (!isPay && now.replace(/\s+/g, ' ').trim() !== value.replace(/\s+/g, ' ').trim()) throw new Stop(`could not set: ${f.label}`)
   }
 }
 
@@ -619,7 +704,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       for (const chip of CHIPS) {
         await openChip(page, chip)
         n = (await keysOf(page)).findIndex((k) => k.key === row.key)
-        if (n >= 0) { if ((await keysOf(page))[n].answered) throw new Stop('the card shows You shared interest', 'already_applied', { route: 'script' }); break }
+        if (n >= 0) { if ((await keysOf(page))[n].answered) throw new Stop('the card shows it was answered', 'already_applied', { route: 'script' }); break }
       }
       if (n < 0) throw new Stop('invite no longer on the page', 'failed', { closed: true, route: 'script' })
       const d = await openDrawer(page, n)
@@ -643,10 +728,36 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
     const waitAnswered = async (ms: number) => { for (let w = 0; w < ms / 500; w++) { await page.waitForTimeout(500); if (row.job ? await jobApplied(page) : await answeredNow(page, row.key)) return true } return false }
 
     if (notInterested) {
+      const total0 = await inboxTotal(page)
       await press1(/^not interested$/i)
-      if (await waitAnswered(12_000)) { res.outcome = 'declined'; notes.splice(0, notes.length, o.triage); return res }
-      // GUESS: a reason picker shows as radios or a list; the script picks nothing
-      throw new Stop('Not interested did not settle: the page may ask for a reason')
+      // Seen 7 Dec: Naukri asks for a reason first. A panel shows the chips Job role, Salary, Location, Company, Key skills and Other,
+      // an optional text box and a Mark not interested button. On confirm a "Thanks for your feedback" toast shows and the invite
+      // leaves the list. It is not tagged, so a declined invite is one whose key is gone while the All (N) total fell.
+      const confirm = page.getByRole('button', { name: /^mark not interested$/i }).or(page.getByText(/^Mark not interested$/i)).first()
+      await confirm.waitFor({ state: 'visible', timeout: 8000 }).catch(() => {})
+      if (await confirm.isVisible().catch(() => false)) {
+        const chip = reasonChip(o.triage)
+        await confirm.evaluate((el) => {
+          document.querySelectorAll('[data-nk-reason]').forEach((x) => x.removeAttribute('data-nk-reason'))
+          let a = el as HTMLElement
+          while (a.parentElement && a.parentElement !== document.body && !/\bSalary\b/.test(a.innerText)) a = a.parentElement
+          a.setAttribute('data-nk-reason', '1')
+        })
+        const reason = page.locator('[data-nk-reason]').first().getByText(chip, { exact: true }).first()
+        if (!(await reason.count())) throw new Stop(`Not interested asked for a reason and the ${chip} chip was not found`)
+        await press(page, reason)
+        await page.waitForTimeout(500)
+        await press(page, confirm)
+        notes.push(`reason chip: ${chip}`)
+      }
+      for (let w = 0; w < 24; w++) {
+        await page.waitForTimeout(500)
+        if (await page.getByText(/thanks for your feedback/i).first().isVisible().catch(() => false)) break
+        if (await answeredNow(page, row.key)) break
+        if (total0 && (await inboxTotal(page)) === total0 - 1 && !(await keysOf(page)).some((k) => k.key === row.key)) break
+        if (w === 23) throw new Stop('Not interested did not settle: no feedback toast, no tag and the invite is still listed')
+      }
+      res.outcome = 'declined'; notes.unshift(o.triage); return res
     }
 
     const src = row.job ? SEARCH : 'naukri'
@@ -658,23 +769,41 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
     try { await press1(row.job ? /^quick apply$/i : /^apply$/i) } catch (e) { if (clicks === c0) { engine('dedupe', 'unreserve', '--id', id, '--reason', 'the Apply click was never sent'); reserved = false } throw e }
     // success: the card reads You shared interest. Otherwise a panel may open.
     const savePanel = () => page.getByRole('button', { name: /^save$/i }).or(page.getByText(/^Save$/)).first()
+    // Seen 7 Dec: after the last answer the page can move to /myapply/saveApply ("Apply Confirmation"), which holds no inbox cards.
+    // That page is no proof either way, so go back to the inbox and read the card's tag.
+    const answeredInInbox = async () => {
+      if (/^\/mnjuser\/inbox/.test(new URL(page.url()).pathname)) return false
+      await gotoInbox(page)
+      for (const chip of CHIPS) { await openChip(page, chip); const k = (await keysOf(page)).find((x) => x.key === row.key); if (k) return k.answered }
+      return false
+    }
     let ok = false
-    for (let round = 0; round < 6 && !ok; round++) {
+    const typed: string[] = []
+    for (let round = 0; round < 10 && !ok; round++) {
       if (await waitAnswered(round === 0 ? 8000 : 4000)) { ok = true; break }
       const save = savePanel()
       if (!(await save.isVisible().catch(() => false))) {
+        if (await answeredInInbox()) { ok = true; break }
         if (await page.locator('input[type=file]').count()) throw new Stop('a resume panel opened: not mapped, the applier takes it')
         if (row.job && !/(^|\.)naukri\.com$/.test(new URL(page.url()).hostname)) throw new Stop('the apply went off-site to ' + new URL(page.url()).hostname)
         throw new Stop('no success state and no questions panel')
       }
-      await save.evaluate((el) => {
+      // The panel is the nearest ancestor of Save that holds an answer box and some text besides the controls, and no inbox card.
+      await save.evaluate((el, BOX) => {
         document.querySelectorAll('[data-nk-panel]').forEach((x) => x.removeAttribute('data-nk-panel'))
+        const own = (a: HTMLElement) => { let t = a.innerText; a.querySelectorAll(BOX + ', button').forEach((b) => { t = t.replace((b as HTMLElement).innerText, '') }); return t.replace(/\s+/g, ' ').replace(/\bsave\b/gi, '').trim().length }
         let a = el as HTMLElement
-        while (a.parentElement && a.parentElement !== document.body && !a.querySelector('input, textarea, select')) a = a.parentElement
+        while (a.parentElement && a.parentElement !== document.body && !a.parentElement.querySelector('[data-uniqueid]') && !(a.querySelector(BOX) && own(a) > 8)) a = a.parentElement
         a.setAttribute('data-nk-panel', '1')
-      })
+      }, BOX)
       const panel = page.locator('[data-nk-panel]').first()
-      const fields = (await readPanel(panel)).filter((f) => f.label)
+      // A chat shows a typing indicator before the next question, and until then the newest text is our own last answer.
+      let fields: PF[] = []
+      for (let w = 0; w < 16; w++) {
+        fields = (await readPanel(panel)).filter((f) => f.label && !typed.includes(f.label.replace(/\s+/g, ' ').trim()))
+        if (fields.length) break
+        await page.waitForTimeout(500)
+      }
       if (!fields.length) throw new Stop('a panel with a Save button but no readable question')
       res.questions.push(...fields.map((f) => ({ label: f.label, kind: f.kind })))
       const r = await answerQuestions({ company: row.company, role: row.role }, fields.map(({ key, label, kind, required, value, options }) => ({ key, label, kind, required, value, options })))
@@ -694,6 +823,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
         if (a.action === 'pay' && !/^\d+(\.\d+)?$/u.test(value)) throw new Stop('pay value is not numeric')
         try { await fillField(panel, f, value, isPay) } catch (e) { throw isPay && !(e instanceof Stop) ? new Stop('ERROR: filling a pay answer failed') : e }
         res.answers.push({ label: f.label, kind: f.kind, action: a.action, value: isPay ? 'filled, not shown' : value })
+        if (!isPay) typed.push(value.replace(/\s+/g, ' ').trim())
       }
       if (held.length) throw new Stop('screening questions the bank cannot answer', 'held', { question: held.join(' | '), reasons: res.reasons })
       const s2 = savePanel()
@@ -701,7 +831,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       if (!(await s2.isEnabled().catch(() => false))) throw new Stop('Save stayed disabled after the answers')
       await press(page, s2)
     }
-    if (!ok) throw new Stop('the questions panel did not finish in 6 rounds')
+    if (!ok) throw new Stop('the questions panel did not finish in 10 rounds')
     res.outcome = 'applied'; res.applied_date = ist().slice(0, 10)
     const rec = engine('dedupe', 'record', '--source', src, '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--role-file', `my-sessions/ledger/roles/${id}.md`)
     if (rec.code !== 0) notes.push('RECORD FAILED')
@@ -750,7 +880,7 @@ async function huntSweep(S: string, lane = 'naukri'): Promise<number> {
   rmSync(work, { recursive: true, force: true })
   const code = lane === 'naukri' ? await sweep(work, C.ROLES) : await searchSweep(work, C.ROLES)
   for (const a of sweepAsks) { const r = fileMailAsk(S, { id: 'NK-' + a.link.split('#')[1], company: a.company, role: a.role, link: a.link, date: a.date }, a.ask); out(`NK-ASK ${a.company} | ${a.role}: ${r}`) }
-  let sum: { kept?: number; reason?: string } = {}
+  let sum: { kept?: number; reason?: string; no_jd?: number; diag?: { drawer_errors?: string[] } } = {}
   try { sum = JSON.parse(readFileSync(join(work, lane === 'naukri' ? 'naukri-sweep-summary.json' : 'naukri-search-sweep-summary.json'), 'utf8')) } catch { /* no summary: fall back below */ }
   if (code === 4 || code === 5) {
     const why = code === 4 ? 'security check' : 'signed out'
@@ -760,6 +890,8 @@ async function huntSweep(S: string, lane = 'naukri'): Promise<number> {
   }
   const files = existsSync(work) ? readdirSync(work).filter((f) => f.endsWith(`-${lane}-1.json`)) : []
   if (code !== 0 || files.length !== 1 || typeof sum.kept !== 'number') { out(`NK-SWEEP fallback ${sum.reason || 'sweep exited ' + code}`.slice(0, 200)); return 0 }
+  // A row without its JD file leaves the matcher with nothing to read, so a sweep that missed any JD is no success (seen 7 Dec).
+  if ((sum.no_jd ?? 0) > 0) { out(`NK-SWEEP fallback JD not read for ${sum.no_jd} of ${sum.kept} invites: ${sum.diag?.drawer_errors?.[0] ?? 'no drawer text'}`.slice(0, 200)); return 0 }
   mkdirSync(join(S, '.stage/sweep'), { recursive: true })
   copyFileSync(join(work, files[0]), join(S, '.stage/sweep', files[0]))
   eng('session', 'sweep', lane, `query=${lane === 'naukri' ? CHIPS.join(' + ') : 'search'}`, 'pages=1', `kept=${sum.kept}`)

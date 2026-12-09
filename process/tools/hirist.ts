@@ -1,5 +1,5 @@
 // The hirist lane without the sweep-source and applier agents: code reads the search cards and job pages, and presses Apply.
-// `sweep` is read-only. `apply` presses only with --press. It makes no model call, because Apply is one button with no form.
+// `sweep` is read-only. `apply` presses only with --press. It makes no model call. Apply is one button on most roles; when it opens screening questions, the script hands the row to the applier.
 // Selectors the runner does not name are guesses. Each is marked GUESS, so a first run that fails points at it.
 import { cpus, tmpdir } from 'node:os'
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -13,7 +13,8 @@ import { engine } from './ea-apply.ts'
 const PROFILE = join(C.REPO, '.playwright/hirist')
 const OFF = join(C.REPO, '.playwright/hirist-off') // gitignored, repo level: any hunt reads it first, a finished `login` clears it
 const STATE = join(C.REPO, '.playwright/hirist-state.json') // gitignored, mode 0600: Hirist keeps its sign-in in session cookies and sessionStorage, which Chrome drops on exit
-const BASE = 'https://www.hirist.tech'
+// hirist.tech redirects to hirist.com since Dec 2026, and a row link may carry either host. `artefact` 2026-12-07
+const BASE = 'https://www.hirist.com'
 const APPLIED = BASE + '/applied-jobs'
 const PAGES_MAX = 5 // the runner's cap per query
 const PAGE_SIZE = 20 // the runner's cards per page
@@ -74,7 +75,7 @@ const nrm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '')
 const either = (x: string, y: string) => !!nrm(x) && !!nrm(y) && (nrm(x).includes(nrm(y)) || nrm(y).includes(nrm(x)))
 const first = (s: string) => s.split('\n')[0]
 const walled = (why: string) => /SECURITY STOP|SIGNED OUT/.test(why)
-const idOf = (link: string) => /^https:\/\/www\.hirist\.tech\/j\/[^/?#]+-(\d+)$/.exec(link)?.[1]
+const idOf = (link: string) => /^https:\/\/www\.hirist\.(?:tech|com)\/j\/[^/?#]+-(\d+)$/.exec(link)?.[1]
 
 // ---- walls -----------------------------------------------------------------------------------------------------
 
@@ -160,7 +161,7 @@ async function readCards(p: Page): Promise<Card[]> {
     const paths = (e: Element) => new Set(Array.from(e.querySelectorAll('a[href*="/j/"]')).map((a) => new URL((a as HTMLAnchorElement).href, location.href).pathname))
     for (const a of Array.from(document.querySelectorAll('a[href*="/j/"]')) as HTMLAnchorElement[]) {
       const u = new URL(a.href, location.href)
-      if (!u.pathname.startsWith('/j/') || !/(^|\.)hirist\.tech$/.test(u.hostname) || seen.has(u.pathname)) continue
+      if (!u.pathname.startsWith('/j/') || !/(^|\.)hirist\.(tech|com)$/.test(u.hostname) || seen.has(u.pathname)) continue
       seen.add(u.pathname)
       let c: HTMLElement = a
       for (let d = 0; d < 6 && c.parentElement && c.parentElement !== document.body && paths(c.parentElement).size === 1; d++) c = c.parentElement
@@ -363,13 +364,31 @@ function loadPlan(id: string): Plan {
   return { id, company: r['company'] ?? '', role: r['role'] ?? '', link, key, variant: r['resume_variant'] ?? '' }
 }
 
+// Signs of a screening form: visible Submit buttons, and visible answer fields outside the site header's search.
+// GUESS: the form's markup; a count that rises after the press is the sign, so the exact markup does not matter.
+async function formSigns(p: Page): Promise<{ submit: number; fields: number }> {
+  return p.evaluate(() => {
+    const vis = (e: Element) => { const r = (e as HTMLElement).getBoundingClientRect(); const st = getComputedStyle(e as HTMLElement); return r.width > 0 && r.height > 0 && st.visibility !== 'hidden' && st.display !== 'none' }
+    const inHeader = (e: Element) => !!e.closest('header, nav, [role=search], [role=banner]')
+    const submit = Array.from(document.querySelectorAll('button, [role=button], input[type=submit]'))
+      .filter((e) => vis(e) && /\bsubmit\b/i.test((e as HTMLElement).innerText || (e as HTMLInputElement).value || '')).length
+    const fields = Array.from(document.querySelectorAll('input:not([type=hidden]):not([type=search]), textarea, select, [role=radio], [role=combobox], [role=checkbox]'))
+      .filter((e) => !inHeader(e) && (vis(e) || vis(e.parentElement ?? e))).length
+    return { submit, fields }
+  }).catch(() => ({ submit: 0, fields: 0 }))
+}
+
 // The runner's guard: the applied-jobs page lists the title and company of every application.
 async function listed(p: Page, row: Plan): Promise<boolean> {
   await go(p, APPLIED)
   if (new URL(p.url()).pathname !== '/applied-jobs') { wallSeen = 'signedout'; throw new Stop('SIGNED OUT: applied-jobs redirected to ' + new URL(p.url()).pathname) }
   await p.waitForTimeout(2500)
-  const t = nrm(await bodyText(p))
-  return t.includes(nrm(row.role)) && (/^client not named/i.test(row.company) || t.includes(nrm(row.company)))
+  // Entry by entry: a line must equal the title exactly, and the company must sit within 3 lines of it.
+  const ls = (await bodyText(p)).split('\n').map(nrm).filter(Boolean)
+  const title = nrm(row.role)
+  const co = nrm(row.company)
+  const anyCo = /^client not named/i.test(row.company)
+  return ls.some((l, i) => l === title && (anyCo || ls.slice(Math.max(0, i - 3), i + 4).some((x) => x.includes(co))))
 }
 
 // Reads the stored resume line without touching the page. GUESS: a line that ends in a file extension, and a date on it or the line after.
@@ -397,7 +416,7 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
   const res: Res = { id, outcome: 'failed', applied_date: null, ledger_key: '', reasons: [], question: null, closed: false, notes: '', route: 'fallback', dry_run: !o.press, plan: '', seconds: 0 }
   const notes: string[] = []
   const row = loadPlan(id)
-  let reserved = false, pressedFrom = Infinity, pressUnconfirmed = false
+  let reserved = false, pressedFrom = Infinity, pressUnconfirmed = false, formOpen = false
   const fin = (): Res => {
     if (reserved && res.outcome !== 'applied' && !res.reasons[0]?.startsWith('STOPPED:')) {
       if (res.reasons.length) res.reasons[0] = 'STOPPED: ' + res.reasons[0]
@@ -431,7 +450,13 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
     repostGuard(page, row)
     if (job.closed) throw new Stop('posting no longer on Hirist', 'failed', { closed: true, route: 'script' })
     const text = await bodyText(page)
-    if (!either(text, row.role)) throw new Stop('FOCUS COLLISION DETECTED: the page does not name the role', 'held', { route: 'script' })
+    if (!either(text, row.role)) {
+      // Seen 7 Dec: a reCAPTCHA page replaced the JD, and the wall check missed it because its frame was not yet visible.
+      const captcha = /captcha|not a robot|verify (that )?you.re (a )?human|are you a human/i.test(text) ||
+        (await page.locator('iframe[src*="recaptcha" i], iframe[src*="hcaptcha" i], iframe[src*="turnstile" i], iframe[src*="bframe"]').count().catch(() => 0)) > 0
+      if (captcha) { wallSeen = 'security'; throw new Stop('SECURITY STOP: a CAPTCHA replaced the JD page', 'held') }
+      throw new Stop('FOCUS COLLISION DETECTED: the page does not name the role', 'held', { route: 'script' })
+    }
     const btn = page.getByRole('button', { name: /^apply( now)?$/i }).first() // GUESS: the label, and that the first one is the top button
     if (!(await btn.count())) throw new Stop(/applied/i.test(text.slice(0, 1500)) ? 'the page shows an applied state' : 'no Apply button on the page')
     // an email ask goes to the applier, which files the email finding. The address is never read into the result.
@@ -450,14 +475,22 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
     if (rsv.code !== 0) throw new Stop(rsv.code === 2 ? 'STOPPED: opening already reserved or spent' : `STOPPED: dedupe reserve exited ${rsv.code}`, 'held')
     reserved = true
     clearTimeout(overall) // nothing may exit between the click and the record
+    const formBefore = await formSigns(page)
     const c0 = clicks
     pressedFrom = c0
     try { await press(page, apply1) } catch (e) { if (clicks === c0) { engine('dedupe', 'unreserve', '--id', id, '--reason', 'the Apply click was never sent'); reserved = false } throw e }
     let ok = false
-    for (let w = 0; w < 24 && !ok; w++) { await page.waitForTimeout(500); ok = /submitted successfully/i.test(await bodyText(page)) }
+    for (let w = 0; w < 24 && !ok && !formOpen; w++) {
+      await page.waitForTimeout(500)
+      ok = /submitted successfully/i.test(await bodyText(page))
+      if (!ok) { const f = await formSigns(page); formOpen = f.submit > formBefore.submit || f.fields > formBefore.fields }
+    }
     if (!ok) {
-      const other = (await page.locator('dialog[open], [role=dialog], form input:visible, form textarea:visible').count().catch(() => 0)) > 0 || new URL(page.url()).hostname !== 'www.hirist.tech'
-      throw new Stop(other ? 'the press opened a form or another page: the applier takes it' : 'no success message after the press')
+      // Seen 8 Dec: Apply on some roles opens the recruiter's screening questions, and Hirist sends nothing until
+      // "Submit Application" is pressed. The applier answers them from the FAQ. `artefact` 2026-12-08
+      if (formOpen) throw new Stop('SCREENING FORM: Apply opened the recruiter\'s questions and nothing is sent until they are submitted: the applier takes it')
+      const other = (await page.locator('dialog[open], [role=dialog]').count().catch(() => 0)) > 0 || !/^www\.hirist\.(tech|com)$/.test(new URL(page.url()).hostname)
+      throw new Stop(other ? 'the press opened a dialog or another page: the applier takes it' : 'no success message after the press')
     }
     record()
     return res
@@ -472,6 +505,8 @@ async function apply(id: string, o: { out: string; press: boolean }): Promise<Re
         const pg = ctx.pages()[0]
         if (await listed(pg, row)) { record(); res.reasons.length = 0; res.route = 'script'; notes.push('the success message was missed, applied-jobs lists the role') }
         // A sent click with no listing may still be an application that lists late, so the reservation stays.
+        // An open screening form has sent nothing, so the opening is free for the applier to reserve again.
+        else if (formOpen) { engine('dedupe', 'unreserve', '--id', id, '--reason', 'Apply opened the screening form; nothing was submitted'); reserved = false }
         else if (clicks > pressedFrom) { res.reasons.unshift('STOPPED: Apply was pressed but not confirmed, and the opening stays reserved'); res.outcome = 'held' }
         else { engine('dedupe', 'unreserve', '--id', id, '--reason', s.message.slice(0, 150)); reserved = false }
       } catch { notes.push('WARNING: applied-jobs check threw, the reservation stays') }

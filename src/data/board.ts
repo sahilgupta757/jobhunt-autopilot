@@ -5,7 +5,7 @@ import { parseMissingKeywords } from '../../process/lib/rolesMarkdown.ts'
 import { MON } from '../util.ts'
 import { pdfUrl, readText, textPaths } from './files.ts'
 import type { Analytics, Board, Card, SessionInfo, Tally } from './types.ts'
-import { HOLD_LANES, WAITING, holdReasons } from './holds.ts'
+import { HELD, HOLD_LANES, holdReasons, needsPair } from './holds.ts'
 import { dropReason } from './drops.ts'
 
 type Rec = Record<string, string>
@@ -14,13 +14,14 @@ interface AppEntry { id: string; folder: string; resume: string; resume_tailored
 const COMPONENTS: [string, number][] = [['fd_30', 30], ['ai_25', 25], ['reach_20', 20], ['level_15', 15], ['stack_10', 10]]
 
 // The board's six columns, in All and in every hunt. The engine keeps its finer statuses and lanes, and each maps to one column.
-const COLUMNS: readonly string[] = ['new', 'processing', 'held', 'account', 'applied', 'dropped']
+// A held row goes to Pair instead of Held when it waits on the candidate doing something themselves (needsPair). `stated` 2026-12-08
+const COLUMNS: readonly string[] = ['new', 'processing', 'held', 'pair', 'applied', 'dropped']
 export const COLUMN_OF: Readonly<Record<string, string>> = {
   new: 'new', swept: 'new',
   extracted: 'processing', scored: 'processing', ready: 'processing', queued: 'processing',
   matching: 'processing', matched: 'processing', tailoring: 'processing', tailored: 'processing', applying: 'processing',
   held: 'held', blocked_info: 'held', blocked: 'held',
-  account: 'account',
+  account: 'held',   // legacy status from before 2026-12-08, shown as Held
   applied: 'applied', sent: 'applied',
   skipped: 'dropped', wrong_job: 'dropped', dropped: 'dropped',
 }
@@ -124,13 +125,16 @@ function buildCard(id: string, key: string, led: Rec | undefined, board: Rec | u
     if (url) resume = { url, tailored: path.startsWith('my-sessions/'), variant: /^my-profile\/resume\/([^/]+)\//.exec(path)?.[1] }
   }
   const roleMd = readText(`/my-sessions/ledger/roles/${id}.md`)
+  // A row held after this hunt worked it shows its hold, whatever lane this hunt left it in.
+  const holds = holdReasons(HELD.has(led?.status ?? '') && !HOLD_LANES.has(key) ? 'held' : key, led?.notes ?? '', board?.note ?? '', HELD.has(led?.status ?? ''))
+  const base = COLUMN_OF[key] ?? key
   return {
     id,
     company: r.company ?? '',
     role: r.role ?? '',
     source: r.source ?? '',
     channel: r.channel ?? '',
-    column: COLUMN_OF[key] ?? key,
+    column: base === 'held' && needsPair(holds, key === 'blocked') ? 'pair' : base,
     ledgerStatus: led?.status ?? null,
     match: num(r.match),
     semantic: num(r.semantic),
@@ -145,8 +149,7 @@ function buildCard(id: string, key: string, led: Rec | undefined, board: Rec | u
     jd,
     resume,
     warnings,
-    // A row held after this hunt worked it shows its hold, whatever lane this hunt left it in.
-    holdReasons: holdReasons(WAITING.has(led?.status ?? '') && !HOLD_LANES.has(key) ? 'held' : key, led?.notes ?? '', board?.note ?? '', WAITING.has(led?.status ?? '')),
+    holdReasons: holds,
     dropReason: dropReason(led?.status ?? '', led?.notes ?? ''),
     notes: led?.notes ?? '',
   }

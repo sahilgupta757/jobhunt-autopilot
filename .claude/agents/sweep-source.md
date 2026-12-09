@@ -19,7 +19,7 @@ prints. Reachability is under `## Reachability` in the profile's `profile.md`.
 ## What you write
 
 1. One file per results page, as soon as it is harvested: `<S>/.stage/sweep/<firing>-<lane>-<n>.json`, with `n` from 1.
-2. For the `naukri` lane only, the full JD of each kept invite at `my-sessions/ledger/roles/naukri-<invite key>.jd.md`, as the runner says. Take each invite key from the snippet in Harvest step 3 of `process/runners/naukri.md`, and never read `data-inviteid` itself. A provisional board row for each kept row, straight after its page file:
+2. For the `naukri` lane only, the full JD of each kept invite at `my-sessions/ledger/roles/naukri-<invite key>.jd.md`, as the runner says. Take each invite key from the snippet in Harvest step 3 of `process/runners/naukri.md`, and never read `data-uniqueid` itself. A provisional board row for each kept row, straight after its page file:
    `node process/engine.ts --session <S> session board set "<link>" company="..." role="..." source=<source> channel=<channel> lane=swept`.
    Never set `owner`, because the tick claims only rows with no owner. These rows are provisional: never edit a row the tick has already claimed.
 3. Only the parent's `tick` ingests pending sweep files, so your page files move to `done/` when it runs. That is normal. `board set` ingests nothing.
@@ -37,7 +37,7 @@ Write nothing else. Never edit a CSV, a runner or any file in `<S>` other than y
 0. On the `naukri_search` lane (id prefix NS) you run `node process/tools/naukri.ts search-sweep --session <S>` and write the rows it harvests as `process/runners/naukri-search.md` says, with `source` `naukri_search`.
 0. On the `uplers` lane (id prefix UP) you harvest in the pinned Chrome as `process/runners/uplers.md` says, with `source` `uplers`. `stated` 2026-12-02
 1. A login wall, a `999` or a sign-in page ends this lane. Write no rows, record `status=failed`, and report it. On the `naukri`, `naukri_search`, `hirist` and `uplers` lanes an OTP prompt or a CAPTCHA does the same, and you also file a `blocked` finding as the runner says. A LinkedIn security check also ends it, and `### Browser rules` says how to log that.
-2. Use Chrome only when the runner's recipe needs it. Pin Chrome and open your own tab as `### Browser rules` in `process/instructions.md` says, and never touch another agent's tab.
+2. Use Chrome only when the runner's recipe needs it. Pin Chrome and open your own tab as `### Browser rules` in `process/instructions.md` says, and never touch another agent's tab. Close your tab when the sweep is done.
 3. Never carry on in another window and never use the built-in browser pane. If Chrome is not connected or fails, report and stop.
 4. Set `drop_reason` only for a hard filter in R1. Leave out `prelim`, `match`, `semantic` and the five match parts. On the `naukri` lane set no `drop_reason` at all, because the lane answers every invite and the matcher decides which get Not interested.
 5. Leave out a row that `node process/engine.ts dedupe check "<company>" "<role>" "<link>"` exits 2 on.

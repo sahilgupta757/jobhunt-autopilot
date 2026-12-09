@@ -82,14 +82,17 @@ const SOURCE_PATTERNS: [string, RegExp][] = [
   ['naukri', /naukri\.com\/job-listings-[^/?#]*?-(\p{Nd}+)/u],
   // A recruiter invite has no job link. Its row link is the inbox URL with the invite key as the fragment, and the
   // fragment stays in the canonical link so each invite keeps its own key. The key is the first 12 hex characters of the
-  // SHA-256 of the card's data-inviteid, computed in the page. `stated` 2026-11-02
+  // SHA-256 of the card's data-uniqueid, computed in the page. `stated` 2026-11-02
   ['naukri', /naukri\.com\/mnjuser\/inbox#([0-9a-f]{12})(?![0-9a-f])/u],
+  // /j/<slug>-<id> on hirist.tech or hirist.com: the .tech host redirects to .com, so both spell one opening. `artefact` 2026-12-07
+  ['hirist', /hirist\.(?:tech|com)\/j\/[^/?#]*?-(\p{Nd}+)(?=[/?#]|$)/u],
 ]
 
 const CANONICAL: Record<string, string> = {
   linkedin: 'https://www.linkedin.com/jobs/view/{}/',
   waas: 'https://www.workatastartup.com/jobs/{}',
   uplers: 'https://platform.uplers.com/talent/all-opportunities?activeJob={}',
+  hirist: 'https://www.hirist.com/j/{}',
 }
 
 // [source, job_id, canonical_link]. source and job_id are null for an unrecognised host.

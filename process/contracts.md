@@ -459,8 +459,8 @@ ingest is the only command that changes `status`. Each move happens when ingest 
 | `new` | `skipped` | `engine.ts ingest age` | `date_found` is more than `budgets.stale_days` days old and `override` is not `yes` |
 
 A triage `skipped` needs match under `scores.match_floor`, or a `reason` that starts `HELD:`. A pay
-band below the floor is held with `HELD: pay band below floor`, naming the band, as instructions.md
-R1 row 2 says. `ours` 2026-10-12 A `skipped` row with a `HELD:` reason is closed, unlike a `held`
+band below the floor is `dropped` with the reason `pay band below floor`, naming the band, as instructions.md
+R1 row 2 says. `stated` 2026-12-09 A `skipped` row with a `HELD:` reason is closed, unlike a `held`
 row, and returns only through the candidate's
 `override=yes`. A `wrong_job` needs semantic
 under `scores.semantic_floor`. `skipped`, `wrong_job` and `dropped` each need a `reason`.
@@ -709,7 +709,7 @@ company `UNPARSED`, never empty, because ingest refuses a page file that holds a
 
 A Naukri invite row has `source` `naukri`, `channel` `direct` and no `drop_reason`, because the lane answers every
 invite. Its `link` is `https://www.naukri.com/mnjuser/inbox#<invite key>`, where the invite key is the first 12 hex
-characters of the SHA-256 of the card's `data-inviteid`, computed in the page, so the raw id never reaches the
+characters of the SHA-256 of the card's `data-uniqueid`, computed in the page, so the raw id never reaches the
 ledger. The fragment is part of the canonical link, and `dedupe` reads the key as the `job_id`.
 An agency invite that hides its client has the company `Client not named (<agency>)`, and `dedupe` skips key 3 for
 it. The sweep also writes the invite's full JD to `my-sessions/ledger/roles/naukri-<invite key>.jd.md`. `stated` 2026-11-02 The `remote_boards` lane is written by `engine.ts boards sweep`, not by an agent. It writes one file, `<firing>-remote_boards-1.json`, and stages each JD at `my-sessions/ledger/roles/board-<first 12 hex of sha256 of link>.jd.md`, with `<!-- source: <link>, read <date> -->` on the first line. It reads `L/boards-fetched.json` and writes it after a real run. `--dry-run` writes nothing. `ours` 2026-11-10 The `hirist` lane's script writes `<firing>-hirist-1.json` and stages each JD at `my-sessions/ledger/roles/hirist-<job id>.jd.md`, where the job id is the trailing number of the row's link `https://www.hirist.tech/j/<slug>-<job id>`. `ours` 2026-11-26 The `linkedin-ea` and `linkedin-ex` lanes' script, `process/tools/li-harvest.ts hunt-sweep`, writes `<firing>-<lane>-<n>.json` for each results page that kept a row, and stages each JD at `my-sessions/ledger/roles/linkedin-<id>.jd.md`, where `<id>` is the job id in the row's canonical link. One signed-in sweep writes both lanes' files, and a row's lane follows its `channel`. Its stdout lines are in `### li-harvest` below. A sweep that stops partway still stages every row it found. Some JD files may be missing, and the matcher fetches those itself. `stated` 2026-11-28
@@ -784,8 +784,8 @@ reads a `scored` file for a row already `scored` as a resume update. It changes 
 
 `outcome` is one of `OUTCOMES`. `applied` needs `applied_date`. `held` needs `reasons`, a list
 with one line for each clean-form rule that failed, or `question` when the bank cannot answer one.
-The older `blocked_info` needs `question`. A reason for an account wall has the shape `ACCOUNT: <vendor or site> at <host>, sign up at <full apply page URL>`. It is written
-with outcome `held`. Ingest sets the row to `account`, or to `held` when its notes already hold `released <date>, account created`, because `OUTCOMES` has no account outcome. `stated` 2026-11-26 A reason that needs a site permission is
+The older `blocked_info` needs `question`. A reason for an account wall has the shape `ACCOUNT: <vendor or site> at <host>`. It is written
+with outcome `held`, and the row stays held until the candidate creates the account or signs in, as R6 of `process/instructions.md` says. A reason that needs a site permission is
 `DOMAIN: <domain> not granted`. `declined` is for a Naukri invite whose Not interested button the applier
 pressed, and it needs `notes` giving the reason. ingest settles it as `skipped` and refuses it on any other source.
 Optional keys are `ledger_key`, `notes` and `closed` (true when the listing is gone). On a `waas_message` row the applier starts `notes` with `contact: <first

@@ -124,7 +124,7 @@ A role that is not remote at all, and sits outside a reachable market, is still 
 - Compare a USD band through `node process/engine.ts pay below abroad <top>`. Compare an INR band through `node process/engine.ts pay below india <top>`.
 - Run `pay below` on the bottom of the band too. `below` on the bottom with `not below` on the top is a straddle.
 - A band counts as below only when its top is at least `pay_tolerance.below_pct` per cent under the figure it is compared with. `stated` 2026-11-26
-- A band wholly below the floor, with an explicit period, is row 2: `skipped`, with the reason `HELD: pay band below floor`, naming the band.
+- A band wholly below the floor, with an explicit period, is row 2: `dropped`, with the reason `pay band below floor`, naming the band. `stated` 2026-12-09
 - A band that straddles the floor is kept and flagged, and the message negotiates. An India-scoped title with a USD band is ambiguous by construction, so keep and flag it too.
 - A band that reads plausibly both ways on period is row 5: `skipped` with `HELD:` and the reading you assumed.
 - No band at all is not a drop, so score normally and note it. Contract and hourly rows are a hard drop on this board.

@@ -146,7 +146,7 @@ export function repliedCount(cards: readonly Card[], since?: string): number {
 export const unresolvedCount = (cards: Card[], jobs: ReadonlyMap<string, Job>): number => buildRetro(cards, jobs).open.length
 
 const ymd = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
-export interface AppliedStats { applied: number; week: number; days: number[]; held: number }
+export interface AppliedStats { applied: number; week: number; days: number[]; held: number; pair: number }
 
 // Applications from the ledger rows, in local dates, so Today, the rail card and Hunt agree. `days` is the last 14, oldest first.
 export function appliedStats(cards: readonly Card[], now = Date.now()): AppliedStats {
@@ -159,5 +159,6 @@ export function appliedStats(cards: readonly Card[], now = Date.now()): AppliedS
     week: applied.filter((c) => c.appliedDate.slice(0, 10) >= from).length,
     days: Array.from({ length: 14 }, (_, i) => perDay.get(ymd(new Date(now - (13 - i) * 86_400_000))) ?? 0),
     held: cards.filter((c) => c.column === 'held').length,
+    pair: cards.filter((c) => c.column === 'pair').length,
   }
 }

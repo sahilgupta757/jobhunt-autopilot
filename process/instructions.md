@@ -413,15 +413,20 @@ When the lanes drain, the parent groups what the appliers reported under Flags. 
    never a request to the candidate. `stated` 2026-10-24
 2. An override that hit a wall comes next, with the count of `OVERRIDE HIT A WALL:` rows.
 3. Held rows whose reason starts `DOMAIN:` are listed together as one item. The candidate grants
-   the domains in one sitting, and `/retro` then releases the rows group by group. A row with an
-   `ACCOUNT:` reason is set to `account`, as the account wall rule in R6 says, and is only counted.
+   the domains in one sitting, and `/retro` then releases the rows group by group. Held rows whose
+   reason starts `ACCOUNT:` are listed together the same way, grouped by site, as the account wall
+   rule in R6 says.
 4. Every other held row waits for `/retro`, which lists it with its reasons.
 
 ## Step 4: close
 
 In a dry run, see R15 for the closing summary. It says that nothing was submitted and lists what would have gone out.
 
-The parent does this step alone. It closes the session, then validates:
+The parent does this step alone. It first closes the blank tab that kept the Chrome tab group alive,
+as `### Browser rules` in R6 says: run `node .claude/hooks/chrome-tabs.ts keepers` and close each tab it
+prints with `tabs_close_mcp`, after `select_browser`. This is the one Chrome call the parent makes, and
+it opens no page. Tabs held for the candidate stay open. `stated` 2026-12-07 It then closes the session
+and validates:
 
 ```bash
 node process/engine.ts --session my-sessions/<hunt> session phase closed 2>&1
@@ -529,7 +534,7 @@ wording wins. Any other row that also fires goes in the role file's Score breakd
 | # | Condition | Decision |
 |---|---|---|
 | 1 | The JD states a fact that fails a hard filter | `dropped` |
-| 2 | The runner's money rule fails | `skipped`, reason `HELD: pay band below floor`, naming the band |
+| 2 | The runner's money rule fails | `dropped`, reason `pay band below floor`, naming the band |
 | 3 | The JD states a deal-breaker in a line the matcher can quote | `dropped`, reason `deal-breaker <kind>: "<the JD line>"` |
 | 4 | Semantic is under `scores.semantic_floor` | `wrong_job` |
 | 5 | The money rule is ambiguous | `skipped`, reason starts `HELD:` |
@@ -586,8 +591,8 @@ An aggregator listing is not a drop. It takes the prelim penalty and is otherwis
 A band counts as below only when its top is at least `pay_tolerance.below_pct` per cent under the figure it is compared with. `stated` 2026-11-26
 
 A published pay band below the floor is not a hard filter, so neither a sweep nor an extract drops
-on it. The matcher holds it under decision row 2, which wins over any older wording that calls it a
-drop. `ours` 2026-10-12
+on it. The matcher drops it at triage under decision row 2, because the candidate drops a role that does
+not pay. `stated` 2026-12-09
 
 A row still `new` after `budgets.stale_days` days is stale, because the posting is usually closed.
 Step 1 runs `engine.ts ingest age`, which sets each such row to `skipped` with the note `aged out,
@@ -825,9 +830,27 @@ It allows the list call only while `chrome_device_id` is blank, which happens on
 After a reply that says the connection was lost, call `select_browser` again the same way before the
 next Chrome call. `stated` 2026-10-24, shortened `ours` 2026-11-02
 
-Use the candidate's Chrome only. Call `tabs_context_mcp` without `createIfEmpty` first, because
-`createIfEmpty: true` can orphan another agent's tabs. If there is no tab group, wait 15 seconds and
-retry, up to 6 times. Then call it once with `createIfEmpty: true`. Work in your own tab only. Use
+Use the candidate's Chrome only. Every agent of one session shares one tab group. Call
+`tabs_context_mcp` without `createIfEmpty` first. If there is no tab group, wait 15 seconds and retry
+once, then call it once with `createIfEmpty: true`. Open your own tab with `tabs_create_mcp`, called on
+its own and never inside `browser_batch`, and keep its `tabId`. Pass that `tabId` on every page call,
+`navigate` included, because a call with no `tabId` acts on the group's first tab, which may be a
+sibling's. Never use, navigate or close a tab you did not create, even when `tabs_context_mcp` lists
+it, and ignore the tool's advice to close every remaining tab. The hook `.claude/hooks/chrome-tabs.ts`
+enforces this and denies any call on another agent's tab. `stated` 2026-12-07
+
+Everything a run does in Chrome happens in that one group, in one window. Close your own tab with
+`tabs_close_mcp`, on its own and never inside `browser_batch`, as soon as you are done with it. Leave a
+tab open only when its row is held for the candidate's input and the page should stay in front of
+them. Then run `node .claude/hooks/chrome-tabs.ts hold <tabId> <row id>` and name the tab in your report.
+If your tab is the group's last tab, the hook refuses the close, because an empty group vanishes and
+the next agent would open a new window. Navigate that tab to `about:blank` and leave it, and it is done.
+The hook stops an agent from finishing while it still holds a tab that is neither closed nor held. If a
+tab no longer exists, run `node .claude/hooks/chrome-tabs.ts gone <tabId>`. When the run closes, the
+parent runs `node .claude/hooks/chrome-tabs.ts keepers` and closes each tab it prints with
+`tabs_close_mcp`. `stated` 2026-12-07
+
+Use
 top-level `await` in the JavaScript tool, and strip URLs from page text as R3 shows. Take a
 screenshot, then click real coordinates. When Easy Apply does not list the row's resume, follow the
 upload sequence in `process/runners/linkedin.md`. `stated` 2026-10-24, tab rule `ours` 2026-11-02
@@ -864,8 +887,10 @@ conflicts with `P/faq.md` is changed to the bank's answer, and the Send list bod
 When the board's title and the ATS title differ for the same JD, go on if the company and the JD
 match, and name both titles in the Send list body. `ours` 2026-10-12
 
-An answer that follows directly from a recorded fact in `P/faq.md` or `P/profile.md` counts as
-from the bank, as `P/faq.md` says, and the applier files an `answer_gap` so the bank gains the row.
+`P/faq.md` comes first, and `P/profile.md` is the fallback for every fact the bank does not hold,
+such as a URL, a city or a date. A fact lives in one file only, so the bank never copies one from the
+profile, and an answer read from the profile files no `answer_gap`. An answer that follows directly
+from a recorded fact in either file counts as from the bank. `stated` 2026-12-08
 A question the bank cannot answer is never guessed. It holds the row, and the applier files an
 `answer_gap` with the question verbatim, so `/retro` can add the answer:
 
@@ -888,8 +913,8 @@ A form is clean only when all four of these hold. `stated` 2026-10-16
    `P/work-portfolio.md` under R5 is allowed.
 3. Neither the row nor the resume carries a flag. A flag is any of these: a conflict with the
    portfolio, a claim the caveats in `P/work-portfolio.md` deny, a doubt about pay or location, a
-   new domain, a CAPTCHA, or a question the bank cannot answer. An account wall is not held. It
-   sets the row to `account`, as the account wall rule in R6 says.
+   new domain, a CAPTCHA, or a question the bank cannot answer. An account wall holds the row too,
+   as the account wall rule in R6 says.
 4. The only box ticked is the employer's standard consent to process the application data. A
    marketing opt-in or an account's terms of service holds the row.
 
@@ -944,18 +969,14 @@ answered Not interested. A `held` outcome carries
 answer is also quoted verbatim in `question`. A reason that needs a site permission starts `DOMAIN:`.
 The shape is in `process/contracts.md`. Never leave a half-filled form behind.
 
-The account wall rule. A form that cannot be reached without creating an account or signing in is not
-a question for `/retro`. Ingest sets the row to `account`, and the reason `ACCOUNT: <ATS or site> at
-<host>, sign up at <apply page URL>` stays in its notes. A session that lapsed on a site where the
-candidate already has an account is the same case. An `account` row is open and never ages out.
-`engine.ts retro` lists it under Accounts to create, and R10 Part 1 says how the sitting settles it.
-Its release writes `released <date>, account created`. If the row meets a wall again after that, ingest
-holds it as `held`, with the reason ending `again after the account was created on <date>`, so it never
-goes back to `account`. A Naukri `session lapsed` reason is the exception: that script keeps
-its own sign-in, `naukri.ts login` fixes it, and the row is still skipped.
-Nothing else about holds changes: `DOMAIN:`, `ANSWER GAP:`, `STOPPED:` and
-the rest still hold. The apply JSON has no account outcome. The applier writes outcome `held` with
-the `ACCOUNT:` reason, and ingest does the rest. `stated` 2026-11-26
+The account wall rule. A form that cannot be reached without creating an account or signing in is
+held for `/retro` with the reason `ACCOUNT: <ATS or site> at <host>`. A session that lapsed on a site
+where the candidate already has an account is the same case. No agent ever creates the account or
+signs in. `/retro` lists these rows grouped by site, and the candidate creates the account or signs in
+in the pinned Chrome. On the candidate's "done" for a site, `/retro` releases each of its rows with
+`ingest release`, and the submit path works them with the site taken as `signed_in`. A password
+prompt after that is a lapsed session, and the row is held again. `stated` 2026-12-08, replacing the
+skip the candidate chose on 2026-11-20
 
 ## R7: the go-ahead
 
@@ -971,7 +992,8 @@ scheduled task. `stated` 2026-11-02
 
 ## R8: held rows
 
-A held row has status `held` and waits for `/retro`. Its notes name every reason. An `ACCOUNT:` reason is the exception: R6's account wall rule sets that row to `account`, which `/retro` lists apart, under Accounts to create. An applier holds
+A held row has status `held` and waits for `/retro`. Its notes name every reason. An `ACCOUNT:` reason
+waits for the candidate to create the account or sign in, as R6's account wall rule says. An applier holds
 a row through its apply JSON. The parent or `/retro` changes a row only through these commands,
 because nobody edits `L/prospects.csv` by hand.
 
@@ -1250,26 +1272,10 @@ A held row gets one of three answers. `stated` 2026-10-16
 Tick a question once its answer is acted on: `--session my-sessions/<hunt> findings question-tick Q-<n>
 --note "<what was done>"`.
 
-Agents never create accounts or sign in. A row at `account` is not a question, and it goes in the
-Accounts to create block below. A held row whose `ACCOUNT:` reason ends `again after the account was
-created on <date>` is a normal held row, and the sitting asks about it like any other. A `DOMAIN:` hold
-is grouped by domain and answered "granted" or "drop", after the candidate grants the domain in
-Chrome's site permissions. On "granted" each row goes by the submit path. `ours` 2026-10-16,
-account rows `stated` 2026-11-26
-
-#### Accounts to create
-
-The `Accounts to create` lines of `retro` go into the one question message as their own block, after
-the numbered questions and apart from them. They don't count toward the <n> things held. Show each
-line's number, full link and held-on date, under one sentence that asks the candidate to make each
-account in the pinned Chrome profile, so the applier finds the site signed in. Keep the row ids out of
-the message, and map numbers back to ids from the same `retro` output. `stated` 2026-11-26
-
-The candidate answers in a few words, such as "1 to 5 created, drop 3". A row named as dropped goes by
-`ingest skip <id> --reason "<their words>"`, even when a range also names it as created. Every other
-row named as created goes by the submit path, in one background run, the same as an unblocked hold. Its
-`ingest release` writes the `account created` note. A row the answer doesn't name stays `account` for
-the next sitting. `stated` 2026-11-26
+Agents never create accounts or sign in. Rows with an `ACCOUNT:` reason are listed by site, and the
+candidate creates the account or signs in, as the account wall rule in R6 says. A `DOMAIN:` hold is grouped by domain and answered "granted" or
+"drop", after the candidate grants the domain in Chrome's site permissions. On "granted" each row goes
+by the submit path. `ours` 2026-10-16
 
 #### Before a row is sent again
 
