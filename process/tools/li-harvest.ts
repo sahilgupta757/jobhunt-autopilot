@@ -177,7 +177,9 @@ const GENERIC_BASE = ['senior', 'sr', 'junior', 'lead', 'of', 'the', 'and', 'for
 const stem = (w: string) => /^deploy(ed|ment|ing)$/.test(w) ? 'deploy' : w.length > 4 ? w.replace(/s$/, '') : w
 function onPhrase(q: string): RegExp {
   const x = C.cfg().search_extra
-  const hand = x.on_phrase[normKw(q)]   // a hand-written pattern for this keyword, if the profile has one
+  // A hand-written pattern for this keyword, if the profile has one. The whole keyword is tried first, then its quoted part, so `"a phrase" engineer` finds the key `a phrase`.
+  const quoted = normKw([...q.matchAll(/"([^"]*)"/g)].map((m) => m[1]).join(' '))
+  const hand = x.on_phrase[normKw(q)] ?? (quoted ? x.on_phrase[quoted] : undefined)
   if (hand !== undefined) {
     try { return new RegExp(hand, 'i') } catch { throw new Stop(`search.on_phrase "${normKw(q)}" is not a valid regular expression`) }
   }

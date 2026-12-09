@@ -168,8 +168,8 @@ function match(company: string, role: string, link: string, rows: CsvRow[]): [Cs
   if (cn && rn && cn !== HIDDEN_CLIENT) {
     for (const r of rows) {
       // The role is normalised now, not read from role_norm, so a row written under an older rule compares by the
-      // current one. A reservation has no company_norm.
-      const rcn = r['company_norm'] || normaliseCompany(r['company'])
+      // current one, and so is the company. A reservation has no company_norm, so it falls back to the stored one only when the name is blank.
+      const rcn = normaliseCompany(r['company']) || r['company_norm'] || ''   // by the current noise words, so a list that grew after the row was written still compares
       const rrn = normaliseRole(r['role'])
       if (!pyStrip(rcn) || !pyStrip(rrn)) continue
       if (rcn === cn && rrn === rn && !isDistinct(jid, r['job_id'])) return [r, 'company|role']
