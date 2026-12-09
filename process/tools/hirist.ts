@@ -352,8 +352,12 @@ async function listed(p: Page, row: Plan): Promise<boolean> {
   await go(p, APPLIED)
   if (new URL(p.url()).pathname !== '/applied-jobs') { wallSeen = 'signedout'; throw new Stop('SIGNED OUT: applied-jobs redirected to ' + new URL(p.url()).pathname) }
   await p.waitForTimeout(2500)
-  const t = nrm(await bodyText(p))
-  return t.includes(nrm(row.role)) && (/^client not named/i.test(row.company) || t.includes(nrm(row.company)))
+  // Entry by entry: a line must equal the title exactly, and the company must sit within 3 lines of it.
+  const ls = (await bodyText(p)).split('\n').map(nrm).filter(Boolean)
+  const title = nrm(row.role)
+  const co = nrm(row.company)
+  const anyCo = /^client not named/i.test(row.company)
+  return ls.some((l, i) => l === title && (anyCo || ls.slice(Math.max(0, i - 3), i + 4).some((x) => x.includes(co))))
 }
 
 // Reads the stored resume line without touching the page. GUESS: a line that ends in a file extension, and a date on it or the line after.

@@ -85,6 +85,9 @@ A JD that asks for a CV or details by email still gets Apply. The hunt never sen
 - Hirist also runs a `diversity.hirist.tech` site, which carries no jobs for this lane. `artefact` 2026-11-09
 - A reCAPTCHA page can replace a JD page. On 7 Dec 2026 it showed on two JD pages in one hunt, after several JD reads close together, and `hirist.ts` first reported it as a focus collision. It now reports `SECURITY STOP: a CAPTCHA replaced the JD page`. Hold the row, as Access says. Never solve it. `artefact` 2026-12-07
 - Since December 2026 `www.hirist.tech` redirects to `www.hirist.com`, and the same paths work there. A row link may carry either host, and `dedupe` keys both by the job id. `artefact` 2026-12-07
+- A screening step can hold a mandatory question that sends the applicant to an outside Google Form at `forms.gle`, answered Yes (filled the form) or No (not interested). `faq.md` and `profile.md` cannot answer it, so step 7 of Apply already holds the row: quote the question verbatim, name the host, and file the `answer_gap` finding. Seen on 2026-12-07-HR-006, finding F-51. `artefact` 2026-12-08
+- The Applied Jobs list can hold older roles whose titles contain the new title, such as Senior Backend Engineer - Python Technologies for Senior Backend Engineer - Python, so a substring match gives a false "already applied". Seen on 2026-12-07-HR-008, finding F-69. `artefact` 2026-12-08
+- Once the lane is live again, the matcher drops a Hirist row whose match is below `scores.hirist_min_match`. `stated` 2026-12-09
 
 ## Open findings
 

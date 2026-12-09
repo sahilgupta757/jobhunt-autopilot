@@ -72,6 +72,17 @@ The endpoint ranks by relevance and never runs out. It drifts into generic local
 
 A rare phrase decays by page 3 or 4 on a 24-hour window. A one-word regex such as `/architect/i` agrees with nearly everything its keyword returns, so its on-phrase rate measures the regex against itself. Read the company list in the tail before trusting it, because one bulk reposter can hold the rate up at depth. Window width drives depth most: expect about six pages on 24 hours and the full ten on a backlog.
 
+### Signed-in fallback in Chrome
+
+`ours` 2026-12-09. The page facts are in `## Known quirks`.
+
+1. Use it only when the guest script prints `fallback`, or guest calls fail with a 429, a 999 or a sign-in page. It runs in the pinned Chrome, under `### Long loops in a browser tab` and `### Sanitising tool output`.
+2. Open `https://www.linkedin.com/jobs/search/?keywords=<q>&geoId=<search.linkedin_geo_id>&sortBy=DD&start=<n>`, stepping `start` by 25. It redirects to `/jobs/search-results/`.
+3. A card is `[componentkey^=job-card-component-ref-]`, and the job id is the rest of the key. The link is `https://www.linkedin.com/jobs/view/<id>/`. The list is virtualised, so scroll it and read the cards after each step.
+4. `f_TPR` is not honoured, so never rely on it. Keep a card only when its relative age is inside the lane's posting-window key (see `### The guest search endpoint`), and write `posted_at` as step 3 of `### Parsing the cards` says.
+5. A card with the Easy Apply badge is `easy_apply`. A card without it is `external_ats`, and the applier reads the button. This replaces the second `f_AL=true` pass of `### Classifying Easy Apply cheaply` for this route.
+6. Leave `work_mode` and the employment type empty.
+
 ### Classifying Easy Apply cheaply
 
 The `linkedin-ex` lane uses this pass. Re-run each keyword with `&f_AL=true` on the same window and collect the ids. A kept id in that set is `easy_apply`. Every other kept id is `external_ats`.
@@ -418,6 +429,7 @@ A hunt that learns a new site fact files an `instruction_drift` finding with `no
 - The Easy Apply script selects a resume card by filename and ignores its date, because LinkedIn's date is only a display bump, as the 2026-09-17 note says. It uploads the file only when no card carries the name. `artefact` 2026-09-17, `stated` 2026-11-25
 - `f_WT=2` "Remote" means remote within one geography, not remote from anywhere. A worldwide lane (`geoId=92000000&f_WT=2`) returned country-scoped roles and nothing the home lane lacked. Without any `geoId`, LinkedIn scopes to the session's own country.
 - On the logged-in `/jobs/search/` UI, quoting is an exact-phrase match, so quote the shortest phrase that is still specific. The URL is `https://www.linkedin.com/jobs/search/?keywords=%22<phrase>%22&geoId=<search.linkedin_geo_id>&f_TPR=<window>&sortBy=DD&start=<n>`, with 25 cards a page. The list is virtualised, so off-screen cards render no text. Read the page with `get_page_text`, and build each link from the card's `data-occludable-job-id` as `https://www.linkedin.com/jobs/view/<id>/`. Use this UI only if the guest endpoint fails.
+- On 8 Dec 2026 the signed-in `/jobs/search/` page in Chrome redirected to `/jobs/search-results/`, and the card ids differed from the line above. Each page holds 25 cards, paged with `start=25n`. A card is `[componentkey^=job-card-component-ref-]`, and the job id is the rest of that `componentkey`. Each card shows an Easy Apply badge when the role has one, and a relative posting age such as "22 hours ago". The `f_TPR` window is not honoured on this page: the chip read Past 24 hours for a window of three hours, and cards up to 22 hours old came back. The age on the card is the only reliable filter. `artefact` 2026-12-08 (F-26, F-33, 08Dec2026-1950-hunt)
 - The employment type and the Contract tag never appear on a search card. They arrive with the JD in Route 1.
 - Bench-staffing posts often name no end client. Record "end client not named" in `notes`.
 - Recruiting marketplaces and staffing firms repost under their own names. Name them in `notes` so the reposter penalty can be applied.
