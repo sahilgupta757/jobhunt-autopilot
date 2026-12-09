@@ -12,6 +12,8 @@ secondary = []  # set me
 equivalent_titles = []  # set me
 # The employment type the hunt looks for.
 employment = ""  # set me
+# The discipline the role must be in, as one phrase, such as "engineering" or "audit, tax and finance". A role outside it is a wrong-discipline drop (R1). Empty turns the test off.
+discipline = ""  # set me
 
 [search]
 # Easy Apply window floor, in minutes. The window starts when the last hunt started and is kept between these two keys.
@@ -35,6 +37,59 @@ linkedin_ex_posted_within = ""  # set me
 live_sources = []  # set me. Lanes: naukri, naukri_search, uplers, linkedin-ea, linkedin-ex, hirist, remote_boards, career_page
 # A company here is never applied to under any title. List a company you have been rejected by, or that you rule out.
 blocked_companies = []
+# Words that stand for the field's generic titles, ignored when a search keyword becomes a title pattern. Empty uses a short built-in list.
+generic_title_words = []
+# An AI-style term plus a role noun finds off-phrase titles on LinkedIn. Both lists empty turns the adjacent tranche off.
+adjacent_terms = []
+adjacent_roles = []
+# Words stripped from company names before two openings are compared, such as "associates" or "llp".
+company_noise_words = []
+# Extra Work at a Startup lanes searched on every run, beside search.primary and search.rotation. The lane is off unless live.
+waas_extra_lanes = []
+
+# One title spelling for another when two openings are compared: "abbreviation" = "full title".
+[search.title_aliases]
+
+# A hand-written title pattern for one search keyword, as a regular expression: "keyword" = "pattern".
+[search.on_phrase]
+
+[hard_filters]
+# What a JD may state that turns a role down. Each is a fact about the candidate, so every list starts empty and every switch starts off,
+# except part-time work. R1 says how the matcher uses each one.
+# Phrases that drop a role when the JD states one as a requirement. The matcher quotes the JD line.
+avoid_in_jd = []
+# Drop gig work such as paid interviewing, data labelling or screen recording.
+reject_gig_work = false
+# Drop a role that asks the candidate to join a hiring drive, a walk-in or a mass-hiring event.
+reject_drives = false
+# Drop a role that needs a move outside the home country.
+reject_relocation = false
+# Languages the candidate works in. A JD that makes another language a hard requirement is dropped. Empty turns the test off.
+languages_ok = []
+# Drop part-time work.
+reject_part_time = true
+# Words in a title that mark an intern, trainee or fresher role.
+junior_title_words = ["intern", "trainee", "fresher"]
+# What a pay band wholly below the floor does: "drop" turns the role down, "hold" keeps it for /retro as HELD: pay band below floor.
+pay_below_floor = "hold"
+
+[hirist]
+# Run process/tools/hirist.ts for the hirist lane. Off means the sweep agent and applier work Hirist in the pinned Chrome.
+script = false
+
+[prelim]
+# Title phrases that rank a card in the queue. They order work and never drop a role. Empty lists rank by targets.* titles instead.
+core_strong = []
+core_medium = []
+core_weak = []
+domain_strong = []
+domain_weak = []
+# Title words for seniority and for management. Empty uses a short built-in list.
+senior_words = []
+manager_words = []
+# Companies that repost other employers' roles, and title words that mark a role as sales support. Each costs rank, never the role.
+aggregators = []
+penalty_words = []
 
 [reach]
 # Places they can work on-site, hybrid or remote. A match scores reach 20.
@@ -127,6 +182,33 @@ collapse_stack = 0
 junior_max_years = 3  # set me
 # A bare minimum of this many years or fewer, with no maximum, is junior too. 0 turns it off.
 junior_bare_min_years = 0  # set me
+
+# The five match parts keep their ledger names (fd_30, ai_25, reach_20, level_15, stack_10) and their maxima (30, 25, 20, 15, 10).
+# Each gets a label, shown on the board and in the matcher prompt, and a rubric, one sentence on what earns it. The full
+# rubric lives under "## Scoring rubric" in profile.md.
+[scores.parts.fd_30]
+label = "Core fit"
+rubric = ""  # set me
+[scores.parts.ai_25]
+label = "Domain fit"
+rubric = ""  # set me
+[scores.parts.reach_20]
+label = "Reach"
+rubric = ""
+[scores.parts.level_15]
+label = "Level"
+rubric = ""  # set me
+[scores.parts.stack_10]
+label = "Tools"
+rubric = ""  # set me
+
+[dashboard]
+# The optional areas the left rail shows: learn, projects, notebook.
+areas = ["learn", "projects", "notebook"]
+
+[learn]
+# Who grades a Learn answer, as one phrase the grader prompt completes.
+interviewer = "a senior interviewer for the role the candidate is targeting"
 
 [concurrency]
 # Agents at once. LinkedIn throttles readers above linkedin_readers.

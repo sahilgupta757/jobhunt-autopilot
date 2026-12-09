@@ -291,6 +291,26 @@ function fail(msg: string): never {
 type Data = Record<string, Record<string, unknown>>
 let loadMemo: Data | undefined
 
+// An optional key at a dotted table path, such as `hard_filters` or `scores.parts.fd_30`. A missing table or key gives the
+// fallback, so an older profile loads. A key of the wrong kind exits 2 like any other.
+export function optional<T>(path: string, key: string, kind: Kind, fallback: T): T {
+  let t: unknown = load()
+  for (const seg of path.split('.')) t = isDict(t) ? t[seg] : undefined
+  if (!isDict(t) || !Object.hasOwn(t, key)) return fallback
+  const v = t[key]
+  if (!kindOk(kind, v, FLOAT_KEYS.has(`${path}.${key}`))) fail(`key ${path}.${key} must be ${KIND_NAME[kind]}, found ${reprv(v)}`)
+  return v as T
+}
+
+// An optional table whose values are all strings, such as `search.on_phrase`. Missing means empty.
+export function optionalMap(path: string): Readonly<Record<string, string>> {
+  let t: unknown = load()
+  for (const seg of path.split('.')) t = isDict(t) ? t[seg] : undefined
+  if (t === undefined) return {}
+  if (!isDict(t) || !Object.values(t).every((x) => typeof x === 'string')) fail(`table ${path} must hold only strings`)
+  return t as Record<string, string>
+}
+
 // The LinkedIn runs of a day, IST: the seven Easy Apply slots and the 08:00 full hunt. li-harvest divides the day's job views among those left. stated 2026-12-01
 const RUN_TIMES_DEFAULT = ['02:00', '05:00', '08:00', '11:00', '14:00', '17:00', '20:00', '23:00']
 const PROSPECT_DEFAULTS: Record<string, number> = { searches_per_hour: 10, messages_per_day: 20, profile_views_per_day: 40, job_views_per_day: 250, guest_backoff_hours: 2.5, search_pause_hours: 48 }
@@ -385,6 +405,37 @@ export interface Config {
   readonly caps: Record<string, number>
   readonly linkedin_readers: number
   readonly max_attempts: number
+  // The field and candidate settings. Every key is optional with a neutral default, so an older profile loads.
+  readonly discipline: string
+  readonly hard_filters: {
+    readonly avoid_in_jd: readonly string[]; readonly reject_gig_work: boolean; readonly reject_drives: boolean
+    readonly reject_relocation: boolean; readonly languages_ok: readonly string[]; readonly reject_part_time: boolean
+    readonly junior_title_words: readonly string[]; readonly pay_below_floor: 'drop' | 'hold'
+  }
+  readonly hirist: { readonly script: boolean }
+  readonly score_parts: Readonly<Record<ScorePart, { readonly label: string; readonly rubric: string }>>
+  readonly prelim: Readonly<Record<'core_strong' | 'core_medium' | 'core_weak' | 'domain_strong' | 'domain_weak' | 'senior_words' | 'manager_words' | 'aggregators' | 'penalty_words', readonly string[]>>
+  readonly search_extra: {
+    readonly generic_title_words: readonly string[]; readonly adjacent_terms: readonly string[]; readonly adjacent_roles: readonly string[]
+    readonly company_noise_words: readonly string[]; readonly title_aliases: Readonly<Record<string, string>>
+    readonly on_phrase: Readonly<Record<string, string>>; readonly waas_extra_lanes: readonly string[]
+  }
+  readonly dashboard: { readonly areas: readonly string[] }
+  readonly learn: { readonly interviewer: string }
+}
+
+export type ScorePart = 'fd_30' | 'ai_25' | 'reach_20' | 'level_15' | 'stack_10'
+const SCORE_PART_LABELS: Record<ScorePart, string> = { fd_30: 'Core fit', ai_25: 'Domain fit', reach_20: 'Reach', level_15: 'Level', stack_10: 'Tools' }
+
+function fieldFilters(): Config['hard_filters'] {
+  const pay = optional<string>('hard_filters', 'pay_below_floor', 'str', 'hold')
+  if (pay !== 'drop' && pay !== 'hold') fail('key hard_filters.pay_below_floor must be "drop" or "hold"')
+  return {
+    avoid_in_jd: optional('hard_filters', 'avoid_in_jd', 'strs', []), reject_gig_work: optional('hard_filters', 'reject_gig_work', 'bool', false),
+    reject_drives: optional('hard_filters', 'reject_drives', 'bool', false), reject_relocation: optional('hard_filters', 'reject_relocation', 'bool', false),
+    languages_ok: optional('hard_filters', 'languages_ok', 'strs', []), reject_part_time: optional('hard_filters', 'reject_part_time', 'bool', true),
+    junior_title_words: optional('hard_filters', 'junior_title_words', 'strs', ['intern', 'trainee', 'fresher']), pay_below_floor: pay,
+  }
 }
 
 let cfgMemo: Config | undefined
@@ -449,6 +500,22 @@ export function cfg(): Config {
     caps: { matching: c.matching, tailoring: c.tailoring, applying: c.applying },
     linkedin_readers: c.linkedin_readers,
     max_attempts: c.max_attempts,
+    discipline: optional('targets', 'discipline', 'str', ''),
+    hard_filters: fieldFilters(),
+    hirist: { script: optional('hirist', 'script', 'bool', false) },
+    score_parts: Object.fromEntries((Object.keys(SCORE_PART_LABELS) as ScorePart[]).map((k) => [k, {
+      label: optional(`scores.parts.${k}`, 'label', 'str', SCORE_PART_LABELS[k]), rubric: optional(`scores.parts.${k}`, 'rubric', 'str', ''),
+    }])) as Config['score_parts'],
+    prelim: Object.fromEntries(['core_strong', 'core_medium', 'core_weak', 'domain_strong', 'domain_weak', 'senior_words', 'manager_words', 'aggregators', 'penalty_words']
+      .map((k) => [k, strs(optional('prelim', k, 'strs', []))])) as Config['prelim'],
+    search_extra: {
+      generic_title_words: strs(optional('search', 'generic_title_words', 'strs', [])), adjacent_terms: strs(optional('search', 'adjacent_terms', 'strs', [])),
+      adjacent_roles: strs(optional('search', 'adjacent_roles', 'strs', [])), company_noise_words: strs(optional('search', 'company_noise_words', 'strs', [])),
+      title_aliases: optionalMap('search.title_aliases'), on_phrase: optionalMap('search.on_phrase'),
+      waas_extra_lanes: strs(optional('search', 'waas_extra_lanes', 'strs', [])),
+    },
+    dashboard: { areas: strs(optional('dashboard', 'areas', 'strs', ['learn', 'projects', 'notebook'])) },
+    learn: { interviewer: optional('learn', 'interviewer', 'str', 'a senior interviewer for the role the candidate is targeting') },
   })
   return cfgMemo
 }
@@ -712,5 +779,11 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   for (const [section, key] of SCHEMA) {
     out(`  ${(section + '.' + key).padEnd(34)} ${section === 'pay' && key !== 'notice_days_max' ? '(private, not printed)' : pyStr(typed(section, key, raw[section][key]))}\n`)
   }
+  out('field settings\n')
+  const fields: [string, unknown][] = [['targets.discipline', c.discipline], ...Object.entries(c.hard_filters).map(([k, v]) => [`hard_filters.${k}`, v] as [string, unknown]),
+    ['hirist.script', c.hirist.script], ...Object.entries(c.score_parts).map(([k, v]) => [`scores.parts.${k}`, v] as [string, unknown]),
+    ...Object.entries(c.prelim).map(([k, v]) => [`prelim.${k}`, v] as [string, unknown]), ...Object.entries(c.search_extra).map(([k, v]) => [`search.${k}`, v] as [string, unknown]),
+    ['dashboard.areas', c.dashboard.areas], ['learn.interviewer', c.learn.interviewer]]
+  for (const [k, v] of fields) out(`  ${k.padEnd(34)} ${JSON.stringify(v)}\n`)
   return 0
 }
