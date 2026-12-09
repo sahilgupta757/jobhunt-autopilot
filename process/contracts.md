@@ -701,9 +701,9 @@ the prospects row when it parses and otherwise leaves the column empty. The file
 company `UNPARSED`, never empty, because ingest refuses a page file that holds an empty company. `ours` 2026-10-12
 
 ```json
-{"source": "linkedin", "firing": "2026-10-12-09", "queries": ["forward deployed engineer"],
+{"source": "linkedin", "firing": "2026-10-12-09", "queries": ["senior analyst"],
  "rows": [{"source": "linkedin", "channel": "easy_apply", "company": "Acme AI",
-           "role": "Forward Deployed Engineer", "location": "Remote, India", "work_mode": "remote",
+           "role": "Senior Analyst", "location": "Remote, India", "work_mode": "remote",
            "link": "https://www.linkedin.com/jobs/view/4400000000/", "drop_reason": null}]}
 ```
 
@@ -754,7 +754,7 @@ section 3 gives the score rules for each. Optional keys are `reason`, `resume_va
 ```json
 {"id": "2026-10-12-LI-004", "fd_30": 24, "ai_25": 20, "reach_20": 20, "level_15": 12,
  "stack_10": 7, "match": 83, "semantic": 72, "evidence": "\"embed with customer teams\"",
- "decision": "scored", "reason": "", "resume_variant": "fde",
+ "decision": "scored", "reason": "", "resume_variant": "default",
  "resume_file": "my-profile/resume/<variant>/<Full_Name>_CV_<Variant>.pdf"}
 ```
 
@@ -950,7 +950,7 @@ empty `cards` list. Every card the reader sees goes in, kept or dropped. `ours` 
             "author": "<name>", "vanity": "<the /in/ handle, or empty>", "headline": "<their headline>",
             "degree": "1st", "posted": "<the age the card shows>", "company": "<named in the post, or empty>",
             "role": "<announced in the post, or empty>", "location": "<as the post states it, or empty>",
-            "tags": ["#hiring", "#fde"], "kept": true, "fit": "strong", "reason": "<one line>",
+            "tags": ["#hiring", "#analyst"], "kept": true, "fit": "strong", "reason": "<one line>",
             "apply_link": null, "email": null}]}
 ```
 

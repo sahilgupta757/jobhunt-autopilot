@@ -170,7 +170,7 @@ function parseCards(html: string, at: number): Card[] {
 // ---- keywords --------------------------------------------------------------------------------------------------
 
 // shortcut: the runner builds each title regex by judgement. This builds it from the keyword: the words inside its quotes and the words outside them, minus generic
-// words, each matched as a word prefix (a word of 3 letters or fewer, such as ai, as a whole word). Forward Deployed uses the runner's own regex. Upgrade to a per-keyword override in inputs.toml
+// words, each matched as a word prefix (a word of 3 letters or fewer, such as ai, as a whole word). A keyword that needs its own regex gets one in [search.on_phrase] of inputs.toml. Upgrade to a per-keyword override there
 // if a keyword keeps pulling off-topic titles.
 // Filler words are dropped from a keyword before its title regex is built. search.generic_title_words adds the field's own to a short built-in list.
 const GENERIC_BASE = ['senior', 'sr', 'junior', 'lead', 'of', 'the', 'and', 'for', 'a']

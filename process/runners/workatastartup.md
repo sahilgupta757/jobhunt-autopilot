@@ -35,7 +35,7 @@ The sweep never messages a founder. It writes one stage JSON per lane batch into
 
 ### Lanes
 
-Run one lane per phrase in `search.primary` and `search.rotation` in inputs.toml, with the quotes removed. Always add the bare lanes `AI engineer` and `deployment engineer`. Across the measured sweeps those two found nearly every id that no other lane found. Skip `Member of Technical Staff` on this board. The index matches loose tokens, so the bare word "Staff" floods the lane with clinical listings. It has never returned a real MTS title.
+Run one lane per phrase in `search.primary` and `search.rotation` in inputs.toml, with the quotes removed. Also run each phrase in `search.waas_extra_lanes`. The index matches loose tokens, so a bare word such as "Staff" floods a lane with unrelated listings. `P/lane-notes.md` names the phrases that paid off and the ones to skip.
 
 ### The Algolia index is the list
 
@@ -61,16 +61,16 @@ The hit carries `id`, `title`, `company_name`, `min_experience`, `job_type`, `lo
 - The canary is a pair. Run one keyword with `distinct=true` and with `distinct=0` on the same template. The second count must be clearly higher, which proves the append works.
 - Anti-replay compares sorted `objectID` sets across every lane pair. Equal `nbHits` is not evidence of a replay. Equal id sets are.
 - Verify a zero lane by relaxing its filter and reading what it rejected. A whole-board zero is normal here. Report it by name, and never widen a lane to manufacture volume.
-- To trim a lane, count the ids that no other lane returned and retire on that count, never on title relevance. A lane with no unique ids is covered, not broken. Keep `forward deployed` for its best rows, and keep `deployment engineer`, which has contributed unique ids on repeated sweeps. `artefact` 2026-09-11
+- To trim a lane, count the ids that no other lane returned and retire on that count, never on title relevance. A lane with no unique ids is covered, not broken. `P/lane-notes.md` names the lanes this candidate keeps.
 
 ### Title filter
 
 The board searches companies, not jobs, so a lane returns every job at a matched company. Off-title rows are not written at all, not even as drops. Use one global relevance predicate over the union of lanes. Keep each lane's own phrase only as a lane-health metric, because a healthy lane often scores zero on its own phrase.
 
-- Forward-deployed titles come in four shapes. `/forward.?deploy(ed|ment)?|(^|[^a-z])fde([^a-z]|$)/i` covers them all. Also include `machine\s+learning` and bare `implementation`, because narrower forms miss real titles.
+- A title often comes in several shapes. Write the on-phrase pattern to cover every shape of the target title, because narrower forms miss real titles. `P/lane-notes.md` holds this candidate's patterns.
 - Reject `/nurse|psychiatr|therapist|clinician|physician|counselor|social worker|dentist|veterinar/i`.
 - Never reject pre-sales or internship at the title stage. Pre-sales is a scoring penalty and internship is a hard filter read from the job page.
-- A forward-deployed prefix does not make a role engineering. Forward-deployed PM, TAM and implementation-ops titles are common here and fail the engineering filter.
+- A target-title prefix does not make a role fit the target discipline. Product, account-management and operations titles that carry the prefix are common here and fail the `targets.discipline` filter.
 
 ### Sweep order
 

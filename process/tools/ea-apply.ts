@@ -782,12 +782,12 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === 'ask-sample') {
     const fields: Field[] = [
-      { key: 'q1', label: 'How many years of work experience do you have with Python?', kind: 'number', required: true, value: '' },
+      { key: 'q1', label: 'How many years of work experience do you have with the main tool of your field?', kind: 'number', required: true, value: '' },
       { key: 'q2', label: 'What is your notice period?', kind: 'select', required: true, value: 'Select an option', options: ['Select an option', 'Immediate', '15 days', '30 days', '60 days or more'] },
       { key: 'q3', label: 'Are you comfortable working on-site in Springfield?', kind: 'radio', required: true, value: '', options: ['Yes', 'No'] },
       { key: 'q4', label: 'What is your expected annual salary?', kind: 'text', required: true, value: '' },
     ]
-    const { answers, usage } = await answerQuestions({ company: 'Sample Co', role: 'AI Engineer' }, fields)
+    const { answers, usage } = await answerQuestions({ company: 'Sample Co', role: 'Senior Analyst' }, fields)
     for (const f of fields) console.log(f.key, answers[f.key].action)
     const a = answers[fields[0].key]
     if (usage.tokens === 0 && a.action === 'hold') console.log(a.reason)

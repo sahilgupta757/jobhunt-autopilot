@@ -16,7 +16,7 @@ One entry for each project or engagement, newest first. Copy the block below for
 | Read from | <repository, URL or file> `artefact` |
 | Problem | <the situation the work addressed> |
 | What they built | <the parts the candidate wrote or designed> |
-| Stack | <languages, services, tools> |
+| Tools and standards | <tools, systems, standards or methods used> |
 | Outcome, with a number | <result and its source> |
 | Safe to claim | <yes, and in what words> |
 

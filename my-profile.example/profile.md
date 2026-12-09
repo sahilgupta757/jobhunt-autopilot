@@ -8,7 +8,7 @@ Facts carry the authority tag they were established with. `stated` means the can
 
 Name, home city, contact details and links. Applications take these fields from here.
 
-Example: `Name: <Full Name>. Location: <City, Region, Country>. Email: <address>. Phone: <+cc-number>. LinkedIn: <url>. GitHub: <url>.` `stated`
+Example: `Name: <Full Name>. Location: <City, Region, Country>. Email: <address>. Phone: <+cc-number>. Links: <LinkedIn and any other public profile>.` `stated`
 
 Add a `Reply sign-off` field. Any message the candidate sends ends with it, so no agent invents one.
 

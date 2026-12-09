@@ -12,9 +12,9 @@ Replace every starter rule with the candidate's own once /profile has asked them
 generic and name nobody. Tag each rule `stated` when the candidate said it, `artefact` when it was read
 from a message they wrote, and `ours` when it is an inference. `ours`
 
-1. Answer a question about the candidate's work with what it does and decides. Leave out the stack and
-   the pipeline steps unless the sender asked for them.
-2. Use a technical term only where it is true of the candidate's work. Leave out any term the
+1. Answer a question about the candidate's work with what it does and decides. Leave out the tools and
+   the process steps unless the sender asked for them.
+2. Use a field term only where it is true of the candidate's work. Leave out any term the
    candidate hedged on.
 3. Never claim a number, a story or a result that the profile files do not record. Draft what the files
    support, and make an open question only of what they don't.

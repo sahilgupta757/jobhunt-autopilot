@@ -136,6 +136,8 @@ read-only check, reported in one plain line.
 
 #### 5c. Hirist
 
+The sign-in is a read-only check. Setting `[hirist] script` to true in `inputs.toml` is a separate choice the candidate makes later. It stays false here.
+
 1. The candidate opens the pinned Chrome and signs in to Hirist themselves. Never type the password.
 2. When they say they are in, open `https://www.hirist.tech` in the pinned Chrome with `navigate` and read the
    page with `get_page_text`. Their account name or profile link means the session works. A sign-in prompt means it
@@ -153,6 +155,8 @@ read-only check, reported in one plain line.
 4. Report each in one plain line.
 
 ### 6. Overleaf
+
+Overleaf is for a LaTeX resume. Ask first whether the candidate keeps their resume that way. If they do not, skip this area and say so in one line. `/profile` then works from the resume file they give it.
 
 1. The candidate opens the pinned Chrome and signs in to Overleaf themselves. Never type the password.
    Overleaf's sign-in may use Google or an email link, and either is theirs to do.

@@ -81,5 +81,5 @@ A question the bank cannot answer holds the row: close the drawer with its X, un
 - A banner promotes the HAPPPY agent at `happpyagent.ai`, a paid referral service that Uplers is moving its job search to. It is an upsell. Never sign up, pay or press it. `artefact` 2026-12-02
 - The profile page held an old salary pair from 2025 that the new filling replaced. Re-read both pay fields against `engine.ts pay value` whenever the profile is touched. `ours` 2026-12-02
 - The profile page can show a stale years-of-experience pair, such as 12 years 7 months, even after it was saved lower. Re-read both boxes at the start of each run and save the figure from `faq.md` on the profile page itself, then reload to confirm it kept. `artefact` 2026-12-02
-- The job function list has no AI Architect option. The nearest is AI Engineer. `artefact` 2026-12-02
+- The job function list is a closed taxonomy, so a target title can have no exact option. Pick the nearest one, as `P/lane-notes.md` says for this candidate. `artefact` 2026-12-02
 - Submitting shows a full-screen dimmed paper-plane animation for several seconds. Wait for the success text before reading the page. `artefact` 2026-12-02
