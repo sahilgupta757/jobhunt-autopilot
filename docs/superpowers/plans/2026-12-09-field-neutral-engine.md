@@ -18,7 +18,7 @@
 - The resume stays LaTeX on Overleaf at exactly two pages. Do not touch R11 or the profile skill's resume steps.
 - Every new `inputs.toml` key is optional with a neutral default, so an older profile still loads. A key is read through the one reader in Task 1.
 - Private pay figures never reach the browser bundle. The Vite plugin emits an allowlist and nothing else.
-- Commit once per task, message ending with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. Do not push. `personal/sahil` stays local.
+- Commit once per task, message ending with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`. Do not push. the personal branch stays local.
 - Edits to `my-profile/` happen only in Task 7, after the owner has seen the diff.
 
 ## Review Focus
@@ -135,8 +135,8 @@
 ### Task 7: Owner's profile migration and final checks
 
 **Files:**
-- Modify (outside the worktree, after the owner has seen the diff): `/Users/sahilgupta/work/jobhunt-autopilot/my-profile/inputs.toml`, `profile.md`
-- Create: `/Users/sahilgupta/work/jobhunt-autopilot/my-profile/lane-notes.md`
+- Modify (outside the worktree, after the owner has seen the diff): `<main checkout>/my-profile/inputs.toml`, `profile.md`
+- Create: `<main checkout>/my-profile/lane-notes.md`
 - Modify: `process/tools/status.ts` (preflight)
 
 **Interfaces:**

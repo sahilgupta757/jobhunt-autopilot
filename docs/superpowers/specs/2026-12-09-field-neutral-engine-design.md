@@ -76,7 +76,7 @@ keys, not wording.
 
 ## Migration of the owner's profile
 
-The owner's `my-profile/` lives in the main checkout (`/Users/sahilgupta/work/jobhunt-autopilot/my-profile`), not in this
+The owner's `my-profile/` lives in the main checkout (`<main checkout>/my-profile`), not in this
 worktree. The migration writes the current values there: `inputs.toml` (new tables), `profile.md` (rubric), `lane-notes.md`.
 I show the diff before saving, and the owner's behaviour is checked with `engine.ts config`, `preflight` and the typecheck.
 
