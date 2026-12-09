@@ -48,21 +48,28 @@ function tiers(): [RegExp, RegExp, RegExp] {
   return [matcher(c.home_tokens), matcher(c.anywhere_tokens), matcher(c.near_tokens)]
 }
 
-const FD_STRONG = rx('forward.?deploy(ed|ment)')
-const FD_MEDIUM = rx('<b>(customer|solutions?|delivery|implementation|deployment|field|' +
-                     'professional services)<b>[\\s\\-]*<w>*\\s*<b>(engineer|architect|lead|manager)<b>')
-const FD_MTS = rx('member of technical staff')
-const FD_WEAK = rx('<b>architect<b>')
+// The word lists come from [prelim] in inputs.toml and the titles from [targets]. The engine names no field. Each list is
+// matched as whole words in the lower-cased title, or company name for the aggregators. A phrase is literal text, never a pattern.
+const SENIOR_DEFAULT = ['senior', 'sr', 'sr.', 'staff', 'principal', 'lead', 'head', 'distinguished', 'chief']
+const MANAGER_DEFAULT = ['manager', 'director']
+const lower = (xs: readonly string[]): string[] => xs.map((x) => x.trim().toLowerCase()).filter(Boolean)
 
-const AI_HEAD = rx('<b>(ai|gen[\\s\\-]?ai|llm|generative|agentic|applied ai|machine learning|ml)<b>' +
-                   '[\\s\\-/&,]*<w>*[\\s\\-/&,]*<b>(engineer|architect|lead|scientist|solutions?|platform)<b>')
-const AI_ANY = rx('<b>(ai|gen[\\s\\-]?ai|llm|generative|agentic|machine learning|ml|rag|nlp)<b>')
-
-const SENIOR = rx('<b>(senior|sr\\.?|staff|principal|lead|head|distinguished|chief)<b>')
-const MANAGER = rx('<b>(manager|director)<b>')
-
-const AGGREGATOR = rx('jobgether|ladders|dice<b>|monster')
-const PRESALES = rx('pre[\\s\\-]?sales')
+interface Words { strong: RegExp; medium: RegExp; weak: RegExp; dStrong: RegExp; dWeak: RegExp; senior: RegExp; manager: RegExp; aggregator: RegExp; penalty: RegExp; fallback: RegExp | null }
+let wordsMemo: Words | undefined
+function words(): Words {
+  if (wordsMemo) return wordsMemo
+  const c = C.cfg(), p = c.prelim
+  const empty = !(p.core_strong.length || p.core_medium.length || p.core_weak.length || p.domain_strong.length || p.domain_weak.length)
+  const titles = lower([...c.targets_primary, ...c.targets_secondary, ...c.equivalent_titles])
+  return wordsMemo = {
+    strong: matcher(lower(p.core_strong)), medium: matcher(lower(p.core_medium)), weak: matcher(lower(p.core_weak)),
+    dStrong: matcher(lower(p.domain_strong)), dWeak: matcher(lower(p.domain_weak)),
+    senior: matcher(p.senior_words.length ? lower(p.senior_words) : SENIOR_DEFAULT),
+    manager: matcher(p.manager_words.length ? lower(p.manager_words) : MANAGER_DEFAULT),
+    aggregator: matcher(lower(p.aggregators)), penalty: matcher(lower(p.penalty_words)),
+    fallback: empty && titles.length ? matcher(titles) : null,
+  }
+}
 
 // 'home', 'anywhere', 'near' or 'unstated' for a card's location text.
 export function reachTier(location: string | null | undefined): string {
@@ -93,30 +100,31 @@ export function prelim(title: unknown, company: unknown = '', location: unknown 
   const w = C.PRELIM_WEIGHTS
   const pen = C.PRELIM_PENALTIES
 
+  const wd = words()
+  const lt = t.toLowerCase()
   let fd: number
-  if (FD_STRONG.test(t)) fd = w['fd']
-  else if (FD_MEDIUM.test(t)) fd = 16
-  else if (FD_MTS.test(t)) fd = 10
-  else if (FD_WEAK.test(t)) fd = 6
+  if (wd.strong.test(lt) || wd.fallback?.test(lt)) fd = w['fd']
+  else if (wd.medium.test(lt)) fd = 16
+  else if (wd.weak.test(lt)) fd = 6
   else fd = 0
 
   let ai: number
-  if (AI_HEAD.test(t)) ai = w['ai']
-  else if (AI_ANY.test(t)) ai = 18
+  if (wd.dStrong.test(lt)) ai = w['ai']
+  else if (wd.dWeak.test(lt)) ai = 18
   else ai = 0
 
   const tier = reachTier((truthy(location) ? location : '') as string)
   const reach = Object.hasOwn(C.REACH_POINTS, tier) ? C.REACH_POINTS[tier] : C.cfg().unstated_points
 
   let lvl: number
-  if (SENIOR.test(t)) lvl = w['level']
-  else if (MANAGER.test(t)) lvl = 8
+  if (wd.senior.test(lt)) lvl = w['level']
+  else if (wd.manager.test(lt)) lvl = 8
   else lvl = 5
 
   let penalty = 0
   const why: string[] = []
-  if (AGGREGATOR.test(c)) { penalty += pen['aggregator']; why.push('aggregator/reposter') }
-  if (PRESALES.test(t)) { penalty += pen['presales']; why.push('pre-sales framing') }
+  if (wd.aggregator.test(c.toLowerCase())) { penalty += pen['aggregator']; why.push('aggregator/reposter') }
+  if (wd.penalty.test(lt)) { penalty += pen['presales']; why.push('penalty word in the title') }
 
   const score = Math.max(0, Math.min(100, fd + ai + reach + lvl + penalty))
   return [score, {

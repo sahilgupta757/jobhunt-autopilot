@@ -37,7 +37,7 @@ linkedin_ex_posted_within = ""  # set me
 live_sources = []  # set me. Lanes: naukri, naukri_search, uplers, linkedin-ea, linkedin-ex, hirist, remote_boards, career_page
 # A company here is never applied to under any title. List a company you have been rejected by, or that you rule out.
 blocked_companies = []
-# Words that stand for the field's generic titles, ignored when a search keyword becomes a title pattern. Empty uses a short built-in list.
+# Filler words ignored when a search keyword becomes a title pattern, added to a short built-in list (senior, lead, of, the and the like).
 generic_title_words = []
 # An AI-style term plus a role noun finds off-phrase titles on LinkedIn. Both lists empty turns the adjacent tranche off.
 adjacent_terms = []

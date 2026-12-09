@@ -84,7 +84,7 @@ export function missing(): string | null {
 
 // What the matcher reads in place of the two profile files. A heading is kept when it starts with one of these, so
 // Private pay and Pay and notice are out by default. The digest is an allow-list, never a deny-list.
-const PROFILE_KEEP = ['Targets', 'Career and education', 'Positioning', 'Gaps', 'Engagement structure', 'Reachability', 'Resume variants']
+const PROFILE_KEEP = ['Targets', 'Career and education', 'Positioning', 'Gaps', 'Engagement structure', 'Reachability', 'Scoring rubric', 'Resume variants']
 const PORTFOLIO_KEEP = ['Themes to lead with', 'Caveats', 'Proof points', 'Evidence']
 
 // The `## ` sections of a markdown file whose heading starts with one of `keep`, each as its heading and body.

@@ -22,10 +22,13 @@ import { withLock, writeAtomic, type Out } from './io.ts'
 
 // ---------------------------------------------------------------- normalising
 
-const CO_NOISE = new RegExp(
-  '\\b(inc|llc|llp|ltd|limited|pvt|private|corp|corporation|co|gmbh|plc|sa|bv|ag|' +
-  'technologies|technology|tech|labs|lab|software|solutions|systems|group|holdings|' +
-  'india|global|ai|the)\\b', 'giu')
+const CO_NOISE_BASE = ['inc', 'llc', 'llp', 'ltd', 'limited', 'pvt', 'private', 'corp', 'corporation', 'co', 'gmbh', 'plc', 'sa', 'bv', 'ag',
+  'technologies', 'technology', 'tech', 'labs', 'lab', 'software', 'solutions', 'systems', 'group', 'holdings', 'india', 'global', 'ai', 'the']
+const escRe = (w: string): string => w.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+// search.company_noise_words adds the field's own, such as "associates" or "partners", to the corporate words above.
+let coNoiseMemo: RegExp | undefined
+const coNoise = (): RegExp => coNoiseMemo ??= new RegExp(
+  '\\b(' + [...CO_NOISE_BASE, ...C.cfg().search_extra.company_noise_words.map((w) => w.trim().toLowerCase()).filter(Boolean).map(escRe)].join('|') + ')\\b', 'giu')
 
 // Grade words (senior, staff, lead, manager, ii, 3 and the like) are not noise: two grades of one role at a company
 // are two openings. `stated` 2026-11-02
@@ -53,7 +56,7 @@ function squash(s: string | null | undefined): string {
 // the unstripped squash whenever stripping leaves nothing.
 export function normaliseCompany(s: string | null | undefined): string {
   const squashed = squash(s)
-  const stripped = pyStrip(squashed.replace(CO_NOISE, ' ').replace(WS_PLUS, ' '))
+  const stripped = pyStrip(squashed.replace(coNoise(), ' ').replace(WS_PLUS, ' '))
   return stripped || squashed
 }
 
@@ -64,7 +67,9 @@ const HIDDEN_CLIENT = 'client not named'
 export function normaliseRole(s: string | null | undefined): string {
   let t = squash(s)
   t = t.replace(ROLE_NOISE, ' ')
-  t = t.replace(/\bfde\b/gu, 'forward deployed engineer')   // fde == forward deployed engineer
+  for (const [abbr, full] of Object.entries(C.cfg().search_extra.title_aliases)) {   // search.title_aliases: one spelling for another
+    t = t.replace(new RegExp(`\\b${escRe(squash(abbr))}\\b`, 'gu'), squash(full))
+  }
   t = t.replace(/\b(sr|jr|i|ii|iii|iv)\b/gu, (g) => GRADE_SPELLING[g] ?? g)
   return pyStrip(t.replace(WS_PLUS, ' '))
 }

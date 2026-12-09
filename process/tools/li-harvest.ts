@@ -172,20 +172,32 @@ function parseCards(html: string, at: number): Card[] {
 // shortcut: the runner builds each title regex by judgement. This builds it from the keyword: the words inside its quotes and the words outside them, minus generic
 // words, each matched as a word prefix (a word of 3 letters or fewer, such as ai, as a whole word). Forward Deployed uses the runner's own regex. Upgrade to a per-keyword override in inputs.toml
 // if a keyword keeps pulling off-topic titles.
-const GENERIC = new Set(['engineer', 'engineering', 'senior', 'sr', 'junior', 'lead', 'developer', 'of', 'the', 'and', 'for', 'a'])
+// Filler words are dropped from a keyword before its title regex is built. search.generic_title_words adds the field's own to a short built-in list.
+const GENERIC_BASE = ['senior', 'sr', 'junior', 'lead', 'of', 'the', 'and', 'for', 'a']
 const stem = (w: string) => /^deploy(ed|ment|ing)$/.test(w) ? 'deploy' : w.length > 4 ? w.replace(/s$/, '') : w
 function onPhrase(q: string): RegExp {
+  const x = C.cfg().search_extra
+  const hand = x.on_phrase[normKw(q)]   // a hand-written pattern for this keyword, if the profile has one
+  if (hand !== undefined) {
+    try { return new RegExp(hand, 'i') } catch { throw new Stop(`search.on_phrase "${normKw(q)}" is not a valid regular expression`) }
+  }
+  const generic = new Set([...GENERIC_BASE, ...x.generic_title_words.map((w) => w.toLowerCase())])
   const split = (t: string) => t.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean)
   const inside = split([...q.matchAll(/"([^"]*)"/g)].map((m) => m[1]).join(' '))
   const words = [...inside, ...split(q.replace(/"[^"]*"/g, ' '))]
-  if ((inside.length ? inside : words).join(' ') === 'forward deployed') return /forward.?deploy(ed|ment)?|(^|[^a-z])fde([^a-z]|$)/i
-  const spec = words.filter((w) => !GENERIC.has(w))
+  const spec = words.filter((w) => !generic.has(w))
   const need = (spec.length ? spec : words).map(stem)
   return new RegExp(need.map((w) => `(?=.*(^|[^a-z0-9])${w}${w.length <= 3 ? '([^a-z0-9]|$)' : ''})`).join('') + '.*', 'i')
 }
-// shortcut: the agent's `adjacent` tranche was a judgement. An AI term plus a role noun in an off-phrase title, five at most per keyword.
-const ADJ_AI = /(^|[^a-z0-9])(ai|a\.i\.|genai|gen ai|agentic|llm|llms|ml|machine learning|generative)([^a-z0-9]|$)/i
-const ADJ_ROLE = /engineer|architect|developer|scientist|lead|manager|specialist|consultant/i
+// The agent's `adjacent` tranche was a judgement. One of search.adjacent_terms plus one of search.adjacent_roles in an off-phrase title, five at most per keyword. Either list empty turns it off.
+const escRe = (w: string) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+function adjacentTitle(title: string): boolean {
+  const x = C.cfg().search_extra
+  if (!x.adjacent_terms.length || !x.adjacent_roles.length) return false
+  const terms = new RegExp(`(^|[^a-z0-9])(${x.adjacent_terms.map((w) => escRe(w.toLowerCase())).join('|')})([^a-z0-9]|$)`, 'i')
+  const roles = new RegExp(x.adjacent_roles.map((w) => escRe(w.toLowerCase())).join('|'), 'i')
+  return terms.test(title) && roles.test(title)
+}
 // A hard filter a card can show: the title says a junior word, such as intern, trainee or fresher. Every other hard filter needs the JD, so it stays with scoring.
 // The words come from hard_filters.junior_title_words, each also matched with a trailing "s" or "ship". An empty list turns the test off.
 function juniorTitle(title: string): boolean {
@@ -447,7 +459,7 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
         const lane = to && lanes.includes(to) ? to : null
         const rec = recs.get(lane ?? lanes[0])!
         const on = re.test(c.title)
-        const adjacent = !on && (adj.get(lane ?? lanes[0]) ?? 0) < ADJACENT_MAX && ADJ_AI.test(c.title) && ADJ_ROLE.test(c.title) && !juniorTitle(c.title)
+        const adjacent = !on && (adj.get(lane ?? lanes[0]) ?? 0) < ADJACENT_MAX && adjacentTitle(c.title) && !juniorTitle(c.title)
         if (!on && !adjacent) { rec.discarded++; if (rec.discarded_titles.length < 50) rec.discarded_titles.push(c.title); continue }
         seen.add(c.id)
         if (!lane) continue // a lane this sweep does not work

@@ -50,7 +50,9 @@ function rules(): string {
   return [r1, section(instr, '## R4: matcher output'), section(li, '## Money rule')].join('\n\n')
 }
 
-const OUTSPEC = `Reply with ONE JSON object and nothing else, no code fence. Keys:
+// The five parts with the labels the profile gives them, for the prompt. The keys and the maxima are fixed.
+const partNames = (): string => (Object.keys(PARTS) as (keyof typeof PARTS)[]).map((k) => `${k} (${C.cfg().score_parts[k].label})`).join(', ')
+const outspec = (): string => `Reply with ONE JSON object and nothing else, no code fence. Keys:
 "closed": true only when the JD text itself says the posting is closed or no longer accepting applications, else false; "closed_quote": that JD line, else "";
 "hard_fail": one sentence naming a hard-filter fact (R1 Hard filters) the JD states, else null; "hard_fail_quote": the JD line that states it, else "". A deal-breaker is never a hard_fail;
 "fd_30","ai_25","reach_20","level_15","stack_10": integers, each within its maximum (30,25,20,15,10); "match": their sum; "semantic": integer 0-100; "evidence": the JD quotes the scores rest on;
@@ -58,7 +60,7 @@ const OUTSPEC = `Reply with ONE JSON object and nothing else, no code fence. Key
 "reason": "" for scored, else the row's wording; "resume_variant": the id picked per R4 for a scored role, else "";
 "pay_band_text": the pay band as the JD states it, else ""; "pay_band_top_usd_year": the top of a USD band in dollars a year when the JD states one with a clear period, else null; "pay_ambiguous": true when the JD states a band whose period or currency is unclear, else false;
 "location_wording": the location as the JD gives it; "remote_scope": "anywhere", "country:<X>" or "none"; "work_mode": "remote", "hybrid", "onsite" or "" when neither the JD nor its Workplace type states one; "seniority"; "stack": a list of strings; "employment_type": as shown, such as "Full-time"; "country": the country of the job's location;
-"jd_phrases": 3 to 6 JD quotes; "why": an object with one sentence for each of fd_30, ai_25, reach_20, level_15 and stack_10; "care": 3 to 5 short strings; "proofs": 2 to 4 strings naming projects and numbers from the portfolio; "missing": a list of {"keyword","jd_quote","evidence"} for JD terms the picked resume lacks, evidence being "yes", "no" or "partial", checked against the portfolio.
+"jd_phrases": 3 to 6 JD quotes; "why": an object with one sentence for each of ${partNames()}; "care": 3 to 5 short strings; "proofs": 2 to 4 strings naming projects and numbers from the portfolio; "missing": a list of {"keyword","jd_quote","evidence"} for JD terms the picked resume lacks, evidence being "yes", "no" or "partial", checked against the portfolio.
 You cannot run the engine. Score only from the JD below, never from a card or a title.`
 
 function prompt(row: Prow, jd: string, digest: string, config: string): string {
@@ -86,7 +88,7 @@ ${jd}
 </jd>
 
 # Output
-${OUTSPEC}`
+${outspec()}`
 }
 
 // ---- the call --------------------------------------------------------------------------------------------------

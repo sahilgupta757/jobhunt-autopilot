@@ -479,30 +479,30 @@ table names. A low `match` is not such a ground. `stated` 2026-11-26
 
 | Part | Points |
 |---|---|
-| FD signal | forward deployed 40; customer, solutions, delivery or implementation engineer or architect 16; member of technical staff 10; bare architect 6 |
-| AI signal | AI is the subject 30; AI is subordinate 18; none 0 |
+| Core signal | a phrase of `prelim.core_strong` in the title 40; of `prelim.core_medium` 16; of `prelim.core_weak` 6. With all five core and domain lists empty, a title that holds any of `targets.primary`, `targets.secondary` or `targets.equivalent_titles` earns 40 |
+| Domain signal | a phrase of `prelim.domain_strong` 30; of `prelim.domain_weak` 18; none 0 |
 | Reach | the reach points below |
-| Seniority | senior, staff, principal, lead or head 10; manager 8; unstated 5 |
-| Penalties | aggregator -8; pre-sales -10 |
+| Seniority | a word of `prelim.senior_words` 10; of `prelim.manager_words` 8; unstated 5 |
+| Penalties | a company in `prelim.aggregators` -8; a word of `prelim.penalty_words` in the title -10 |
+
+An empty `senior_words` or `manager_words` uses senior, staff, principal, lead, head, chief and distinguished, or manager and director. The phrases match whole words, and the case does not matter. The engine's weights are constants in `process/constants.ts`.
 
 ### Match
 
-The matcher scores five parts from the JD and adds them up.
+The matcher scores five parts from the JD and adds them up. Each keeps its ledger name and its maximum, and
+`scores.parts.<key>.label` names it for the candidate.
 
 | Part | Max | What earns it |
 |---|---|---|
-| fd | 30 | Hands-on building of AI systems and ownership of the outcome, for a customer or for the employer's own product. Support and pre-sales do not count |
-| ai | 25 | Agents, RAG, evals and orchestration |
-| reach | 20 | The reach points below |
-| level | 15 | Senior and above, at the pay floor |
-| stack | 10 | Overlap with the stack in `P/work-portfolio.md` |
+| `fd_30` | 30 | Its paragraph under `## Scoring rubric` in `P/profile.md` |
+| `ai_25` | 25 | Its paragraph under `## Scoring rubric` |
+| `reach_20` | 20 | The reach points below |
+| `level_15` | 15 | Its paragraph under `## Scoring rubric` |
+| `stack_10` | 10 | Overlap with the tools and standards in `P/work-portfolio.md`, unless the rubric says more |
 
-AI work is AI work, whether it is done for a customer or for the employer's own product. Score fd
-the same for both. `stated` 2026-11-26 Discovery with the users, designing the AI system with them
-and owning it through deployment and adoption earn fd, at an external client or inside the employer.
-Pre-sales, RFx responses, deal assurance and support still earn nothing. A role that only sets
-standards, strategy or governance and hands the build to others earns little. The title earns
-nothing, so score what the JD says the role does. `ours` 2026-10-16
+The rubric is the candidate's, never the engine's. A part with no paragraph is scored on its label and on the
+one line in `scores.parts.<key>.rubric`. The title earns nothing, so score what the JD says the role does.
+`ours` 2026-10-16
 
 Score level from the years the JD body asks for when the title and the body disagree. A Senior title
 over an entry-level body scores as entry level. `ours` 2026-10-12 Years asked above the candidate's
@@ -522,7 +522,7 @@ whether it means anywhere or one country.
 
 The matcher also gives a semantic score: how much of the work the JD describes the portfolio shows,
 read against `P/work-portfolio.md`. It is a judgement about the work itself, not keyword overlap.
-Closeness to forward deployed work belongs to `fd_30`, not to semantic. `ours` 2026-10-12 The matcher
+Closeness to the core work belongs to `fd_30`, not to semantic. `ours` 2026-10-12 The matcher
 quotes the JD lines it rests on. Under `scores.semantic_floor` the role is a wrong job. No other
 semantic band decides a role. `stated` 2026-11-26
 

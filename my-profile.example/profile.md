@@ -117,3 +117,17 @@ Example: `LinkedIn headline matches the default resume as of <date>. Open: saved
 Naukri last changed: <YYYY-MM-DD HH:MM IST>
 
 `/profile` reads the line above at the start of every run. It offers a small Naukri change when it is more than `budgets.naukri_refresh_hours` hours old, and it sets the line to the time of any Naukri write. A line holding only a date counts as midnight IST that day.
+
+## Scoring rubric
+
+How the matcher scores the five parts of `match`. Each paragraph says what earns the part its points, for this candidate and this field. Reach is not here, because the `[reach]` table and the reachability table decide it. The labels live in `[scores.parts]` of inputs.toml.
+
+Example: `Core fit (fd_30, 30): hands-on ownership of the work the candidate is hired for, in the target role. Support work and pre-sales earn nothing.` `stated`
+
+Core fit (`fd_30`, 30): <what earns it>
+
+Domain fit (`ai_25`, 25): <what earns it>
+
+Level (`level_15`, 15): <what earns it, such as the seniority and the pay floor>
+
+Tools (`stack_10`, 10): <the tools, standards and systems the candidate knows, and how much overlap earns>
