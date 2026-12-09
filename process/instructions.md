@@ -513,7 +513,7 @@ wording wins. Any other row that also fires goes in the role file's Score breakd
 | # | Condition | Decision |
 |---|---|---|
 | 1 | The JD states a fact that fails a hard filter | `dropped` |
-| 2 | The runner's money rule fails | `skipped`, reason `HELD: pay band below floor`, naming the band |
+| 2 | The runner's money rule fails | `dropped`, reason `pay band below floor`, naming the band |
 | 3 | The JD states a deal-breaker in a line the matcher can quote | `dropped`, reason `deal-breaker <kind>: "<the JD line>"` |
 | 4 | Semantic is under `scores.semantic_floor` | `wrong_job` |
 | 5 | The money rule is ambiguous | `skipped`, reason starts `HELD:` |
@@ -564,8 +564,8 @@ These are the only grounds on which a sweep may drop a row. Each is a fact no JD
 An aggregator listing is not a drop. It takes the prelim penalty and is otherwise scored.
 
 A published pay band below the floor is not a hard filter, so neither a sweep nor an extract drops
-on it. The matcher holds it under decision row 2, which wins over any older wording that calls it a
-drop. `ours` 2026-10-12
+on it. The matcher drops it at triage under decision row 2, because the candidate drops a role that does
+not pay. `stated` 2026-12-09
 
 A row still `new` after `budgets.stale_days` days is stale, because the posting is usually closed.
 Step 1 runs `engine.ts ingest age`, which sets each such row to `skipped` with the note `aged out,

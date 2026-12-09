@@ -453,8 +453,8 @@ ingest is the only command that changes `status`. Each move happens when ingest 
 | `new` | `skipped` | `engine.ts ingest age` | `date_found` is more than `budgets.stale_days` days old and `override` is not `yes` |
 
 A triage `skipped` needs match under `scores.match_floor`, or a `reason` that starts `HELD:`. A pay
-band below the floor is held with `HELD: pay band below floor`, naming the band, as instructions.md
-R1 row 2 says. `ours` 2026-10-12 A `skipped` row with a `HELD:` reason is closed, unlike a `held`
+band below the floor is `dropped` with the reason `pay band below floor`, naming the band, as instructions.md
+R1 row 2 says. `stated` 2026-12-09 A `skipped` row with a `HELD:` reason is closed, unlike a `held`
 row, and returns only through the candidate's
 `override=yes`. A `wrong_job` needs semantic
 under `scores.semantic_floor`. `skipped`, `wrong_job` and `dropped` each need a `reason`.

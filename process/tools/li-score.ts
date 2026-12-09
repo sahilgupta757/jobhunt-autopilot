@@ -211,7 +211,7 @@ function check(j: Record<string, unknown>, row: Prow, jd: string, vs: Variant[],
       if (typeof top === 'number' && !amb) {
         const r = engine('pay', 'below', 'abroad', String(Math.round(top)))
         if (r.code !== 0 || !/^(below|not below)$/.test(r.out)) throw fb('pay below failed')
-        if (r.out === 'below') { decision = 'skipped'; reason = `HELD: pay band below floor, band ${str(j['pay_band_text']) || 'as stated in the JD'}`; notes.push('row 2') }
+        if (r.out === 'below') { decision = 'dropped'; reason = `pay band below floor, band ${str(j['pay_band_text']) || 'as stated in the JD'}`; notes.push('row 2') }
       }
       if (decision === 'scored' && amb) { decision = 'skipped'; reason = `HELD: pay band ambiguous, ${str(j['pay_band_text']) || 'period or currency unclear'}`; notes.push('row 5') }
     }
