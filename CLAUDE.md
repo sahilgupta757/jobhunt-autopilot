@@ -170,12 +170,12 @@ These override convenience, and every agent follows them.
    candidate set up in the Claude app also starts a run, and its prompt is the go-ahead, logged verbatim
    with the time. `stated` 2026-11-26
 6. Anything an outside reader sees follows the professional register in instructions.md R5.
-7. Use only the pinned Chrome from `process/local.json`. Never use the built-in browser. There are three
+7. Use only the pinned Chrome from `process/local.json`. Never use the built-in browser. There are four
    exceptions. `process/tools/ea-apply.ts` drives its own Chrome profile at `.playwright/linkedin` for the
    `linkedin-ea` lane, and `process/tools/naukri.ts` drives its own at `.playwright/naukri` for the `naukri` lane.
    `process/tools/li-msg.ts`
    shares `.playwright/linkedin` to send LinkedIn replies and connection requests and to read the LinkedIn inbox.
-   `stated` 2026-11-25, li-msg 2026-11-26. The `hirist` lane runs in the pinned Chrome again, and `process/tools/hirist.ts` is parked. `stated` 2026-11-27
+   `stated` 2026-11-25, li-msg 2026-11-26. The fourth is `process/tools/hirist.ts`, which drives its own Chrome profile at `.playwright/hirist` only when `[hirist] script` is true in `inputs.toml`. Off, which is the default, the `hirist` lane runs in the pinned Chrome and the script is parked. `stated` 2026-11-27
 8. The figures under `## Private pay` in `profile.md` never leave the folder. A `[pay]` value reaches only an application form that asks for it, through `engine.ts pay value`. `engine.ts config` omits the pay figures, and `engine.ts pay below` compares a band without printing them. It compares an hourly band too. `stated` 2026-11-10 `engine.ts pay ask` prints only the one figure meant for a founder. `stated` 2026-11-07
 9. A LinkedIn message, InMail or connection request is sent only from a draft in an `/outreach`, `/retro` or dashboard send run. A prospect is the author of a hiring post, or the person `/outreach` found for an applied or held role. A prospect first message, InMail or connection request is sent by `/outreach` in the
    same run, within the `[prospect]` caps and with no approval. A draft that no send click reached carries into later `/outreach` runs for `prospect.carry_days` days. `stated` 2026-11-28 A reply, on LinkedIn or by email, is

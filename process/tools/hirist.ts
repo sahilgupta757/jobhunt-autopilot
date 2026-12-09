@@ -617,6 +617,10 @@ async function main(argv: string[]): Promise<number> {
   const [cmd, arg] = argv
   const val = (n: string) => argv[argv.indexOf(n) + 1]
   if (cmd === 'login') return login()
+  // hirist.script in inputs.toml is the switch. Off, the two hunt entry points hand every row back and touch nothing.
+  const scriptOff = 'hirist.script is off in inputs.toml'
+  if (cmd === 'hunt-sweep' && argv.includes('--session') && !C.cfg().hirist.script) { console.log(`HR-SWEEP fallback ${scriptOff}`); console.log(`HR-OFF ${scriptOff}`); return 0 }
+  if (cmd === 'hunt' && arg && argv.includes('--session') && !C.cfg().hirist.script) { console.log(`HR-RESULT fallback ${arg} ${scriptOff}`); console.log(`HR-OFF ${scriptOff}`); return 0 }
   if (cmd === 'hunt-sweep' && argv.includes('--session')) {
     if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
     return huntSweep(val('--session'))
