@@ -110,6 +110,13 @@ export function preflight(out: Out): number {
   // A source is live when search.live_sources names it and its runner file exists.
   const live = cfg.live_sources.filter((src) => C.runnerPath(src) !== null)
   out(`Lanes: sweep=${session_.unpaused(live).join(',') || 'none'}\n`)
+  // The field settings that are still at their empty default. A profile built for one field fills them, so an unset one means the profile is unfinished.
+  const unset = [
+    ...(cfg.discipline === '' ? ['targets.discipline'] : []),
+    ...(Object.values(cfg.prelim).every((l) => l.length === 0) ? ['prelim.*'] : []),
+    ...(Object.entries(cfg.score_parts).filter(([k, v]) => k !== 'reach_20' && v.rubric === '').map(([k]) => `scores.parts.${k}.rubric`)),
+  ]
+  out(`Unset: ${unset.join(', ') || 'none'}\n`)
   const paused = session_.pausedLine(live)
   if (paused) out(`${paused}\n`)
   let stop = false

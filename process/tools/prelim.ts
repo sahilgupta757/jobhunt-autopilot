@@ -38,9 +38,11 @@ const rx = (src: string, flags = 'iu'): RegExp =>
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\/]/gu, '\\$&')
 
 // One regex for a token list, matching whole words so that 'india' does not read 'Indiana'.
+// A lone `*` between two words of a token stands for at most one word: "customer * engineer" reads "customer success engineer" too.
+const tokenSrc = (t: string): string => escapeRe(t).replaceAll(' \\* ', '(?:[ \\-][a-z0-9]+)?[ \\-]')
 function matcher(tokens: readonly string[]): RegExp {
   if (!tokens.length) return /(?!x)x/u
-  return new RegExp('(?<![a-z0-9])(?:' + tokens.map(escapeRe).join('|') + ')(?![a-z0-9])', 'u')
+  return new RegExp('(?<![a-z0-9])(?:' + tokens.map(tokenSrc).join('|') + ')(?![a-z0-9])', 'u')
 }
 
 function tiers(): [RegExp, RegExp, RegExp] {

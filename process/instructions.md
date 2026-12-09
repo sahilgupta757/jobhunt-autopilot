@@ -485,7 +485,7 @@ table names. A low `match` is not such a ground. `stated` 2026-11-26
 | Seniority | a word of `prelim.senior_words` 10; of `prelim.manager_words` 8; unstated 5 |
 | Penalties | a company in `prelim.aggregators` -8; a word of `prelim.penalty_words` in the title -10 |
 
-An empty `senior_words` or `manager_words` uses senior, staff, principal, lead, head, chief and distinguished, or manager and director. The phrases match whole words, and the case does not matter. The engine's weights are constants in `process/constants.ts`.
+An empty `senior_words` or `manager_words` uses senior, staff, principal, lead, head, chief and distinguished, or manager and director. The phrases match whole words, and the case does not matter. A lone `*` between two words of a phrase stands for at most one word, so `customer * engineer` reads "customer success engineer" too. The engine's weights are constants in `process/constants.ts`.
 
 ### Match
 

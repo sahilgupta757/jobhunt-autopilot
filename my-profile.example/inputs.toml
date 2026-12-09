@@ -79,6 +79,7 @@ script = false
 
 [prelim]
 # Title phrases that rank a card in the queue. They order work and never drop a role. Empty lists rank by targets.* titles instead.
+# A phrase matches whole words in the title. A lone * between two words stands for at most one word: "customer * engineer".
 core_strong = []
 core_medium = []
 core_weak = []
