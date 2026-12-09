@@ -4,6 +4,7 @@ import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { resolve } from 'node:path'
 import { claudeText, type Model } from '../claude.ts'
+import { cfg } from '../../process/constants.ts'
 import { HttpError, readJson, sendJson } from '../util.ts'
 
 // The only folder the Learn routes write besides my-notebook/. It is gitignored and may not exist yet.
@@ -24,10 +25,15 @@ export type GradeInput = {
   answer: string;
 };
 
+// Who grades, from [learn] interviewer in inputs.toml. A profile that cannot load gets the neutral default.
+function interviewer(): string {
+  try { return cfg().learn.interviewer } catch { return 'a senior interviewer for the role the candidate is targeting' }
+}
+
 export function buildPrompt(input: GradeInput): string {
   const hasIdeal = !!input.idealAnswer?.trim();
   const keywords = (input.keywords ?? []).filter(Boolean);
-  return `You are a senior interviewer hiring forward-deployed AI engineers. These engineers sit with customers, build retrieval and LLM systems end to end, and explain trade-offs to technical and non-technical people. You are grading a spoken-style answer from a candidate. Be strict and specific. Do not flatter. A vague answer that sounds fluent is still vague.
+  return `You are ${interviewer()}. You are grading a spoken-style answer from a candidate. Be strict and specific. Do not flatter. A vague answer that sounds fluent is still vague.
 
 QUESTION
 ${input.question}

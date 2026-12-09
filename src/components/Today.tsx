@@ -11,6 +11,7 @@ import { loadInterviews } from '../data/interviews.ts'
 import { loadPrepSources } from '../data/prep.ts'
 import { drillable } from '../data/prepRecall.ts'
 import { sectionConfidence } from '../data/prepConfidence.ts'
+import { areaOn } from '../data/profileConfig.ts'
 import { getLastPosition } from '../learn/engine/progress.ts'
 import { goLearn } from '../reading/router.ts'
 import { age, label, lastHunt, longDate, shortDate, type Tone } from './format.ts'
@@ -125,7 +126,7 @@ export function Today({ sessions, cards, jobs, retroCount, learnDue, onTab, onRe
     const content = loadPrepSources()[0]?.content
     return content && content.tabs.length > 0 ? sectionConfidence(content.tabs.flatMap(drillable)) : null
   }, [])
-  const last = getLastPosition()
+  const last = areaOn('learn') ? getLastPosition() : null
   const lastId = last?.chapterId
   // Loaded on demand so Learn's chapter content stays out of the main bundle. Until it arrives the Learn row does not show.
   const [courses, setCourses] = useState<typeof import('../learn/content/courses.ts') | null>(null)
@@ -163,7 +164,7 @@ export function Today({ sessions, cards, jobs, retroCount, learnDue, onTab, onRe
     })
   }
   if (prep) prepRows.push({ key: 'prep', icon: ListChecks, title: 'Interview prep', sub: 'Check what you remember', next: 'Take the quick check', go: () => onTab('prep') })
-  if (learnDue > 0) prepRows.push({ key: 'review', icon: GraduationCap, title: 'Learn reviews', sub: `${n(learnDue, 'card is', 'cards are')} due`, next: 'Review them', go: () => goLearn('/learn/review') })
+  if (areaOn('learn') && learnDue > 0) prepRows.push({ key: 'review', icon: GraduationCap, title: 'Learn reviews', sub: `${n(learnDue, 'card is', 'cards are')} due`, next: 'Review them', go: () => goLearn('/learn/review') })
   if (chapter && last) {
     const at = last.blockId ?? last.sectionId
     prepRows.push({ key: 'chapter', icon: BookOpen, title: chapter.title, sub: `You last read ${course ? `${course}, ` : ''}chapter ${place}`, next: 'Continue', go: () => goLearn(`/learn/chapter/${chapter.id}${at ? `#${at}` : ''}`) })

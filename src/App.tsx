@@ -22,6 +22,7 @@ import { appliedStats, unresolvedCount } from './data/retro.ts'
 import { groupByWait, loadContacts } from './data/outreach.ts'
 import { loadInterviews } from './data/interviews.ts'
 import { lastHunt } from './components/format.ts'
+import { areaOn } from './data/profileConfig.ts'
 import { ListView, type Group } from './components/ListView.tsx'
 import { BoardView } from './components/BoardView.tsx'
 import { Drawer } from './components/Drawer.tsx'
@@ -38,7 +39,7 @@ import { NO_FILTERS, applyFilters, isFiltered, sortCards, type Filters, type Sor
 const pathOf = (tab: TabKey, view: JobsView): string => `/${tab === 'jobs' ? view : tab}`
 function placeOf(seg: string | undefined): { tab: TabKey; jobsView?: JobsView } | null {
   if (JOBS_VIEWS.some((j) => j.key === seg)) return { tab: 'jobs', jobsView: seg as JobsView }
-  return TAB_KEYS.includes(seg as TabKey) && seg !== 'jobs' ? { tab: seg as TabKey } : null
+  return TAB_KEYS.includes(seg as TabKey) && seg !== 'jobs' && areaOn(seg as string) ? { tab: seg as TabKey } : null
 }
 
 // View preferences live in this browser only. Storage can be missing or blocked, so every access is guarded.
@@ -101,11 +102,11 @@ export function App() {
   // The interview question bank lives in Interview prep, but old /learn/interview links still resolve to it.
   const legacyBank = segs[0] === 'learn' && segs[1] === 'interview'
   const here = legacyBank ? { tab: 'prep' as TabKey } : placeOf(segs[0])
-  const tab: TabKey = here?.tab ?? prefs.tab
+  const tab: TabKey = here?.tab ?? (areaOn(prefs.tab) ? prefs.tab : 'today')
   const jobsView: JobsView = here?.jobsView ?? prefs.jobsView
   useEffect(() => {
     if (legacyBank) { const q = new URLSearchParams(location.search).get('q'); go(q ? addr('prep', 'bank', q) : addr('prep', 'bank'), { replace: true }) }
-    else if (!here) go(pathOf(prefs.tab, prefs.jobsView), { replace: true })
+    else if (!here) go(pathOf(tab, prefs.jobsView), { replace: true })
     else setPrefs((p) => (p.tab === here.tab && (!here.jobsView || p.jobsView === here.jobsView) ? p : { ...p, tab: here.tab, jobsView: here.jobsView ?? p.jobsView }))
   }, [legacyBank, here?.tab, here?.jobsView])
   useEffect(() => { try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)) } catch { /* storage unavailable */ } }, [prefs])

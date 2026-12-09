@@ -8,7 +8,7 @@ import { analytics } from '../data/board.ts'
 import { loadContacts, type Contact } from '../data/outreach.ts'
 import { repliedCount } from '../data/retro.ts'
 import type { Card } from '../data/types.ts'
-import { contactsOf, countOf, dayOf, plain, stats, timeOf, type Run, type RunsData, type Stat } from '../data/campaigns.ts'
+import { contactsOf, countOf, dayOf, isLive, plain, stats, timeOf, type Run, type RunsData, type Stat } from '../data/campaigns.ts'
 import { pct, type Tone } from './format.ts'
 import { addr, go, usePath } from './nav.ts'
 import { useCrumbs } from './crumbs.ts'
@@ -50,7 +50,7 @@ export function Campaigns({ data, down, cards, onConversation }: { data: RunsDat
   const [shut, setShut] = useState<ReadonlySet<string>>(new Set())
   useEffect(() => setTab('runs'), [key])
   const contacts = useMemo(loadContacts, [])
-  const all = useMemo(() => (data ? stats(data, cards, contacts) : []), [data, cards, contacts])
+  const all = useMemo(() => (data ? stats(data, cards, contacts).filter((s) => isLive(s.campaign)) : []), [data, cards, contacts])
   const chosen = all.find((s) => s.campaign.key === key) ?? null
   useCrumbs(chosen ? [{ label: 'Campaigns', go: () => go('/campaigns') }, { label: chosen.campaign.title }] : [{ label: 'Campaigns' }])
 

@@ -1,6 +1,7 @@
 // Display helpers shared by the views. Nothing here reads data; it only formats what src/data returns.
 
 import { MON } from '../util.ts'
+import { profileConfig } from '../data/profileConfig.ts'
 
 export type Tone = 'gray' | 'slate' | 'blue' | 'cyan' | 'violet' | 'amber' | 'orange' | 'green' | 'teal' | 'red' | 'pink'
 
@@ -34,9 +35,8 @@ export const LABELS: Readonly<Record<string, string>> = {
   no: 'No', partial: 'Partial', yes: 'Yes',
 }
 // The five match components, in plain words. The maximum is shown beside each bar, so the key's suffix is dropped.
-export const SCORE_LABELS: Readonly<Record<string, string>> = {
-  fd_30: 'Forward deployed fit', ai_25: 'AI work', reach_20: 'Customer reach', level_15: 'Seniority', stack_10: 'Stack',
-}
+// The words come from [scores.parts] in the profile, with neutral defaults.
+export const SCORE_LABELS: Readonly<Record<string, string>> = Object.fromEntries(Object.entries(profileConfig.parts).map(([k, v]) => [k, v.label]))
 // A word missing from the map falls back to human().
 export const label = (key: string): string => LABELS[key] ?? human(key)
 

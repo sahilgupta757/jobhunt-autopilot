@@ -2,6 +2,7 @@
 // groups the runs by kind and lanes. Nothing here writes. A campaign is not stored anywhere yet.
 import { useEffect, useState } from 'react'
 import type { Count, OpenRun, Run } from '../../server/runs.ts'
+import { profileConfig } from './profileConfig.ts'
 import { laneOf } from '../../server/lanes.ts'
 import { shortDate } from '../components/format.ts'
 import { maskEmail, plainLines } from './holds.ts'
@@ -22,6 +23,13 @@ export interface Campaign {
   caps: string[]       // the inputs.toml keys the campaign reads; the values stay in the file
   linkedin: boolean    // the LinkedIn security cooldown stops it
   people: boolean      // its rows are people, not roles
+}
+
+// A campaign shows when its lane is live in the profile: an application campaign in search.live_sources, an outreach one in prospect.live_lanes.
+// A profile that does not say shows every campaign.
+export function isLive(c: Campaign): boolean {
+  const live = c.people ? profileConfig.liveLanes : profileConfig.liveSources
+  return live === null || live.includes(c.key)
 }
 
 export const CAMPAIGNS: readonly Campaign[] = [

@@ -9,6 +9,7 @@ import { Spark } from './ui.tsx'
 import { useTrail } from './crumbs.ts'
 import { timeOf, type ClaudeCard } from '../data/campaigns.ts'
 import type { AppliedStats } from '../data/retro.ts'
+import { areaOn } from '../data/profileConfig.ts'
 
 // The nine areas. Adding one means adding an entry here and a branch in App.
 export type TabKey = 'today' | 'campaigns' | 'jobs' | 'interviews' | 'prep' | 'profile' | 'projects' | 'learn' | 'notebook'
@@ -28,7 +29,7 @@ const view = (key: JobsView, icon: LucideIcon, count: CountKey): Place => {
   return { tab: 'jobs', view: key, label: v.label, hint: v.hint, icon, count }
 }
 // Two groups. Jobs is the hunt and its runs; Prepare is everything read before an interview.
-const GROUPS: { label: string; items: Place[] }[] = [
+const ALL_GROUPS: { label: string; items: Place[] }[] = [
   { label: 'Jobs', items: [
     { tab: 'today', label: 'Today', hint: 'What needs you today', icon: CalendarDays },
     { tab: 'campaigns', label: 'Campaigns', hint: 'Each way of reaching an employer, with its numbers', icon: Layers },
@@ -46,6 +47,8 @@ const GROUPS: { label: string; items: Place[] }[] = [
     { tab: 'notebook', label: 'Notebook', hint: 'The passages you bookmarked, filed in collections, with a crib sheet for each', icon: Bookmark },
   ] },
 ]
+// An optional area the profile leaves out of [dashboard] areas is not shown.
+const GROUPS = ALL_GROUPS.map((g) => ({ ...g, items: g.items.filter((p) => areaOn(p.tab)) }))
 const isHere = (p: Place, tab: TabKey, jobsView: JobsView): boolean => p.tab === tab && (!p.view || p.view === jobsView)
 
 // The theme follows the system until the reader picks one. index.html applies the saved choice before
