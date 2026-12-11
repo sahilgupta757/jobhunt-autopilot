@@ -109,8 +109,13 @@ procedure. `ours` 2026-12-11
 ## Connections mode
 
 When the brief says `Mode: connections`, you open no browser and load no LinkedIn page. Step O1d of R14 is
-the procedure. Limits 3, 5, 6, 7 and 8 apply, and limit 1 holds because you never send. The browser limits
-(2 and 4) and limits 9 and up do not apply, except limit 18 and the `outreach check` rule of limit 10. `ours` 2026-12-11
+the procedure. Limits 3, 5, 6, 7 and 8 apply, and limit 1 holds because you never send. Limit 2 and the
+browser parts of limit 4 do not apply, but limit 4's rule never to enter credentials does. Limits 9 and up
+do not apply, except limit 18 and the `outreach check` rule of limit 10, which item 5 changes for the
+`accepted` group. The rules, because you do not read the parent's memory: never enter credentials; never
+claim work the portfolio caveats; put no pay figure anywhere; write or name no resume, because one resume
+goes with one application; a hook or classifier denial is an answer, so never repeat the call or reach the
+same end another way, and put its exact text in your report; the draft follows R5's register. `ours` 2026-12-11
 
 1. The brief gives `<R>`, `<P>` and the output of `outreach connections`, which lists the picks with
    each one's `vanity`, `name`, `company`, `group` and context, `about_role` or `about_post`.
@@ -126,7 +131,10 @@ the procedure. Limits 3, 5, 6, 7 and 8 apply, and limit 1 holds because you neve
 4. Never mention pay, and never attach or name a resume. `/retro` attaches one under R10's rule.
 5. Record each draft with `outreach record --vanity "<vanity>" --name "<name>" --company "<company>"
    --channel message --status drafted --lane connections`. Before you draft a pick, run `outreach check
-   --vanity <vanity>`, and skip the pick on exit 2.
+   --vanity <vanity>`. For a pick in group `accepted`, exit 2 with the status `accepted` is expected, and
+   this overrides limit 10's skip on `accepted`: draft it, unless the row already has a pending draft, and
+   then skip it. For `referral` and `recruiter` picks, skip the pick on exit 2, and skip any pick whose row
+   already has a pending draft.
 6. Report one line per pick: the vanity, the group and `drafted` or `skipped: <reason>`, then the counts
    of picks and drafted. You never send, and never type into a message box.
 

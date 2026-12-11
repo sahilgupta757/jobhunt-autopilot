@@ -1564,7 +1564,8 @@ The parameters, in full. `stated` 2026-12-10
   with `--roles`, `--posts` and `--dry-run`. With no lane flag it runs both lanes. See `### Connect-only
   mode` below.
 - `--connections` runs the `connections` lane alone, and only when `outreach lanes` prints it. It
-  combines with `--dry-run`. It drafts messages to existing connections for `/retro`, and the run sends
+  combines with `--dry-run`. `--connect-only` with `--connections` is refused: reply with the one-line
+  naming of the six arguments and do not start the run. `ours` 2026-12-11 It drafts messages to existing connections for `/retro`, and the run sends
   none of them. See O1d.
 - A bare `/outreach` runs every lane in `prospect.live_lanes`, in the order `roles`, `posts`,
   `connections`.
@@ -1785,7 +1786,7 @@ judges people as before. `ours` 2026-12-11
    `prospect.max_sends_per_run`.
 4. **Order and caps.** `outreach approve` sorts the approved bare items by `prospect.location_order`
    before it numbers them, and holds those past `prospect.connect_only_per_run` or over the invite
-   budget. `invites_per_week` is 100 and the order is the candidate's from `profile.md`. `stated`
+   budget. `invites_per_week` caps the week and the order is the candidate's from `profile.md`. `stated`
    2026-12-10 O1c sends them in the order of the `send` list in `approved.json`.
 5. **Sending.** O1c sends a bare item with `li-msg.ts send <n> --run R --press`, never through the
    messenger. See O1c step 3. In a dry run, leave out `--press`.
@@ -1894,7 +1895,7 @@ send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
    ```text
    Agent(subagent_type: "post-reader", model: "sonnet", description: "Draft messages to existing connections",
          prompt: "Mode: connections. No browser. Run folder: my-sessions/<run>. Profile folder: <P>.
-                  outreach connections output: <verbatim>. Follow R14 step O1d of process/instructions.md.")
+                  outreach connections output: <verbatim>. Rules: Never enter credentials. Never claim work the portfolio caveats. Put no pay figure anywhere. Write or name no resume (one resume per application). A hook or classifier denial is an answer: never repeat the call or reach the same end another way, and report its exact text. Follow R5's register. Follow R14 step O1d of process/instructions.md.")
    ```
 
 3. For each pick it writes `R/.stage/outreach/conn-<vanity>.md`. The front-matter is `lane: connections`,
@@ -1902,7 +1903,10 @@ send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
    `recruiter`) and `about_role: <id>` or `about_post: <url>`. The body follows `### Reply rules for
    prospect drafts` and R5. `## Claims` come from `work-portfolio.md` with its caveats. The draft has no
    pay, and no resume.
-4. It records each draft with `outreach record --vanity "<vanity>" --name "<name>" --company "<company>"
+4. Before each pick it runs `outreach check --vanity <vanity>`. A pick in group `accepted` exits 2 with
+   the status `accepted`, which is expected, so it drafts that pick, except when the row already has a
+   pending draft. For the other groups it skips the pick on exit 2, and it skips any pick whose row has a
+   pending draft. `ours` 2026-12-11 It records each draft with `outreach record --vanity "<vanity>" --name "<name>" --company "<company>"
    --channel message --status drafted --lane connections`. For a person who has accepted, the row keeps
    channel `connect` and takes the draft as its pending follow-up.
 5. When the reader returns, log `outreach log "connections: <n> picks, <n> drafted"`. The drafts stay at

@@ -72,4 +72,4 @@ and nothing about the inbox.
 
 ## Arguments
 
-`status`, `--dry-run`, `--roles`, `--posts`, `--connect-only` and `--connections` are the arguments. A bare `/outreach` runs every live lane, `roles` first. Any other argument gets a one-line reply naming the six, and the run does not start. `stated` 2026-11-10, the two new ones `stated` 2026-12-10
+`status`, `--dry-run`, `--roles`, `--posts`, `--connect-only` and `--connections` are the arguments. A bare `/outreach` runs every live lane, `roles` first. Any other argument gets a one-line reply naming the six, and the run does not start. `--connect-only` together with `--connections` gets the same reply. `stated` 2026-11-10, the two new ones `stated` 2026-12-10
