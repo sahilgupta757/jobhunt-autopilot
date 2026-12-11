@@ -26,6 +26,7 @@
 //     outreach queries                    the post search URLs, pass first before pass all
 //     outreach lanes                      the live /outreach lanes from prospect.live_lanes, in run order
 //     outreach roles                      the applied or held roles the roles lane has not worked yet; reads only
+//     outreach pending-connects           connect rows still sent, as <vanity> <last_date>, oldest first
 //     outreach budget                     invitations and InMails left, and requests due for withdrawal
 //     outreach tags                       unknown tags across every outreach run, with post counts
 //     outreach open [--kind retro|profile]   start a run folder and print its path; no kind is an outreach run
@@ -1136,6 +1137,7 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
     usage: 'usage: engine.ts --session R outreach limit [-h] --reason REASON\n', opts: ['--reason'],
     text: 'Log that LinkedIn refused an invitation for the weekly limit: invite_limit in the front-matter of R, an outreach or retro run, and a line under ## Log. outreach budget then shows the time for 7 days.',
   },
+  'pending-connects': { usage: 'usage: engine.ts outreach pending-connects [-h]\n', opts: [], text: 'List each connect row still at status sent as "<vanity> <last_date>", oldest first, or none. A row with no vanity is left out. The acceptance check in li-msg.ts accepted reads this list. Reads only.' },
   cooldown: { usage: 'usage: engine.ts outreach cooldown [-h]\n', opts: [], text: 'Print clear, or until <iso> and exit 2 while the cooldown after the newest security stop in an outreach, retro, profile or hunt run is running.' },
   'recent-sent': { usage: 'usage: engine.ts outreach recent-sent [-h]\n', opts: [], text: 'Print the sent or accepted rows that have a thread id and a last_date inside outreach.recheck_sent_days. The inbox read re-opens these threads to find replies.' },
   replied: {
@@ -1326,6 +1328,13 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     out(`invite limit       ${inviteLimitAt() ?? 'none'}\n`)
     if (!b.due.length) out('withdraw due       none\n')
     for (const r of b.due) out(`withdraw due       ${r['vanity'] || '-'} ${r['post_url'] || '-'} ${r['last_date']}\n`)
+    return 0
+  }
+  if (cmd === 'pending-connects') {
+    const rows = load().filter((r) => r['channel'] === 'connect' && r['status'] === 'sent' && normaliseVanity(r['vanity']))
+      .sort((a, b) => (a['last_date'] ?? '').localeCompare(b['last_date'] ?? ''))
+    if (!rows.length) out('none\n')
+    for (const r of rows) out(`${normaliseVanity(r['vanity'])} ${r['last_date']}\n`)
     return 0
   }
   if (cmd === 'tags') {

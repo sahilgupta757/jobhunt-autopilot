@@ -278,6 +278,10 @@ Do this before any search. The rows come from `outreach budget`, which lists eac
 4. A due row with no entry in the list is not pending. Open `https://www.linkedin.com/in/<vanity>/` and read the degree badge. A 1st badge means the invitation was accepted, so record `--status accepted`. Any other badge means LinkedIn dropped it, so leave the row alone and report `NOT FOUND: <vanity>`.
 5. Never click Accept or Ignore on a received invitation, and never open the Received tab.
 
+### Checking acceptances
+
+Every `/outreach` run does this before it withdraws anything. `node process/tools/li-msg.ts accepted --run <run folder>` reads the candidate's Connections page, `https://www.linkedin.com/mynetwork/invite-connect/connections/`, which lists connections newest first with "Connected on <Month> <d>, <yyyy>" on each card. It takes the pending list from `outreach pending-connects`, which prints `<vanity> <last_date>` for each connect row still `sent`, oldest first. It scrolls the `<main>` element for up to 10 rounds, and stops early when a round adds no new `/in/` link or a card's Connected date is a calendar day before the oldest pending `last_date`. Each card whose vanity is pending is recorded `accepted` through `outreach record`. It prints `LM-RESULT accepted <n>`, and nothing is clicked except the scroll. With nothing pending it loads no page. A security wall exits 4 after `outreach stop`, a signed-out page exits 5, and a running cooldown exits 4 without a page load. This is a cheap pre-check only: the withdraw pass below still reads the profile badge before it records `accepted` for a row missing from the Sent list, so a card the page missed is still caught. `ours` 2026-12-11
+
 ## People search
 
 This section serves the post-reader in roles mode. R14 step O1a and `### Finding the person for a role` in `process/instructions.md` decide whom to write to. The browser rules, the stop rules and `### Sanitising tool output` apply as they do for post search. Nothing here sends a message or an invitation. The mechanics are unrun and carry `ours` 2026-11-10. The first live run confirms each one and reports a `QUIRK:` line for each one that differs.

@@ -659,12 +659,98 @@ async function inbox(R: string): Promise<number> {
   return code
 }
 
+// The acceptance check: the Connections page lists the candidate's connections newest first, each card with its /in/ link and
+// "Connected on <Month> <d>, <yyyy>". Every pending connect row whose vanity shows there is recorded accepted. It clicks nothing but
+// a scroll of <main>, which is the scroll container. artefact 2026-12-11
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december']
+const CONNECTED_RE = /Connected on ([A-Za-z]+) (\d{1,2}), (\d{4})/u
+const ymd = (m: string, d: string, y: string): string | null => {
+  const i = MONTHS.indexOf(m.toLowerCase())
+  return i < 0 ? null : `${y}-${String(i + 1).padStart(2, '0')}-${d.padStart(2, '0')}`
+}
+const vanityOf = (href: string): string => {
+  const m = /\/in\/([^/?#]+)/u.exec(href)
+  if (!m) return ''
+  let v = m[1]
+  try { v = decodeURIComponent(v) } catch { /* keep as written */ }
+  return v.toLowerCase().replace(/^\/+|\/+$/gu, '')
+}
+
+async function accepted(R: string): Promise<number> {
+  if (!R) { console.error('usage: li-msg.ts accepted --run <run folder>'); return 2 }
+  const out = (s: string) => console.log(s)
+  if (!linkedinClear()) { out('LM-RESULT fallback security cooldown is running'); return 4 }
+  const pend = engine('outreach', 'pending-connects')
+  if (pend.code !== 0) { out('LM-RESULT fallback pending-connects failed: ' + first(pend.out)); return 3 }
+  const pending = new Map<string, string>()
+  for (const l of pend.out.split('\n')) { const m = /^(\S+) (\d{4}-\d{2}-\d{2})$/u.exec(l.trim()); if (m) pending.set(m[1], m[2]) }
+  if (!pending.size) { out('LM-RESULT accepted 0 nothing pending'); return 0 }
+  const oldest = [...pending.values()].sort()[0]
+  if (profileBusy()) { out('LM-RESULT fallback profile in use'); return 3 }
+  let ctx: Awaited<ReturnType<typeof launch>>
+  try { ctx = await launch(true) } catch (e) { out(`LM-RESULT fallback ${profileBusy() ? 'profile in use' : 'launch failed: ' + first((e as Error).message)}`); return 3 }
+  let closing = false
+  const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), sleep(15_000)]) }
+  const overall = setTimeout(async () => { await Promise.race([close(), sleep(20_000)]); out('LM-RESULT fallback timeout'); process.exit(3) }, 300_000)
+  let code = 0, line = ''
+  try {
+    const page = ctx.pages()[0] ?? (await ctx.newPage())
+    await page.goto(`${BASE}/mynetwork/invite-connect/connections/`, { waitUntil: 'domcontentloaded' })
+    await checkWall(page)
+    await page.locator('a[href*="/in/"]').first().waitFor({ timeout: 25_000 }).catch(() => {})
+    const seen = new Set<string>(), hits = new Set<string>()
+    let cards = 0
+    for (let round = 0; round <= 10; round++) {
+      await checkWall(page)
+      const read = await page.evaluate(() => {
+        const res: { href: string; text: string }[] = [], done = new Set<string>()
+        for (const a of Array.from(document.querySelectorAll('a[href*="/in/"]'))) {
+          const href = (a as HTMLAnchorElement).getAttribute('href') ?? ''
+          let el: Element | null = a
+          for (let i = 0; i < 8 && el && !/Connected on/.test(el.textContent ?? ''); i++) el = el.parentElement
+          if (!el || done.has(href)) continue
+          done.add(href); res.push({ href, text: el.textContent ?? '' })
+        }
+        return res
+      })
+      let fresh = 0, stop = false
+      for (const c of read) {
+        const v = vanityOf(c.href)
+        if (!v || seen.has(v)) continue
+        seen.add(v); fresh++; cards++
+        const m = CONNECTED_RE.exec(c.text)
+        const day = m ? ymd(m[1], m[2], m[3]) : null
+        if (day && day < oldest) { stop = true; break }
+        if (pending.has(v)) hits.add(v)
+      }
+      if (stop || !fresh || round === 10) break
+      await page.locator('main').first().evaluate((el) => { el.scrollTop = el.scrollHeight })
+      await sleep(between(3500, 5000))
+    }
+    let n = 0
+    for (const v of hits) {
+      const r = engine('--session', R, 'outreach', 'record', '--vanity', v, '--status', 'accepted', '--notes', 'accepted (connections page)')
+      if (r.code === 0) n++; else console.error(`record failed (exit ${r.code}): ${first(r.out)}`)
+    }
+    line = `LM-RESULT accepted ${n} (${pending.size} pending, scanned ${cards} cards)`
+  } catch (e) {
+    const s = e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message))
+    if (s.kind === 'security') {
+      const r = engine('--session', R, 'outreach', 'stop', '--reason', s.message); if (r.code !== 0) console.error('outreach stop failed: ' + first(r.out))
+      line = 'LM-RESULT security ' + s.message; code = 4
+    } else { line = `LM-RESULT fallback ${s.message}`; code = s.kind === 'signedout' ? 5 : 3 }
+  } finally { clearTimeout(overall); await close() }
+  out(line)
+  return code
+}
+
 async function main(argv: string[]): Promise<number> {
   const [cmd, arg] = argv
   const val = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] ?? '' : '')
   if (cmd === 'send' && arg && !arg.startsWith('--')) return send(arg, val('--run'), argv.includes('--press'))
   if (cmd === 'inbox') return inbox(val('--run'))
-  console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder>\n' +
+  if (cmd === 'accepted') return accepted(val('--run'))
+  console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder> | accepted --run <run folder>\n' +
     'exit 0 any LM-RESULT or LM-INBOX line, 2 usage, 3 timeout, 4 security stop, 5 signed out (run node process/tools/ea-apply.ts login), ' +
     '6 LM-RESULT limit: LinkedIn showed its invitation limit, so send no more invitations this run')
   return 2
