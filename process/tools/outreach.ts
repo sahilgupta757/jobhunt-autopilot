@@ -37,12 +37,13 @@
 //     outreach unsent                     approved items the contacted ledger does not show as sent (needs --session)
 //     outreach list                       number the drafts for approval            (needs --session)
 //     outreach approve --body-file F      read an approval reply                    (needs --session)
+//     outreach pickup                     copy the connections lane's drafts into a retro run (needs --session, retro only)
 //     outreach log <text>                 one line under ## Log                     (needs --session)
 //     outreach tag --tag T --post P       note an unknown tag on a kept post        (needs --session)
 //     outreach jobs                       ingest the run's .stage/jobs.json as sweep rows, each under its own source (needs --session)
 //     outreach close                      count the run and close it                (needs --session)
 // --session names an outreach, retro, profile or hunt run folder (a hunt is named only for `stop`).
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import * as C from '../constants.ts'
 import { readDicts, writeDicts, type CsvRow } from '../lib/csv.ts'
@@ -1061,6 +1062,37 @@ export function unsentOf(run: string): Sent[] {
   })
 }
 
+// Copy the connections lane's drafts into a retro run's stage folder, oldest last_date first, up to prospect.connections_per_retro.
+// A row counts when it stands at drafted, or is a sent or accepted row with a drafted follow-up pending, and its lane is connections.
+// The draft is <row.session>/.stage/outreach/conn-<vanity>.md. A draft already in the run counts against the cap and is not copied again.
+// A row with no vanity, no session or no draft file is printed MISSING and skipped. Returns the printed text.
+export function pickupRun(run: string): string {
+  const cap = prospectInputs().connections_per_retro
+  const dir = stageDir(run)
+  mkdirSync(dir, { recursive: true })
+  const here = new Set(readdirSync(dir))
+  const rows = load().filter((r) => stateOf(r) === 'drafted' && laneOf(r) === 'connections')
+    .sort((a, b) => (a['last_date'] ?? '').localeCompare(b['last_date'] ?? ''))
+  let picked = 0
+  let wait = 0
+  let missing = ''
+  for (const r of rows) {
+    const vanity = normaliseVanity(r['vanity'])
+    const file = `conn-${vanity}.md`
+    if (vanity && here.has(file)) { if (picked < cap) picked++; else wait++; continue }
+    const from = vanity && r['session'] ? join(C.SESSIONS, r['session'], C.STAGE_DIR, C.OUTREACH_STAGE) : ''
+    // the file is named by the vanity as the reader wrote it, so a case difference still finds it
+    const src = from && existsSync(from) ? readdirSync(from).find((f) => f.toLowerCase() === file) : undefined
+    if (!src) { missing += `MISSING ${vanity || '-'} ${from ? display(join(from, file)) : '-'}\n`; continue }
+    if (picked >= cap) { wait++; continue }
+    copyFileSync(join(from, src), join(dir, file))
+    here.add(file)
+    picked++
+  }
+  editNotes(run, {}, 'Log', [`- ${logStamp()}  pickup: ${picked} connections drafts, ${wait} wait`])
+  return `pickup: ${picked} connections drafts, ${wait} wait\n${missing}`
+}
+
 // ------------------------------------------------------------------ tags and jobs from kept posts
 
 interface TagSeen { tag: string; post_url: string }
@@ -1151,6 +1183,10 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
     usage: 'usage: engine.ts --session S outreach approve [-h] --body-file BODY_FILE\n', opts: ['--body-file'],
     text: 'Log the approval reply verbatim, then write approved.json and the final texts for the chosen items. /retro calls it for inbox replies and /outreach for prospect drafts. Later calls add items; one already approved or sent is refused. At most prospect.max_sends_per_run prospect items are approved in a run, and a prospect item whose person is declined, skipped or withdrawn is held. BODY_FILE may be - for stdin.',
   },
+  pickup: {
+    usage: 'usage: engine.ts --session S outreach pickup [-h]\n', opts: [],
+    text: 'In a retro run S only: copy each connections draft whose row stands at drafted, or has a drafted follow-up pending, from <row session>/.stage/outreach/conn-<vanity>.md into S/.stage/outreach/, oldest last_date first, up to prospect.connections_per_retro. A draft already in S counts and is not copied again. Prints "pickup: <n> connections drafts, <m> wait", then "MISSING <vanity> <path>" for each draft file not found, which is skipped.',
+  },
   log: { usage: 'usage: engine.ts --session S outreach log [-h] text [text ...]\n', opts: [], text: 'Add one timestamped line under ## Log.' },
   tag: {
     usage: 'usage: engine.ts --session S outreach tag [-h] --tag TAG --post POST\n', opts: ['--tag', '--post'],
@@ -1169,7 +1205,7 @@ The contacted ledger and the /outreach, /retro and /profile run folders. process
 
 contacted.csv keys a row by thread_id, then post_url, then vanity, then name|company, then role_id on a row that names no person. check exits 2 when the row is
 at status sent or accepted, whatever its pending follow-up. record upserts one row; a sent row never moves back, except a
-connect row to accepted or withdrawn, and those two never change. stop, unsent, list, approve, log, tag, jobs and close need the global --session flag
+connect row to accepted or withdrawn, and those two never change. stop, unsent, list, approve, pickup, log, tag, jobs and close need the global --session flag
 naming an outreach, retro or profile run folder, or a hunt for stop.
 
 positional arguments:
@@ -1431,6 +1467,11 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     const left = unsentOf(run)
     if (!left.length) { out('no unsent items\n'); return 0 }
     out(`unsent    ${left.map((x) => x.n).join(',')}\n${left.map(sendLine).join('')}`)
+    return 0
+  }
+  if (cmd === 'pickup') {
+    if (kindOf(run) !== C.RETRO_SUFFIX) return fail('pickup runs only in a retro run, because only /retro sends the connections drafts')
+    out(pickupRun(run))
     return 0
   }
   if (cmd === 'list') { out(listRun(run)); return 0 }

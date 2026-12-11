@@ -117,6 +117,13 @@ first message`, `### Sending an InMail` and `### Sending a connection request` i
 7. Never click Send without a note on a noted item, and never click Accept, Ignore or Withdraw. Withdrawing belongs to the
    post-reader.
 
+A connections item has `lane: connections`, a `vanity` and no thread, post or role. It is a first message to an existing
+connection, and only `/retro` dispatches you for one, after `li-msg.ts send` returned `fallback` for it. Send it by `### Sending a
+first message` only when the run's `## Log` holds the logged `approval:` line and the profile shows `· 1st`, and otherwise report
+`NOT SENT: <reason>`. Run `outreach check --vanity <vanity>`: skip it as `already sent` on exit 2 with `follow-up none`, and send on
+exit 0 or on exit 2 with `follow-up pending drafted`. Record it with `outreach record --vanity "<vanity>" --name "<name>" --company
+"<company>" --thread <id> --status sent --lane connections --notes "first message sent"`. `ours` 2026-12-11
+
 ## Dry run
 
 When the brief says `dry run: yes`, fill the message and stop before the final Send, Connect or attach click. Report each item as `NOT SENT: dry run` with the text you would have sent. Never run `outreach record`, and use only the `--session` path in your brief, which is a copy of the ledger. R15 of `process/instructions.md` has the rules.

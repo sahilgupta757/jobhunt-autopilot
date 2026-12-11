@@ -1,6 +1,7 @@
 // LinkedIn messaging without the messenger and inbox-reader browser work: code sends a reply in an existing thread or a connection
 // request, with its note or, for a note: none item, without one, and reads the inbox into files. It uses the Easy Apply script's signed-in Chrome profile, headless.
-// `send` is a dry run unless --press. First messages, InMails and email items are not its job: it answers route fallback for them.
+// `send` is a dry run unless --press. It also sends a first message to an existing connection, a connections-lane item, in a retro run only.
+// Other first messages, InMails and email items are not its job: it answers route fallback for them.
 // Every selector the runner does not name is a guess. Each is marked GUESS, so a first live run that fails points at it.
 import { cpus, tmpdir } from 'node:os'
 import { existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
@@ -223,7 +224,12 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   if (old?.outcome === 'sent') { res.outcome = 'sent'; res.reason = 'an earlier call: ' + old.reason; res.pressed = old.pressed; res.confirmed = old.confirmed; res.recorded = old.recorded; return fin() }
   if (existsSync(markPath)) { res.outcome = 'stopped'; res.pressed = true; res.reason = 'already pressed once'; return fin() }
   const reply = it.channel !== 'email' && it.channel !== 'inmail' && it.channel !== 'connect' && !!it.thread_id
-  if (!reply && it.channel !== 'connect') return fb(it.channel === 'email' ? 'email item' : it.channel === 'inmail' ? 'InMail is out of scope' : 'a first message is out of scope')
+  // A first message to someone the candidate knows: only a connections item with a vanity and no thread, only in /retro, only on its logged approval.
+  const firstMsg = it.lane === 'connections' && !!it.vanity && !it.thread_id
+  if (firstMsg && it.channel !== 'message') return fb(`a connections item on channel ${it.channel || 'none'}`)
+  if (firstMsg && !basename(resolve(C.REPO, R)).endsWith(C.RETRO_SUFFIX)) return fb('a first message to a connection is sent only in a retro run')
+  if (firstMsg && it.attach) return fb('a first message to a connection carries no attachment')
+  if (!reply && !firstMsg && it.channel !== 'connect') return fb(it.channel === 'email' ? 'email item' : it.channel === 'inmail' ? 'InMail is out of scope' : 'a first message is out of scope')
   // a bare item is a connection request with no note, so its text file is empty, and decided before the empty-text check
   const bare = it.channel === 'connect' && it.note === 'none'
   const textPath = resolve(C.REPO, it.text_file)
@@ -234,6 +240,7 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   if (!bare && !text.trim()) return fb('text file is empty')
   if (text.length > TEXT_MAX) return fb(`text is ${text.length} characters, over the ${TEXT_MAX} that can be typed at a human pace`)
   if (pressIt && reply && !approvalLogged(R)) return fb('no logged approval in the run, so a reply is not pressed')
+  if (pressIt && firstMsg && !approvalLogged(R)) return fb('no logged approval in the run, so a first message is not pressed')
   if (!linkedinClear()) { res.outcome = 'security'; res.reason = 'LinkedIn security cooldown is running'; exit = 4; return fin() }
   if (profileBusy()) return fb('profile in use')
   const attach = it.attach ? resolve(C.REPO, it.attach) : ''
@@ -243,26 +250,32 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   // outreach check, as the messenger's limit 5 and the prospect rules say
   const checkArgs = reply ? ['--thread', it.thread_id] : it.post_url ? ['--post', it.post_url] : ['--vanity', it.vanity]
   const chk = engine('--session', R, 'outreach', 'check', ...checkArgs)
-  if (chk.code === 2 && (!reply || (new RegExp(`session ${basename(R)}\\b`).test(chk.out) && /follow-up none/.test(chk.out)))) { res.outcome = 'sent'; res.reason = 'already sent'; res.confirmed = true; res.recorded = true; return fin() }
+  // An accepted connection with a drafted first message exits 2 with a drafted follow-up pending, and that one is still to send.
+  if (chk.code === 2 && (firstMsg ? /follow-up none/.test(chk.out) : (!reply || (new RegExp(`session ${basename(R)}\\b`).test(chk.out) && /follow-up none/.test(chk.out))))) { res.outcome = 'sent'; res.reason = 'already sent'; res.confirmed = true; res.recorded = true; return fin() }
+  if (chk.code === 2 && firstMsg && !/follow-up pending drafted/.test(chk.out)) return fb('the contacted row has no drafted first message: ' + first(chk.out))
   if (chk.code !== 0 && chk.code !== 2) return fb('outreach check exited ' + chk.code + ': ' + first(chk.out))
   if (!reply && !it.vanity) return fb('the connect item has no vanity')
-  const max = bare ? 0 : Number(/note_max_chars\s+(\d+)/u.exec(engine('outreach', 'prospect-inputs').out)?.[1] ?? 300)
-  if (!reply && !bare && text.length > max) return fb(`note is ${text.length} characters, over prospect.note_max_chars ${max}`)
+  const max = bare || firstMsg ? 0 : Number(/note_max_chars\s+(\d+)/u.exec(engine('outreach', 'prospect-inputs').out)?.[1] ?? 300)
+  if (!reply && !firstMsg && !bare && text.length > max) return fb(`note is ${text.length} characters, over prospect.note_max_chars ${max}`)
 
   try { ctx = await launch(true) } catch (e) { return fb(profileBusy() ? 'profile in use' : 'launch failed: ' + first((e as Error).message)) }
   let page: Page | undefined
   try {
     page = ctx.pages()[0] ?? (await ctx.newPage())
     if (reply) await sendReply(page, it, text, attach, pressIt, res, mark)
+    else if (firstMsg) await sendFirst(page, it, text, pressIt, res, mark)
     else await sendConnect(page, it, text, max, bare, pressIt, res, mark)
     if (!pressIt) { res.outcome = 'dry'; res.reason = res.reason || `would send ${text.length} characters${attach ? ' with ' + basename(attach) : ''}` }
     else {
       res.outcome = 'sent'
       const rec = reply
         ? engine('--session', R, 'outreach', 'record', '--thread', it.thread_id, '--vanity', it.vanity, '--name', it.name, '--company', it.company, '--status', 'sent', '--notes', 'reply sent')
+        : firstMsg
+        ? engine('--session', R, 'outreach', 'record', '--vanity', it.vanity, '--name', it.name, '--company', it.company, ...(res.thread_id ? ['--thread', res.thread_id] : []),
+                 '--status', 'sent', '--lane', 'connections', '--notes', res.thread_id ? 'first message sent' : 'first message sent; thread id not read')
         : engine('--session', R, 'outreach', 'record', ...(it.post_url ? ['--post', it.post_url] : ['--role', it.role_id ?? '']), '--vanity', it.vanity, '--name', it.name, '--company', it.company, '--channel', 'connect', '--status', 'sent', '--notes', bare ? 'invitation sent with no note' : 'invitation sent')
       res.recorded = rec.code === 0
-      res.reason = res.recorded ? (reply ? 'reply sent' : 'invitation sent') : `SENT, NOT RECORDED: ${rec.code} ${first(rec.out)}`
+      res.reason = res.recorded ? (reply ? 'reply sent' : firstMsg ? 'first message sent' : 'invitation sent') : `SENT, NOT RECORDED: ${rec.code} ${first(rec.out)}`
     }
   } catch (e) {
     wrap(e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message)))
@@ -506,6 +519,89 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
   await press(page, go)
   if (!(await limitAfter()) && !(await waitSent(15_000)) && !(await limitAfter())) throw new Stop('neither "Invitation sent" nor Pending appeared')
   res.confirmed = true
+}
+
+// The visible dialog with a message box that names the person, waited for up to 15 seconds. The name comes from its
+// "Close your conversation with <Name>" button, or else from the first line of its text. artefact 2026-12-11 for the dialog and the button.
+async function messageDialog(page: Page, name: string): Promise<Locator | null> {
+  const all = page.getByRole('dialog').filter({ visible: true }).filter({ has: page.getByRole('textbox') })
+  for (const end = Date.now() + 15_000; Date.now() < end; await sleep(500)) {
+    for (let i = 0, n = await all.count().catch(() => 0); i < n; i++) {
+      const d = all.nth(i)
+      const label = ((await d.locator('button[aria-label^="Close your conversation with" i]').first().getAttribute('aria-label', { timeout: 1000 }).catch(() => '')) ?? '').trim()
+      const who = /^close your conversation with (.+)$/iu.exec(label)?.[1] ?? first((await d.innerText({ timeout: 3000 }).catch(() => '')).trim())
+      if (who && nameMatches(who, name)) return d
+    }
+  }
+  return null
+}
+
+// A first message to an existing 1st-degree connection, from the profile's Message dialog: a connections item in a retro run, which the
+// candidate approved. Without pressIt the profile is only read, and Message, the box and Send are never touched. With pressIt the marker goes
+// down before the Message click, so every ending after it is sent or stopped, never fallback. The path stays /in/<vanity>/ while the
+// dialog is open, so the thread id comes from a thread link in the dialog when the URL has none. artefact 2026-12-11
+async function sendFirst(page: Page, it: Sent, text: string, pressIt: boolean, res: Result, mark: () => void) {
+  await page.goto(`${BASE}/in/${encodeURIComponent(it.vanity)}/`, { waitUntil: 'domcontentloaded' })
+  await checkWall(page)
+  await page.waitForFunction(() => / \| LinkedIn\s*$/u.test(document.title), undefined, { timeout: 25_000 }).catch(() => {})
+  await page.locator(`main ${MORE_SEL}:visible, main ${MESSAGE_SEL}:visible, main ${CONNECT_SEL}:visible`).first().waitFor({ timeout: 15_000 }).catch(() => {})
+  await sleep(between(1500, 3000))
+  await checkWall(page)
+  const { name, tried } = await profileName(page)
+  if (!name) { await missSample(page, res.miss_sample, 'profile name not found'); throw new Stop(`profile name not found (tried: ${tried})`) }
+  if (!nameMatches(name, it.name)) throw new Stop(`PROFILE MISMATCH: the page names ${name.replace(/\s+/gu, ' ').slice(0, 40)}`)
+  const card = page.locator('main').first()
+  const degree = /·\s*(1st|2nd|3rd\+?)/u.exec(await card.innerText({ timeout: 5000 }).catch(() => ''))?.[1] ?? 'not shown'
+  res.notes.push(`degree: ${degree}`)
+  // A connection three ways: the 1st-degree mark, no Connect or Pending for the person in either copy of the top card, and a visible Message link
+  if (degree !== '1st') throw new Stop(`not a 1st-degree connection: degree ${degree}`)
+  if (await card.locator(PENDING_SEL).count().catch(() => 0)) throw new Stop('the profile shows Pending, so the person is not a connection')
+  const conn = await connectFor(card, CONNECT_SEL, it.name)
+  if (conn.el || conn.hidden) throw new Stop('the profile shows Connect, so the person is not a connection')
+  const message = card.locator(MESSAGE_SEL).or(card.getByRole('link', { name: 'Message', exact: true })).filter({ visible: true }).first()
+  if (!(await message.count().catch(() => 0))) { await missSample(page, res.miss_sample, 'no Message link'); throw new Stop('no visible Message link') }
+  if (!pressIt) {
+    res.notes.push(`the page names ${name.replace(/\s+/gu, ' ').slice(0, 40)}`)
+    res.reason = `would message ${text.length} chars`
+    return
+  }
+
+  // From here on pressIt is set. Earlier threads reopen as overlays over the top card; these clicks close a chat overlay and send nothing.
+  for (const b of await page.locator('button[aria-label^="Close your conversation"]').all()) await b.click({ timeout: 3000 }).catch(() => {})
+  await sleep(between(1200, 3000))
+  mark() // before the Message click: from here on the result is sent or stopped, and the timer reports stopped
+  await press(page, message)
+  const dialog = await messageDialog(page, it.name)
+  if (!dialog) { await missSample(page, res.miss_sample, 'no message dialog'); throw new Stop('no message dialog naming the person opened') }
+  await checkWall(page)
+  const box = dialog.getByRole('textbox').first()
+  // a 1st-degree message is free, so any InMail line means this is not the conversation it should be
+  if (/\binmail\b/iu.test(await dialog.innerText({ timeout: 5000 }).catch(() => ''))) throw new Stop('the dialog shows an InMail line')
+  if (await boxText(box)) throw new Stop('the message box already holds a draft')
+  const key = norm(text).slice(0, 40)
+  const occurs = async () => (norm(await dialog.innerText({ timeout: 5000 }).catch(() => '')).split(key).length - 1)
+  const before = await occurs()
+  await sleep(between(3000, 6000)) // the reading pause
+  await typeHuman(page, box, text, false)
+  if (norm(await boxText(box)) !== norm(text)) { await clearBox(page, box); throw new Stop('typed text does not match the file') }
+  const sendBtn = dialog.getByRole('button', { name: /^send$/i }).first() // artefact 2026-12-11: Send, beside Open send options
+  if (!(await sendBtn.isEnabled({ timeout: 5000 }).catch(() => false))) { await clearBox(page, box); throw new Stop('Send button not found or disabled') }
+  await sleep(between(800, 2000))
+  await press(page, sendBtn)
+  // ours is the newest message: the start of the text shows once more in the dialog and the box is empty
+  for (let i = 0; i < 15 && !res.confirmed; i++) {
+    await sleep(1000)
+    if ((await occurs()) > before && !(await boxText(box))) res.confirmed = true
+  }
+  if (!res.confirmed) throw new Stop('the sent text did not show in the conversation')
+  const idOf = (href: string): string => {
+    const m = /\/messaging\/thread\/([^/?#]+)/u.exec(href)
+    try { return m ? decodeURIComponent(m[1]) : '' } catch { return '' }
+  }
+  let id = idOf(new URL(page.url()).pathname)
+  if (!id) for (const a of await dialog.locator('a[href*="/messaging/thread/"]').filter({ visible: true }).all()) { id = idOf((await a.getAttribute('href').catch(() => '')) ?? ''); if (id) break }
+  if (id) res.thread_id = id
+  else res.notes.push('thread id not read')
 }
 
 // ---- the inbox -----------------------------------------------------------------------------------------------------

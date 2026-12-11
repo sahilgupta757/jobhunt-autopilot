@@ -1303,6 +1303,31 @@ Only a script fallback sends the reader to Chrome in `linkedin` mode. `stated` 2
 prospect lane's first messages arrive here, and it drafts only when one needs an answer. A reader that
 reports a security stop has logged it with `outreach stop`, and the phase ends. `stated` 2026-11-02
 
+After the inbox replies, Phase 3 picks up the drafts of the `connections` lane: first messages to people who are already
+1st-degree connections, which `/outreach` step O1d of R14 drafted and only a /retro sitting sends. They wait while the cooldown
+runs, with the rest of the phase. `ours` 2026-12-11
+
+```bash
+node process/engine.ts --session my-sessions/<run> outreach pickup 2>&1
+node process/engine.ts --session my-sessions/<run> outreach list 2>&1
+```
+
+1. `pickup` copies at most `prospect.connections_per_retro` drafts into `R/.stage/outreach/`, oldest first, and prints
+   `pickup: <n> connections drafts, <m> wait`. The rest wait for the next sitting. A `MISSING <vanity> <path>` line is a draft
+   file that is gone: say so in one line, and the row stays `drafted`.
+2. `outreach list` numbers them beside the replies. Each goes in the batch as The reply loop shows a draft: who the person is,
+   what the message is about in one line, the final text and "Send this?".
+3. The candidate says send for each one they want sent. Log the reply verbatim with `outreach log "approval: ..."`, then run
+   `outreach approve` with the decision line only, as The reply loop step 4 says.
+4. The parent sends each approved connections item itself, one at a time, with `node process/tools/li-msg.ts send
+   <R>/.stage/outreach/send/<n>.txt --run <R> --press` as a Bash call with `run_in_background`, and starts the next only after
+   its exit notice. Read the `LM-RESULT` line as for a reply. The script refuses an item outside a retro run or without the logged
+   `approval:` line, and it messages only a 1st-degree connection. On `fallback` the messenger takes the item by `### Sending a
+   first message` in `process/runners/linkedin.md`, on the same logged approval. A `stopped` item is never sent again.
+5. A connection the candidate declines to message is recorded `node process/engine.ts --session my-sessions/<run> outreach record
+   --vanity <vanity> --status skipped --lane connections --notes "<their reason>"`, so selection never lists that person again.
+   A draft they leave for later stays `drafted` and comes back in the next sitting.
+
 ### Phase 4: suggestions
 
 These come after every blocking item. The suggestions reader read what the hunt, outreach and profile

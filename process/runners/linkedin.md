@@ -307,6 +307,7 @@ The script `process/tools/li-msg.ts` runs first for a reply in an existing threa
 Easy Apply script's own Chrome profile, and `inbox` reads the unread, drafted and recently sent threads into `R/.stage/mail/linkedin-<id>.md`.
 The agents below do the rest, and they take over any item the script returns as `fallback`. First messages and InMails are theirs always.
 Every selector in the script is a guess until a live run confirms it. `ours` 2026-11-26
+The one first message the script sends is a connections-lane item in `/retro`, as `### Sending a first message to a connection` says. `ours` 2026-12-11
 
 ### Finding unread threads
 
@@ -386,6 +387,31 @@ This serves a prospect item with `channel` `message` and no thread. The mechanic
 4. Set the box and send as `### Sending in a thread` steps 3 to 5 and 7 say, with the item's text file. Never press Enter in the box.
 5. Confirm the text appears as the newest message in the composer. Then open `https://www.linkedin.com/messaging/`, click the top conversation and read the thread id from the tab URL that `tabs_context_mcp` reports, as `### Reading a thread` step 1 says. Check that the thread header names the item's person and that the newest message is the text you sent.
 6. Record the send with `outreach record --thread <id> <item key> --vanity "<vanity>" --name "<name>" --company "<company>" --channel message --status sent`, where `<item key>` is `--post <url>` for a post item or `--role <id>` for a role item. If the thread id cannot be read, record without `--thread` and say so in the report. An unconfirmed send is never recorded.
+
+### Sending a first message to a connection
+
+This serves a `/retro` item with `lane: connections`, a `vanity` and no thread: a first message to someone who is already a 1st-degree
+connection. The candidate has seen its final text and said send, and the run's `## Log` holds the logged `approval:` line.
+`li-msg.ts send <n> --run <R> --press` sends it, and refuses it outside a retro run or without that line. `ours` 2026-12-11
+
+1. Open `https://www.linkedin.com/in/<vanity>/` and check the name in `document.title`, as `### Sending a first message` step 1 says.
+2. The person must be a connection. The main text shows `· 1st`, the top card shows a visible Message link, and neither copy of the
+   top card shows Connect or Pending for the person. Anything else is `fallback`, and nothing has been clicked.
+3. Without `--press` the script stops here and returns `LM-RESULT dry <n> would message <chars> chars`. It never clicks Message, never
+   types and never clicks Send.
+4. With `--press` the script writes the `send/<n>.pressed` marker, then clicks Message. A `role=dialog` opens over the profile and the
+   path stays `/in/<vanity>/`. The dialog's `Close your conversation with <Name>` button, or its first line, must name the person.
+   The box is the dialog's textbox in a shadow root, which only Playwright locators reach. A dialog with an InMail line or a box that
+   already holds a draft stops the item.
+5. It types the text at a human pace, checks the box holds the whole text, clicks the dialog's `Send` and confirms the start of the text
+   shows once more in the dialog with the box empty. Unconfirmed after the click is `stopped`, with a `blocked` finding, because the
+   message may have gone.
+6. It reads the thread id from the URL when it holds `/messaging/thread/<id>/`, else from a visible thread link in the dialog. It
+   records `outreach record --vanity <vanity> --name <name> --company <company> --thread <id> --status sent --lane connections --notes
+   "first message sent"`. With no thread id it records without `--thread` and notes `thread id not read`, and the next inbox read
+   finds the thread.
+
+The dialog and its controls come from the 2026-12-11 quirk lines. No live send has confirmed steps 4 to 6. `ours` 2026-12-11
 
 ### Sending an InMail
 
