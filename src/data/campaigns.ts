@@ -8,7 +8,7 @@ import type { Contact } from './outreach.ts'
 
 export type { OpenRun, Run }
 export type RunsData = { runs: Run[]; open: OpenRun | null; cooldownUntil: string | null }
-export type CampaignKey = 'full' | 'naukri' | 'hirist' | 'remote_boards' | 'linkedin-ea' | 'linkedin-ex' | 'roles' | 'posts'
+export type CampaignKey = 'full' | 'naukri' | 'hirist' | 'remote_boards' | 'linkedin-ea' | 'linkedin-ex' | 'roles' | 'posts' | 'connections'
 
 export interface Campaign {
   key: CampaignKey
@@ -30,13 +30,14 @@ export const CAMPAIGNS: readonly Campaign[] = [
   { key: 'linkedin-ex', title: 'LinkedIn external', blurb: 'Roles that apply on the company form', lanes: 'LinkedIn external', command: '/hunt --linkedin-ex', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: true, people: false },
   { key: 'roles', title: 'Role contacts', blurb: 'One person at each applied or held role above the bar', lanes: 'LinkedIn people at applied and held roles', command: '/outreach --roles', caps: ['roles_match_min', 'roles_per_run', 'people_searches_per_run', 'invites_per_day', 'invites_per_week', 'max_pending_invites', 'inmail_per_month'], linkedin: true, people: true },
   { key: 'posts', title: 'Hiring posts', blurb: 'Outreach, within the prospect caps', lanes: 'LinkedIn hiring posts', command: '/outreach --posts', caps: ['invites_per_day', 'invites_per_week', 'max_pending_invites', 'inmail_per_month', 'withdraw_after_days'], linkedin: true, people: true },
+  { key: 'connections', title: 'Connections', blurb: 'Messages to people already in your network, sent from /retro.', lanes: 'Messages to existing connections', command: '/outreach --connections', caps: ['connections_per_run', 'connections_per_week'], linkedin: true, people: true },
 ]
 
 // A run belongs to the campaign its kind and lanes name. A hunt that swept two or more lanes is the Full hunt, and one that swept a
 // single lane is that lane's campaign. A hunt that swept none worked single held roles for /retro or the dashboard, and an
-// outreach run that worked neither `roles` nor `posts` only answered the inbox. Neither belongs to a campaign.
+// outreach run that worked none of `roles`, `posts` and `connections` only answered the inbox. Neither belongs to a campaign.
 function campaignOf(r: Run): CampaignKey | null {
-  if (r.kind === 'outreach') return r.lanes[0] === 'roles' || r.lanes[0] === 'posts' ? r.lanes[0] : null
+  if (r.kind === 'outreach') return r.lanes[0] === 'roles' || r.lanes[0] === 'posts' || r.lanes[0] === 'connections' ? r.lanes[0] : null
   if (r.lanes.length >= 2) return 'full'
   const only = r.lanes[0]
   return only === 'naukri' || only === 'hirist' || only === 'remote_boards' || only === 'linkedin-ea' || only === 'linkedin-ex' ? only : null
