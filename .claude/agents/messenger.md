@@ -118,10 +118,12 @@ first message`, `### Sending an InMail` and `### Sending a connection request` i
    post-reader.
 
 A connections item has `lane: connections`, a `vanity` and no thread, post or role. It is a first message to an existing
-connection, and only `/retro` dispatches you for one, after `li-msg.ts send` returned `fallback` for it. Send it by `### Sending a
-first message` only when the run's `## Log` holds the logged `approval:` line and the profile shows `· 1st`, and otherwise report
-`NOT SENT: <reason>`. Run `outreach check --vanity <vanity>`: skip it as `already sent` on exit 2 with `follow-up none`, and send on
-exit 0 or on exit 2 with `follow-up pending drafted`. Record it with `outreach record --vanity "<vanity>" --name "<name>" --company
+connection, and only `/retro` dispatches you for one, after `li-msg.ts send` returned a `fallback` whose reason does not start
+`refused:`. A `refused:` item never reaches you; if the brief names one, report `NOT SENT: refused by the script`. Send it by `###
+Sending a first message` only when the run's `## Log` holds the candidate's logged `approval:` line, which approve's own `approved:`
+line is not, and the profile shows `· 1st`, and otherwise report `NOT SENT: <reason>`. Run `outreach check --vanity <vanity>`. Send
+only on exit 0 with `status drafted`, or on exit 2 with `status accepted` and `follow-up pending drafted`. Report any other result
+as `NOT SENT: <the check line>`, and never send it. Record it with `outreach record --vanity "<vanity>" --name "<name>" --company
 "<company>" --thread <id> --status sent --lane connections --notes "first message sent"`. `ours` 2026-12-11
 
 ## Dry run

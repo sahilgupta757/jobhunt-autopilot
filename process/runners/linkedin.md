@@ -396,16 +396,18 @@ connection. The candidate has seen its final text and said send, and the run's `
 
 1. Open `https://www.linkedin.com/in/<vanity>/` and check the name in `document.title`, as `### Sending a first message` step 1 says.
 2. The person must be a connection. The main text shows `· 1st`, the top card shows a visible Message link, and neither copy of the
-   top card shows Connect or Pending for the person. Anything else is `fallback`, and nothing has been clicked.
+   top card shows Connect or Pending for the person. Anything else is `fallback`, and nothing has been clicked. A name that differs,
+   or a person who is not a 1st-degree connection, gives a reason that starts `refused:`, which ends the item.
 3. Without `--press` the script stops here and returns `LM-RESULT dry <n> would message <chars> chars`. It never clicks Message, never
    types and never clicks Send.
-4. With `--press` the script writes the `send/<n>.pressed` marker, then clicks Message. A `role=dialog` opens over the profile and the
-   path stays `/in/<vanity>/`. The dialog's `Close your conversation with <Name>` button, or its first line, must name the person.
-   The box is the dialog's textbox in a shadow root, which only Playwright locators reach. A dialog with an InMail line or a box that
-   already holds a draft stops the item.
-5. It types the text at a human pace, checks the box holds the whole text, clicks the dialog's `Send` and confirms the start of the text
-   shows once more in the dialog with the box empty. Unconfirmed after the click is `stopped`, with a `blocked` finding, because the
-   message may have gone.
+4. With `--press` the script clicks Message, which sends nothing. A `role=dialog` opens over the profile and the path stays
+   `/in/<vanity>/`. The dialog's `Close your conversation with <Name>` button, or its first line, must name the person. The box is the
+   dialog's textbox in a shadow root, which only Playwright locators reach. A dialog that does not open, an InMail line or a box that
+   already holds a draft is `fallback`.
+5. It types the text at a human pace and checks the box holds the whole text. A mismatch, or a Send that is missing or disabled,
+   clears the box and is `fallback`. Then it writes the `send/<n>.pressed` marker, clicks the dialog's `Send` and confirms the start of
+   the text shows once more in the dialog with the box empty. Unconfirmed after the click is `stopped`, with a `blocked` finding,
+   because the message may have gone.
 6. It reads the thread id from the URL when it holds `/messaging/thread/<id>/`, else from a visible thread link in the dialog. It
    records `outreach record --vanity <vanity> --name <name> --company <company> --thread <id> --status sent --lane connections --notes
    "first message sent"`. With no thread id it records without `--thread` and notes `thread id not read`, and the next inbox read

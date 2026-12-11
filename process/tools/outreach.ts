@@ -995,7 +995,8 @@ export function approveRun(run: string, reply: string): string {
   send.sort((x, y) => x.rank - y.rank || x.n - y.n)   // best location first; earlier entries keep their place
   writeAtomic(join(dir, APPROVED_JSON), JSON.stringify({ session: basename(run), send: [...prior, ...send], held, answers }, null, 2) + '\n')
   const nums = (xs: { n: number }[]): string => xs.map((x) => x.n).join(',') || '-'
-  editNotes(run, {}, 'Log', [`- ${logStamp()}  approval: send ${nums(send)}, held ${nums(held)}`])
+  // `approved:`, never `approval:`: li-msg.ts presses a reply or a first message only on a logged `approval:` line, which is the candidate's word.
+  editNotes(run, {}, 'Log', [`- ${logStamp()}  approved: send ${nums(send)}, held ${nums(held)}`])
   let out = `send      ${nums(send)}\n`
   for (const s of send) out += sendLine(s)
   out += `held      ${nums(held)}\n`
@@ -1063,7 +1064,8 @@ export function unsentOf(run: string): Sent[] {
 }
 
 // Copy the connections lane's drafts into a retro run's stage folder, oldest last_date first, up to prospect.connections_per_retro.
-// A row counts when it stands at drafted, or is a sent or accepted row with a drafted follow-up pending, and its lane is connections.
+// A row counts when its lane is connections and it stands at drafted, or is an accepted row with a drafted first message pending.
+// A sent row with a drafted follow-up is a reply to a thread, never a first message, so it is left out.
 // The draft is <row.session>/.stage/outreach/conn-<vanity>.md. A draft already in the run counts against the cap and is not copied again.
 // A row with no vanity, no session or no draft file is printed MISSING and skipped. Returns the printed text.
 export function pickupRun(run: string): string {
@@ -1071,7 +1073,7 @@ export function pickupRun(run: string): string {
   const dir = stageDir(run)
   mkdirSync(dir, { recursive: true })
   const here = new Set(readdirSync(dir))
-  const rows = load().filter((r) => stateOf(r) === 'drafted' && laneOf(r) === 'connections')
+  const rows = load().filter((r) => laneOf(r) === 'connections' && (r['status'] === 'drafted' || (r['status'] === 'accepted' && r['pending'] === 'drafted')))
     .sort((a, b) => (a['last_date'] ?? '').localeCompare(b['last_date'] ?? ''))
   let picked = 0
   let wait = 0
@@ -1080,10 +1082,12 @@ export function pickupRun(run: string): string {
     const vanity = normaliseVanity(r['vanity'])
     const file = `conn-${vanity}.md`
     if (vanity && here.has(file)) { if (picked < cap) picked++; else wait++; continue }
-    const from = vanity && r['session'] ? join(C.SESSIONS, r['session'], C.STAGE_DIR, C.OUTREACH_STAGE) : ''
+    // a session is a run folder's name, so anything else (a path, a dot) is refused and printed MISSING
+    const session = r['session'] ?? ''
+    const from = vanity && /^[A-Za-z0-9][A-Za-z0-9-]*$/u.test(session) ? join(C.SESSIONS, session, C.STAGE_DIR, C.OUTREACH_STAGE) : ''
     // the file is named by the vanity as the reader wrote it, so a case difference still finds it
     const src = from && existsSync(from) ? readdirSync(from).find((f) => f.toLowerCase() === file) : undefined
-    if (!src) { missing += `MISSING ${vanity || '-'} ${from ? display(join(from, file)) : '-'}\n`; continue }
+    if (!src) { missing += `MISSING ${vanity || '-'} ${from ? display(join(from, file)) : session ? `session ${session}` : '-'}\n`; continue }
     if (picked >= cap) { wait++; continue }
     copyFileSync(join(from, src), join(dir, file))
     here.add(file)
@@ -1185,7 +1189,7 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
   },
   pickup: {
     usage: 'usage: engine.ts --session S outreach pickup [-h]\n', opts: [],
-    text: 'In a retro run S only: copy each connections draft whose row stands at drafted, or has a drafted follow-up pending, from <row session>/.stage/outreach/conn-<vanity>.md into S/.stage/outreach/, oldest last_date first, up to prospect.connections_per_retro. A draft already in S counts and is not copied again. Prints "pickup: <n> connections drafts, <m> wait", then "MISSING <vanity> <path>" for each draft file not found, which is skipped.',
+    text: 'In a retro run S only: copy each connections draft whose row stands at drafted, or is accepted with a drafted first message pending, from <row session>/.stage/outreach/conn-<vanity>.md into S/.stage/outreach/, oldest last_date first, up to prospect.connections_per_retro. A draft already in S counts and is not copied again. Prints "pickup: <n> connections drafts, <m> wait", then "MISSING <vanity> <path>" for each draft file not found, which is skipped.',
   },
   log: { usage: 'usage: engine.ts --session S outreach log [-h] text [text ...]\n', opts: [], text: 'Add one timestamped line under ## Log.' },
   tag: {
