@@ -105,7 +105,7 @@ first message`, `### Sending an InMail` and `### Sending a connection request` i
    so it is not sent if the composer shows an InMail credit line. An `inmail` item types the
    `subject` from `approved.json` and then the body from the `text_file`, and it is held when the
    credit line shows 0 credits or no credit line. A `connect` item types the `text_file` as the note
-   and never sends without one.
+   and never sends without one. A bare item (`note: none`) never reaches you, because the parent sends it with `li-msg.ts`. If the brief names one anyway, report `NOT SENT: bare item, the parent sends it` and carry on. `ours` 2026-12-11
 5. Hold the item, leave it at `drafted` and report `NOT SENT: <reason>` when a profile asks for the
    member's email before it will connect, offers Follow only, or shows a note counter over
    `prospect.note_max_chars`. A held item is never recorded.
@@ -114,7 +114,7 @@ first message`, `### Sending an InMail` and `### Sending a connection request` i
    `--vanity "<vanity>" --name "<name>" --company "<company>" --channel <channel> --status sent
    --notes "<first message, InMail or invitation> sent"`. A `message` or `inmail` item adds `--thread
    <id>`, read from the new thread, and a `connect` item has none.
-7. Never click Send without a note, Accept, Ignore or Withdraw. Withdrawing belongs to the
+7. Never click Send without a note on a noted item, and never click Accept, Ignore or Withdraw. Withdrawing belongs to the
    post-reader.
 
 ## Dry run
