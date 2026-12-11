@@ -401,20 +401,23 @@ This serves a prospect item with `channel` `connect`. The item's text is the not
 
 1. Open the profile and check the name, as `### Sending a first message` step 1 says.
 2. Find Connect in the profile's button row. Connect is an anchor, and the 2026-12-11 quirk lines give its selector and the `document.title` name for the step 1 check. If it is not there, open More and look for Connect there. A profile that shows Message, Follow and More has Connect under More. Treat the profile as Follow only only when More lacks Connect too. Then report `NOT SENT: no Connect button` and leave the item `drafted`. `artefact` 2026-10-28
-3. Click Connect. A dialog asks whether to add a note. Click Add a note. Never click Send without a note, because every `connect` item carries one,
-   with one carve-out: a `note: none` item clicks Send without a note; every other connect keeps its note. `li-msg.ts send` sends the
-   `note: none` items and confirms each by "Invitation sent" or a Pending control. If no dialog opens and Pending shows, the request went
-   out with no note, which is the send a `note: none` item wants. The label `Send without a note` is unconfirmed until the first live send. `ours` 2026-12-11
    A profile that shows Message and no Connect, in the button row or under More, is a connection already: report `NOT SENT: already a connection`. `ours` 2026-12-11
-   LinkedIn's invitation limit shows as a dialog or heading with words such as "weekly invitation limit", "reached the weekly limit",
-   "too many invitations" or "invitation limit". These are not a security check. On one, send no more connection requests this run, run
-   `outreach limit --reason "<the words>"` under `--session`, and start no cooldown. `li-msg.ts send` returns `LM-RESULT limit`, exit 6,
-   and runs `outreach limit` itself. The phrases are unseen live. `ours` 2026-12-11
+3. Click Connect. A dialog asks whether to add a note. The item's `note` field decides the button. `ours` 2026-12-11
+   - An item with a note: click Add a note, and never click Send without a note.
+   - A `note: none` item: always click Send without a note, and skip steps 4 to 7. `li-msg.ts send` sends these items. It confirms each
+     by a visible Pending control or a new "Invitation sent" toast. If no dialog opens and a visible Pending shows, the request went out
+     with no note, which is the send a `note: none` item wants. The label `Send without a note` is unconfirmed until the first live send.
 4. Set the note box as `### Sending in a thread` step 3 says. The dialog shows a character counter. Check that the count equals the length of the item's text and does not pass `prospect.note_max_chars`. If it passes the limit, clear the box and report `NOT SENT: note too long`.
 5. If the dialog asks for the member's email, or any other detail, cancel it and report `NOT SENT: asks for email`. The item stays `drafted`.
 6. Take a screenshot, check the note, then click Send at its real coordinates.
 7. Confirm "Invitation sent" appears, and that the profile's button now reads Pending. Without both, do not record it.
 8. Record the send with `outreach record <item key> --vanity "<vanity>" --name "<name>" --company "<company>" --channel connect --status sent`, where `<item key>` is `--post <url>` for a post item or `--role <id>` for a role item. A connection request has no thread, so there is no `--thread`.
+
+LinkedIn's invitation limit shows as a dialog or heading with words such as "weekly invitation limit", "reached the weekly limit",
+"too many invitations" or "invitation limit". It is not a security check. On one, send no more connection requests this run, run
+`outreach limit --reason "<the words>"` under `--session`, and start no cooldown. When the notice shows after a Send click and the
+send shows as made, record that send first. `li-msg.ts send` returns `LM-RESULT limit`, exit 6, and runs `outreach limit` itself.
+The phrases are unseen live. `ours` 2026-12-11
 
 ### Messaging quirks
 

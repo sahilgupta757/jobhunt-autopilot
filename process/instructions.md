@@ -1801,8 +1801,8 @@ O1a when it ran, then the `prospect send` line from O1c, then each `STOPPED` lin
 
 ### When a step stops
 
-A run is AFK, so a stop that nobody files is lost. The parent files each of these, and `/retro` asks
-about it in Phase 1. `stated` 2026-11-02
+A run is AFK, so a stop that nobody files is lost. The parent files each of items 1 to 5 and item 7, and
+`/retro` asks about it in Phase 1. Item 6, a limit, is never filed. `stated` 2026-11-02, item 6 `ours` 2026-12-11
 
 1. A reader or the messenger reports `STOPPED: <reason>`. If the reason names a challenge page, a
    security verification or a restriction notice, run `outreach stop --reason "<reason>"` under

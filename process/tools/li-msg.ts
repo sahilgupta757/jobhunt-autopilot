@@ -82,8 +82,9 @@ async function limitWall(p: Page): Promise<boolean> {
   if (hit) wallWhy = `the words "${hit[0]}" in a dialog or heading`
   return !!hit
 }
+const limitStop = (p: Page) => new Stop(`INVITATION LIMIT: ${new URL(p.url()).pathname}, ${wallWhy}`, 'limit')
 async function checkLimit(p: Page) {
-  if (await limitWall(p)) throw new Stop(`INVITATION LIMIT: ${new URL(p.url()).pathname}, ${wallWhy}`, 'limit')
+  if (await limitWall(p)) throw limitStop(p)
 }
 async function checkWall(p: Page) {
   const w = await wall(p)
@@ -441,18 +442,34 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
   }
 
   // From here on pressIt is set. The Connect click can send an invitation with no dialog, so the marker goes first.
+  // A send shows as a visible Pending control in the top card, which the check above ruled out before the click, or as one more visible
+  // toast such as "Invitation sent" or "Your invitation to <Name> was sent" (GUESS) than before the click. Visible only: the card renders twice.
+  const toasts = () => page.getByText(/invitation sent|invitation to .* was sent/i).filter({ visible: true }).count().catch(() => 0)
+  const toastBefore = await toasts()
+  const sentNow = async () => (await card.locator(PENDING_SEL).filter({ visible: true }).count().catch(() => 0)) > 0 || (await toasts()) > toastBefore
+  const waitSent = async (ms: number): Promise<boolean> => {
+    for (const end = Date.now() + ms; Date.now() < end; await sleep(500)) if (await sentNow()) return true
+    return sentNow()
+  }
+  // A limit notice after a click that can send. If the send shows as made, it counts as sent (true), and the next item's page-load
+  // check reports the limit for the run. Otherwise LinkedIn refused it, and the result is limit.
+  const limitAfter = async (): Promise<boolean> => {
+    if (!(await limitWall(page))) return false
+    if (await sentNow()) return true
+    throw limitStop(page)
+  }
+  // a send right after the Connect click is the one a bare item wants, and for a noted item it went out with no note
+  const early = (): void => { if (!bare) throw new Stop('sent without a note'); res.confirmed = true }
   await sleep(between(1200, 3000))
   mark()
   await press(page, connect)
-  await checkLimit(page)
-  // "Invitation sent" anywhere, or a Pending control in the top card. Neither was there before the click.
-  const seen = page.getByText(/invitation sent/i).or(card.locator(PENDING_SEL)).first()
+  if (await limitAfter()) return early()
   const dialog = page.getByRole('dialog').filter({ visible: true }).first()
   const opened = await dialog.waitFor({ timeout: 10_000 }).then(() => true, () => false)
-  await checkLimit(page)
+  if (await limitAfter()) return early()
   if (!opened) {
-    // no dialog: LinkedIn may have sent the invitation as it was. For a bare item that is the send it wanted.
-    if (await seen.count().catch(() => 0)) { if (bare) { res.confirmed = true; return } throw new Stop('sent without a note') }
+    // no dialog: LinkedIn may have sent the invitation as it was
+    if (await waitSent(3000)) return early()
     await missSample(page, res.miss_sample, 'no invitation dialog')
     throw new Stop(bare ? 'no-note send not confirmed' : 'no invitation dialog after Connect')
   }
@@ -464,8 +481,7 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
     if (!(await go.isEnabled({ timeout: 5000 }).catch(() => false))) { await missSample(page, res.miss_sample, 'no Send without a note'); await dismiss(); throw new Stop('no Send without a note control') }
     await sleep(between(800, 2000))
     await press(page, go)
-    await checkLimit(page)
-    if (!(await seen.waitFor({ timeout: 15_000 }).then(() => true, () => false))) { await checkLimit(page); throw new Stop('no-note send not confirmed') }
+    if (!(await limitAfter()) && !(await waitSent(15_000)) && !(await limitAfter())) throw new Stop('no-note send not confirmed')
     res.confirmed = true
     return
   }
@@ -488,8 +504,7 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
   if (!(await go.isEnabled({ timeout: 5000 }).catch(() => false))) { await clearBox(page, note); await dismiss(); throw new Stop('Send button not found or disabled') }
   await sleep(between(800, 2000))
   await press(page, go)
-  await checkLimit(page)
-  if (!(await seen.waitFor({ timeout: 15_000 }).then(() => true, () => false))) { await checkLimit(page); throw new Stop('neither "Invitation sent" nor Pending appeared') }
+  if (!(await limitAfter()) && !(await waitSent(15_000)) && !(await limitAfter())) throw new Stop('neither "Invitation sent" nor Pending appeared')
   res.confirmed = true
 }
 
