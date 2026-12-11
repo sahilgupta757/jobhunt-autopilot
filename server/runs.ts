@@ -84,7 +84,7 @@ function runs(): Run[] {
       const sent = /prospect send: (\d+) sent/u.exec(notes)?.[1]
       const forRoles = int(/prospect send: \d+ sent \((\d+) for roles\)/u.exec(notes)?.[1])
       const named = /  lanes: ([a-z ]+)$/mu.exec(notes)?.[1]?.trim().split(/\s+/u) ?? []
-      const worked = named.length ? named : [...(/  roles: \d/u.test(notes) ? ['roles'] : []), ...(/posts: /u.test(notes) ? ['posts'] : []), ...(/  connections: \d/u.test(notes) ? ['connections'] : [])]
+      const worked = named.length ? named : [...(/  roles: \d/u.test(notes) ? ['roles'] : []), ...(/  posts: /u.test(notes) ? ['posts'] : []), ...(/  connections: \d/u.test(notes) ? ['connections'] : [])]
       if (worked.length === 0) {
         out.push({ ...base, kind, lanes: [], found: 0, applied: sent === undefined ? int(f['replied']) : int(sent),
           held: int(f['held']), replies: contacted.filter((r) => r['session'] === name && (r['replied_date'] ?? '') !== '').length, ids: [] })

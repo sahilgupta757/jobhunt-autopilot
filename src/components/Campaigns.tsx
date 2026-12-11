@@ -82,7 +82,7 @@ export function Campaigns({ data, down, cards, onConversation }: { data: RunsDat
         <FilterRow cap="Campaigns" count={all.length} />
         <DataTable label="Campaigns" columns={COLS} groups={[{ key: '', rows: all }]} id={(s) => s.campaign.key} onRow={(s) => go(addr('campaigns', s.campaign.key))} focusable />
         <p className="page-note">
-          Role contacts and Hiring posts count people drafted, messages sent and replies from the people messaged.
+          Role contacts and Hiring posts count people drafted, messages sent and replies from the people messaged. Connections counts drafts only, because its messages are sent in /retro.
           {loose > 0 && ` ${n(loose, 'run worked', 'runs worked')} single held roles, so no campaign shows ${loose === 1 ? 'it' : 'them'}.`}
         </p>
       </div>

@@ -138,9 +138,10 @@ const squash = (t: string): string => t.toLowerCase().replace(/\s+/gu, ' ').trim
 // row that came from a post, because a /retro reply overwrites the row's session. A role campaign matches by company.
 export function contactsOf(contacts: readonly Contact[], s: Stat, companies: readonly string[]): Contact[] {
   if (s.campaign.key === 'roles') return contacts.filter((c) => c.fromRole)
+  if (s.campaign.key === 'connections') return s.runs.length ? contacts.filter((c) => c.lane === 'connections') : []
   if (s.campaign.people) {
     const names = new Set(s.runs.map((r) => r.name))
-    return contacts.filter((c) => !c.fromRole && ((c.session !== '' && names.has(c.session)) || c.fromPost))
+    return contacts.filter((c) => !c.fromRole && c.lane !== 'connections' && ((c.session !== '' && names.has(c.session)) || c.fromPost))
   }
   const co = new Set(companies.map(squash).filter(Boolean))
   return contacts.filter((c) => c.company !== '' && co.has(squash(c.company)))
