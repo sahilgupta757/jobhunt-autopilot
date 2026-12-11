@@ -41,12 +41,13 @@
 //     outreach jobs                       ingest the run's .stage/jobs.json as sweep rows, each under its own source (needs --session)
 //     outreach close                      count the run and close it                (needs --session)
 // --session names an outreach, retro, profile or hunt run folder (a hunt is named only for `stop`).
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import * as C from '../constants.ts'
 import { readDicts, writeDicts, type CsvRow } from '../lib/csv.ts'
 import { decodeStrict, isoSeconds, pyStrip, strftime } from '../lib/py.ts'
 import { laneOf } from '../lib/lane.ts'
+import { exportPath, readExport, readQueues, selectConnections, weekUsed } from './connections.ts'
 import { Help, UsageError, locked, normaliseCompany, parseSub } from './dedupe.ts'
 import { ingest, IngestError } from './ingest.ts'
 import { Exit, withLock, writeAtomic, type Out } from './io.ts'
@@ -1157,6 +1158,7 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
   close: { usage: 'usage: engine.ts --session S outreach close [-h]\n', opts: [], text: 'Count the run in contacted.csv and set phase closed.' },
   lanes: { usage: 'usage: engine.ts outreach lanes [-h]\n', opts: [], text: 'Print the live /outreach lanes from prospect.live_lanes, one per line, in the order a bare /outreach works them. Exit 2 naming the first missing or mistyped key.' },
   roles: { usage: 'usage: engine.ts outreach roles [-h]\n', opts: [], text: 'List the applied or held roles at or above prospect.roles_match_min that no contacted row has worked. Remote and contract roles come first, then by match, then newest. Prints at most prospect.roles_per_run. Reads only.' },
+  connections: { usage: 'usage: engine.ts outreach connections [-h]\n', opts: [], text: 'List the existing LinkedIn connections the connections lane should draft to, from my-profile/linkedin/Connections.csv: accepted people first, then people at a company with an applied or held role, then recruiters. Capped by prospect.connections_per_run and prospect.connections_per_week. Exit 2 when the export is missing. Reads only.' },
 }
 
 const MAIN_USAGE = `usage: engine.ts outreach [-h] {${Object.keys(SUBS).join(',')}} ...\n`
@@ -1284,6 +1286,30 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     for (const { row: r, first } of shown) {
       out(`id ${r['id']}  match ${r['match']}  status ${r['status'] === 'applied' ? 'applied' : r['status'] === 'skipped' ? 'skipped' : 'held'}  first ${first.join(',') || '-'}  company ${r['company']}  role ${r['role']}  link ${r['link']}  contact ${r['contact'] || '-'}\n`)
     }
+    return 0
+  }
+  if (cmd === 'connections') {
+    const path = exportPath()
+    if (!existsSync(path)) {
+      out('STOP: no export at my-profile/linkedin/Connections.csv. Download it from LinkedIn Settings, Data privacy, Get a copy of your data, Connections, and save it there.\n')
+      return 2
+    }
+    const p = prospectInputs()
+    const li = laneInputs()
+    const prospects = existsSync(C.PROSPECTS) ? readDicts(decodeStrict(readFileSync(C.PROSPECTS))).rows : []
+    const used = weekUsed(C.SESSIONS)
+    const r = selectConnections(readExport(path), load(), prospects, readQueues(C.SESSIONS), p, li, used,
+                                (loc, mode) => locationRank(loc, mode, p.location_order))
+    const m = statSync(path).mtime
+    const age = Math.floor((Date.now() - m.getTime()) / 86_400_000)
+    const day = `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, '0')}-${String(m.getDate()).padStart(2, '0')}`
+    out(`connections: ${r.picks.length} listed, week ${used}/${p.connections_per_week}, export ${day} (${age} days)${r.reason ? `, ${r.reason}` : ''}\n`)
+    if (age > 30) out(`WARN: export is ${age} days old\n`)
+    r.picks.forEach((x, i) => {
+      out(`${i + 1}. group ${x.group}  vanity ${x.vanity}  name ${x.name || '-'}  company ${x.company || '-'}  position ${x.position || '-'}  connected ${x.connected || '-'}\n`)
+      if (x.about_role) out(`   role ${x.about_role}${x.role_title ? ` ${x.role_title}` : ''}${x.match !== undefined ? ` match ${x.match}` : ''}${x.location ? ` location ${x.location}` : ''}\n`)
+      if (x.about_post) out(`   post ${x.about_post}\n`)
+    })
     return 0
   }
   if (cmd === 'queries') {
