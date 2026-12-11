@@ -561,7 +561,7 @@ my-sessions/
       <post-file>.md               one draft per kept post, written by post-reader (section 5)
       <role-file>.md               one draft per due role, written by post-reader in roles mode (section 5)
       approval.json                the numbered list, written by outreach list
-      approved.json                send (every item approved so far), held and answers, written by outreach approve
+      approved.json                send (every item approved so far, each with note, lane and rank), held and answers, written by outreach approve
       send/<n>.txt                 the exact text for item n, written by outreach approve
       send/<n>.result.json         what li-msg.ts send did with item n (section 5, li-msg)
       send/<n>.pressed             written by li-msg.ts send before a click that can send
@@ -846,8 +846,9 @@ For a prospect draft, `outreach list` also prints `Channel:` and `Post:` lines u
 line, and a `Subject:` line when the draft has a subject.
 
 `outreach list` numbers the valid drafts and writes `approval.json` as `{session, items: [{n, file,
-thread_id, vanity, post_url, channel, subject, name, company, to, attach, questions}]}`. Every item
-carries all of those keys. A LinkedIn reply has an empty `post_url`, `subject`, `to` and `attach`, and
+thread_id, vanity, post_url, role_id, channel, subject, name, company, to, attach, questions, note, lane, rank}]}`.
+Every item carries all of those keys. `note` is `none` for a bare connect item and empty for any other. `lane` is the
+draft's `lane` key or empty. `rank` is `locationRank` for a bare item and 0 for any other. A LinkedIn reply has an empty `post_url`, `subject`, `to` and `attach`, and
 the channel `message`. A draft keeps the number an earlier list in the run gave it, and a new draft takes
 the highest number ever given plus one, so a number never changes and never repeats. The cap
 `outreach.max_replies_per_run` counts LinkedIn reply drafts only, in file-name order, with numbered
@@ -924,6 +925,29 @@ A `MALFORMED` prospect draft is left off the list and is never sent. O1c records
 `approval.json` item has an empty `thread_id` until a thread exists. An `approved.json` `send` item
 carries `channel`, `post_url` and `vanity`, and `subject` for an InMail. The messenger reads the
 subject from there. `ours` 2026-10-23
+
+A bare connect draft sends a connection request with no note. It has `channel: connect`, `note: none`, a
+`post_url` or `role_id`, and a `vanity`, and it may hold `location` and `work_mode`. Its `## Reply` may be empty
+and it needs no `## Claims`. The prospect lint and `prospect.note_max_chars` do not apply, because no text goes
+out. `outreach list` prints one line for it: `<n>. connect (no note) to <name> at <company>, <location, else
+work_mode, else location unknown>`. A bare item counts against `prospect.connect_only_per_run`, and not against
+`prospect.max_sends_per_run`. It still spends the invite budget. Its `send/<n>.txt` is empty. `ours` 2026-12-11
+
+A connections draft has `lane: connections` and the keys `channel`, `name`, `company`, `asked` and `vanity`. It has
+no `thread_id`, `post_url` or `role_id`, and it may hold `group`, `about_role` and `about_post`. `## Reply` and one
+claim line are required, and it gets the prospect lint. Only a /retro run lists and sends it, at most
+`prospect.connections_per_retro` of them, apart from `outreach.max_replies_per_run`. An outreach run leaves it out and
+prints `connections drafts: <k> wait for /retro`. `ours` 2026-12-11
+
+`approved.json` `send` items carry `note`, `lane` and `rank`. The items one `outreach approve` call adds are ordered
+by `rank`, then by `n`. A bare item's rank is `locationRank(location, work_mode, prospect.location_order)`: twice the
+index of the first `location_order` entry with an alternative (split on `|`) inside the lowercased location and work
+mode, or the entry count when none matches, plus 0 for a hybrid place and 1 for any other. Any other item has rank 0.
+Items from earlier calls keep their place. `ours` 2026-12-11
+
+`outreach limit --reason TEXT` in an outreach or retro run writes `invite_limit: <iso>` to its notes.md front-matter and a
+`invite limit:` line under `## Log`. `outreach budget` prints the newest one within 7 days as `invite limit`, else `none`.
+`ours` 2026-12-11
 
 #### Page files
 

@@ -219,6 +219,20 @@ export const stateOf = (r: CsvRow): string => r['pending'] || r['status'] || ''
 // A draft or item is a prospect one when it names a post or a role.
 const isProspect = (x: { post_url?: string; role_id?: string }): boolean => !!(x.post_url || x.role_id)
 
+// A bare connect item sends a connection request with no note. A connections-lane item is a draft for someone
+// the candidate already knows, which only /retro sends.
+export const isBare = (x: { channel: string; note: string }): boolean => x.channel === 'connect' && x.note === 'none'
+export const isConnection = (x: { lane: string }): boolean => x.lane === 'connections'
+
+// Where a place ranks in prospect.location_order: lower is better. The text is the location and the work mode,
+// lowercased. An entry may list alternatives split on `|`. The first entry with an alternative in the text sets
+// the base, and a place in no entry ranks after all of them. A hybrid role beats an on-site one in the same place.
+export function locationRank(location: string, workMode: string, order: string[]): number {
+  const text = `${location} ${workMode}`.toLowerCase()
+  const at = order.findIndex((e) => e.split('|').map((a) => a.trim().toLowerCase()).some((a) => a && text.includes(a)))
+  return (at < 0 ? order.length : at) * 2 + (text.includes('hybrid') ? 0 : 1)
+}
+
 const keyOf = (r: CsvRow): string =>
   r['thread_id'] ? `thread:${r['thread_id']}`
     : r['vanity'] ? `vanity:${r['vanity']}`
@@ -421,6 +435,26 @@ export function cooldownUntil(): Date | null {
   return until > Date.now() ? new Date(until) : null
 }
 
+const isLane = (x: string): boolean => (C.OUTREACH_LANES as readonly string[]).includes(x)
+const laneChoice = (x: string): string => `argument --lane: invalid choice: '${x}' (choose from ${C.OUTREACH_LANES.join(', ')})`
+const LIMIT_KEY = 'invite_limit'
+const LIMIT_DAYS = 7
+
+// The newest `invite_limit: <iso>` in an outreach or retro run's notes.md within the last 7 days, as written, or
+// null. LinkedIn's weekly invitation limit stops every run, so the budget shows it.
+export function inviteLimitAt(): string | null {
+  let best = ''
+  let last = 0
+  for (const kind of [C.OUTREACH_SUFFIX, C.RETRO_SUFFIX]) {
+    for (const dir of C.sessionFolders(null, kind)) {
+      const raw = String(readFront(join(dir, NOTES))[LIMIT_KEY] ?? '')
+      const at = Date.parse(raw)
+      if (at > last && at > Date.now() - LIMIT_DAYS * 86_400_000) { last = at; best = raw }
+    }
+  }
+  return best || null
+}
+
 // Log a LinkedIn security stop in the run, and add a blocked finding for /retro. Returns the finding id.
 export function stopRun(run: string, reason: string): string {
   const why = oneLine(reason)
@@ -593,10 +627,15 @@ export function readDraft(path: string): Draft {
     const at = ln.indexOf(':')
     if (at > 0) d.front[pyStrip(ln.slice(0, at))] = pyStrip(ln.slice(at + 1))
   }
-  // A prospect draft names its post or its role instead of a thread, and must say how it goes out.
+  // A prospect draft names its post or its role instead of a thread, and must say how it goes out. A connections
+  // draft names a vanity instead and has no post, role or thread. A bare draft is a connect request with note: none.
   const prospect = !!d.front['post_url'] || !!d.front['role_id']
-  for (const k of [prospect ? 'channel' : 'thread_id', 'name', 'company', 'asked']) if (!d.front[k]) d.errors.push(`front-matter has no ${k}`)
+  const conn = isConnection({ lane: d.front['lane'] ?? '' })
   const channel = d.front['channel'] || 'message'
+  const bare = prospect && !conn && isBare({ channel, note: d.front['note'] ?? '' })
+  const keys = conn ? ['channel', 'name', 'company', 'asked', 'vanity'] : [prospect ? 'channel' : 'thread_id', 'name', 'company', 'asked', ...(bare ? ['vanity'] : [])]
+  for (const k of keys) if (!d.front[k]) d.errors.push(`front-matter has no ${k}`)
+  if (conn && prospect) d.errors.push('a connections draft names no post_url or role_id; use about_post or about_role')
   if (!(C.CONTACT_CHANNELS as readonly string[]).includes(channel)) d.errors.push(`channel ${channel} is not one of ${C.CONTACT_CHANNELS.join(', ')}`)
   const subject = [...(d.front['subject'] ?? '')].length
   if (channel === 'inmail' && !subject) d.errors.push('an inmail draft has no subject')
@@ -618,8 +657,8 @@ export function readDraft(path: string): Draft {
     if (ln.startsWith('## ')) { cur = []; sections.set(pyStrip(ln.slice(3)), cur) } else if (cur) cur.push(ln)
   }
   d.reply = trimBlank(sections.get('Reply') ?? [])
-  if (!d.reply.length) d.errors.push('## Reply is empty')
-  if (channel === 'connect') {
+  if (!d.reply.length && !bare) d.errors.push('## Reply is empty')
+  if (channel === 'connect' && !bare) {
     const size = [...d.reply.join('\n')].length
     const max = prospectInputs().note_max_chars
     if (size > max) d.errors.push(`the note is ${size} characters, over prospect.note_max_chars ${max}`)
@@ -634,7 +673,7 @@ export function readDraft(path: string): Draft {
   for (const ln of d.reply) { const m = SLOT.exec(pyStrip(ln)); if (m) slots.add(m[1]) }
   for (const q of d.questions.keys()) if (!slots.has(q)) d.errors.push(`${q} has no [${q}] line in ## Reply`)
   for (const s of slots) if (!d.questions.has(s)) d.errors.push(`[${s}] in ## Reply has no question`)
-  if (!sections.has('Claims')) d.errors.push('no ## Claims section')
+  if (!sections.has('Claims') && !bare) d.errors.push('no ## Claims section')
   let claims = 0
   for (const ln of sections.get('Claims') ?? []) {
     const t = pyStrip(ln)
@@ -644,7 +683,7 @@ export function readDraft(path: string): Draft {
     const m = CLAIM_OURS.exec(t)
     if (m) d.inferred.push(pyStrip(m[1]))
   }
-  lintDraft(d, prospect, claims)
+  lintDraft(d, (prospect || conn) && !bare, claims)
   return d
 }
 
@@ -654,10 +693,17 @@ export function readDraft(path: string): Draft {
 export interface Item {
   n: number; file: string; thread_id: string; vanity: string; post_url: string; role_id: string; channel: string; subject: string
   name: string; company: string; to: string; attach: string; questions: string[]
+  note: string; lane: string; rank: number   // note is none for a bare connect item. rank orders bare sends by location, 0 for any other item.
+}
+
+const bareDraft = (d: Draft): boolean => {
+  const f = d.front
+  return !!(f['post_url'] || f['role_id']) && !isConnection({ lane: f['lane'] ?? '' }) && isBare({ channel: f['channel'] || 'message', note: f['note'] ?? '' })
 }
 
 function itemText(n: number, d: Draft): string {
   const f = d.front
+  if (bareDraft(d)) return `${n}. connect (no note) to ${f['name']} at ${f['company']}, ${f['location'] || f['work_mode'] || 'location unknown'}\n`
   const lines = [`${n}. ${[f['name'], f['title']].filter((x) => x).join(', ')} at ${f['company']}`, `   Asked: ${f['asked']}`]
   if (f['post_url'] || f['role_id']) lines.push(`   Channel: ${f['channel']}`, f['post_url'] ? `   Post: ${f['post_url']}` : `   Role: ${f['role_id']}`)
   else if (f['channel'] === 'email') lines.push(`   Channel: email`, `   To: ${f['to']}`)
@@ -701,25 +747,40 @@ export function listRun(run: string): string {
   const listed: [Item, string][] = []
   let text = ''
   let over = 0
+  const retro = basename(run).endsWith(C.RETRO_SUFFIX)
+  let waiting = 0   // connections drafts a run that is not /retro leaves for it
+  let connListed = 0
+  let connOver = 0
   // Files that already have a number come first, so a new file cannot push one out of the cap.
   for (const f of [...files.filter((x) => given.has(x)), ...files.filter((x) => !given.has(x))]) {
     const d = readDraft(join(dir, f))
     if (d.errors.length) { text += `MALFORMED ${f}: ${d.errors.join('; ')}\n`; continue }
     const channel = d.front['channel'] || 'message'
-    if (!d.front['post_url'] && !d.front['role_id'] && channel !== 'email' && listed.filter(([i]) => !isProspect(i) && i.channel !== 'email').length >= cap) { over++; continue }
+    const lane = d.front['lane'] ?? ''
+    // A connections draft is neither a reply nor a prospect: only /retro lists it, under its own cap.
+    if (isConnection({ lane })) {
+      if (!retro) { waiting++; continue }
+      if (connListed >= prospectInputs().connections_per_retro) { connOver++; continue }
+      connListed++
+    } else if (!d.front['post_url'] && !d.front['role_id'] && channel !== 'email' && listed.filter(([i]) => !isProspect(i) && i.channel !== 'email' && !isConnection(i)).length >= cap) { over++; continue }
     const n = given.get(f) ?? ++top
+    const bare = bareDraft(d)
     listed.push([{ n, file: f, thread_id: d.front['thread_id'] ?? '', vanity: d.front['vanity'] ?? '',
                    post_url: normalisePost(d.front['post_url']), role_id: d.front['role_id'] ?? '', channel,
                    subject: d.front['subject'] ?? '', name: d.front['name'], company: d.front['company'],
-                   to: d.front['to'] ?? '', attach: d.front['attach'] ?? '', questions: [...d.questions.keys()] }, itemText(n, d)])
+                   to: d.front['to'] ?? '', attach: d.front['attach'] ?? '', questions: [...d.questions.keys()],
+                   note: bare ? 'none' : '', lane,
+                   rank: bare ? locationRank(d.front['location'] ?? '', d.front['work_mode'] ?? '', prospectInputs().location_order) : 0 }, itemText(n, d)])
   }
   listed.sort((a, b) => a[0].n - b[0].n)
   const items = listed.map(([i]) => i)
   writeAtomic(apath, JSON.stringify({ session: basename(run), items }, null, 2) + '\n')
-  if (!items.length) return text + 'no drafts to approve\n'
+  const wait = waiting ? `connections drafts: ${waiting} wait for /retro\n` : ''
+  if (!items.length) return text + wait + 'no drafts to approve\n'
   text += listed.map(([, b]) => b).join('\n')
   if (over) text += `\n${over} more drafted past outreach.max_replies_per_run. They stay drafted for the next run.\n`
-  return text + '\n' + FOOTER
+  if (connOver) text += `\n${connOver} more connections drafts past prospect.connections_per_retro. They stay drafted for the next /retro.\n`
+  return text + (wait ? '\n' + wait : '') + '\n' + FOOTER
 }
 
 // ------------------------------------------------------------------ the approval reply
@@ -791,6 +852,7 @@ const isDrop = (a: string): boolean => a.toLowerCase() === 'drop'
 
 // The reply with every [Q] line replaced by its answer, or removed for `drop`. Null when a slot has no answer.
 export function finalText(d: Draft, n: number, answers: Map<string, string>): string | null {
+  if (bareDraft(d)) return ''   // a request with no note sends no text
   const out: string[] = []
   for (const ln of d.reply) {
     const s = SLOT.exec(pyStrip(ln))
@@ -813,6 +875,7 @@ const sameItem = (a: Keys, b: Keys): boolean => (a.thread_id || a.post_url || a.
 interface Sent {
   n: number; thread_id: string; vanity: string; post_url: string; role_id: string; channel: string; subject: string
   name: string; company: string; to: string; attach: string; text_file: string
+  note: string; lane: string; rank: number
 }
 
 const sendLine = (s: Sent): string =>
@@ -878,7 +941,9 @@ export function approveRun(run: string, reply: string): string {
     return (spend = { b: budget(p, rows), p, extra })
   }
   mkdirSync(join(dir, 'send'), { recursive: true })
-  let prospectSent = 0   // prospect items this call has cleared for sending
+  let prospectSent = 0   // prospect items this call has cleared for sending, bare ones apart
+  let bareSent = 0       // bare connect items this call has cleared. They count against connect_only_per_run only.
+  const retro = basename(run).endsWith(C.RETRO_SUFFIX)
   for (const it of items) {
     const d = readDraft(join(dir, it.file))
     for (const q of it.questions) {
@@ -886,6 +951,10 @@ export function approveRun(run: string, reply: string): string {
       if (ans !== undefined && !isDrop(ans)) answers.push({ n: it.n, q, question: d.questions.get(q) ?? '', answer: ans })
     }
     if (!a.chosen.has(it.n)) continue   // an unchosen item stays as it is; inbox items are settled later in /retro
+    if (isConnection({ lane: it.lane ?? '' }) && !retro) {
+      held.push({ n: it.n, thread_id: it.thread_id, missing: ['connections drafts are sent only in /retro'] })
+      continue
+    }
     const text = d.errors.length ? null : finalText(d, it.n, a.answers)
     if (text === null) {
       const missing = d.errors.length ? d.errors : it.questions.filter((q) => !a.answers.has(`${it.n}.${q.slice(1)}`))
@@ -902,19 +971,25 @@ export function approveRun(run: string, reply: string): string {
     if (isProspect(it) || spends) {
       const sp = spendOf()
       const [hit] = match(whoOf(it), rows)
+      const bare = isBare({ channel, note: it.note ?? '' })
+      const countable = (s: Sent): boolean => isProspect(s) && !isBare({ channel: s.channel, note: s.note ?? '' })
       const over = isProspect(it) && hit && NO_PROSPECT.has(hit['status'] ?? '') ? `the person is ${hit['status']} in contacted.csv`
-        : isProspect(it) && prior.filter((s) => isProspect(s)).length + prospectSent >= sp.p.max_sends_per_run ? 'over the per-run send cap'
-          : spends ? overBudget(channel, sp.b, sp.p, sp.extra[channel]) : ''
+        : bare && prior.filter((s) => isBare({ channel: s.channel, note: s.note ?? '' })).length + bareSent >= sp.p.connect_only_per_run ? 'over the connect-only per-run cap'
+          : isProspect(it) && !bare && prior.filter(countable).length + prospectSent >= sp.p.max_sends_per_run ? 'over the per-run send cap'
+            : spends ? overBudget(channel, sp.b, sp.p, sp.extra[channel]) : ''
       if (over) { held.push({ n: it.n, thread_id: it.thread_id, missing: [], over }); continue }
       if (spends) sp.extra[channel]++
-      if (isProspect(it)) prospectSent++
+      if (bare) bareSent++
+      else if (isProspect(it)) prospectSent++
     }
     const file = join(dir, 'send', `${it.n}.txt`)
     writeFileSync(file, text, 'utf8')
     send.push({ n: it.n, thread_id: it.thread_id, vanity: it.vanity, post_url: it.post_url ?? '', role_id: it.role_id ?? '', channel,
                 subject: it.subject ?? '', name: it.name, company: it.company, to: it.to ?? '',
-                attach: it.attach ? display(join(C.profileDir(), 'resume', it.attach)) : '', text_file: display(file) })
+                attach: it.attach ? display(join(C.profileDir(), 'resume', it.attach)) : '', text_file: display(file),
+                note: it.note ?? '', lane: it.lane ?? '', rank: isBare({ channel, note: it.note ?? '' }) ? it.rank ?? 0 : 0 })
   }
+  send.sort((x, y) => x.rank - y.rank || x.n - y.n)   // best location first; earlier entries keep their place
   writeAtomic(join(dir, APPROVED_JSON), JSON.stringify({ session: basename(run), send: [...prior, ...send], held, answers }, null, 2) + '\n')
   const nums = (xs: { n: number }[]): string => xs.map((x) => x.n).join(',') || '-'
   editNotes(run, {}, 'Log', [`- ${logStamp()}  approval: send ${nums(send)}, held ${nums(held)}`])
@@ -1056,6 +1131,10 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
     usage: 'usage: engine.ts --session R outreach stop [-h] --reason REASON\n', opts: ['--reason'],
     text: 'Log a LinkedIn security stop in R: security_stop in the front-matter, a line under ## Log and a blocked finding for /retro. outreach open and the LinkedIn lanes of a hunt then wait prospect.security_cooldown_hours. R may be a hunt run.',
   },
+  limit: {
+    usage: 'usage: engine.ts --session R outreach limit [-h] --reason REASON\n', opts: ['--reason'],
+    text: 'Log that LinkedIn refused an invitation for the weekly limit: invite_limit in the front-matter of R, an outreach or retro run, and a line under ## Log. outreach budget then shows the time for 7 days.',
+  },
   cooldown: { usage: 'usage: engine.ts outreach cooldown [-h]\n', opts: [], text: 'Print clear, or until <iso> and exit 2 while the cooldown after the newest security stop in an outreach, retro, profile or hunt run is running.' },
   'recent-sent': { usage: 'usage: engine.ts outreach recent-sent [-h]\n', opts: [], text: 'Print the sent or accepted rows that have a thread id and a last_date inside outreach.recheck_sent_days. The inbox read re-opens these threads to find replies.' },
   replied: {
@@ -1158,9 +1237,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     }
     let r: Recorded
     const lane = v('--lane')
-    if (lane && !(C.OUTREACH_LANES as readonly string[]).includes(lane)) {
-      return fail(`argument --lane: invalid choice: '${lane}' (choose from ${C.OUTREACH_LANES.join(', ')})`)
-    }
+    if (lane && !isLane(lane)) return fail(laneChoice(lane))
     try { r = record(who, status, date, notes, channel, lane) } catch (e) {
       if (e instanceof RecordError) return fail(e.message)
       throw e
@@ -1170,9 +1247,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   }
   if (cmd === 'drafted') {
     const lane = v('--lane')
-    if (lane && !(C.OUTREACH_LANES as readonly string[]).includes(lane)) {
-      return fail(`argument --lane: invalid choice: '${lane}' (choose from ${C.OUTREACH_LANES.join(', ')})`)
-    }
+    if (lane && !isLane(lane)) return fail(laneChoice(lane))
     const rows = load().filter((r) => stateOf(r) === 'drafted' && (!lane || laneOf(r) === lane))
     if (!rows.length) { out('no drafted rows\n'); return 0 }
     for (const r of rows) {
@@ -1222,6 +1297,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     out(`invites this week  ${b.week}/${p.invites_per_week}\n`)
     out(`pending            ${b.pending}/${p.max_pending_invites}\n`)
     out(`inmail this month  ${b.inmail}/${p.inmail_per_month}\n`)
+    out(`invite limit       ${inviteLimitAt() ?? 'none'}\n`)
     if (!b.due.length) out('withdraw due       none\n')
     for (const r of b.due) out(`withdraw due       ${r['vanity'] || '-'} ${r['post_url'] || '-'} ${r['last_date']}\n`)
     return 0
@@ -1301,12 +1377,19 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     return 0
   }
 
-  const run = runFolder(cmd === 'stop' ? STOP_KINDS : RUN_KINDS)
+  const run = runFolder(cmd === 'stop' ? STOP_KINDS : cmd === 'limit' ? [C.OUTREACH_SUFFIX, C.RETRO_SUFFIX] : RUN_KINDS)
   if (run === null) return fail('needs the global --session flag naming an outreach, retro or profile run, or a hunt for stop, as in engine.ts --session my-sessions/<run> outreach ' + cmd)
   if (cmd === 'stop') {
     const reason = oneLine(v('--reason'))
     if (!reason) return fail('the following arguments are required: --reason')
     out(`security stop logged in ${display(run)} as ${stopRun(run, reason)}. /outreach stays closed until ${isoSeconds(cooldownUntil() ?? new Date())}\n`)
+    return 0
+  }
+  if (cmd === 'limit') {
+    const reason = oneLine(v('--reason'))
+    if (!reason) return fail('the following arguments are required: --reason')
+    editNotes(run, { [LIMIT_KEY]: isoSeconds() }, 'Log', [`- ${logStamp()}  invite limit: ${reason}`])
+    out(`invite limit logged in ${display(run)}\n`)
     return 0
   }
   if (cmd === 'unsent') {
