@@ -119,7 +119,9 @@ first message`, `### Sending an InMail` and `### Sending a connection request` i
 
 A connections item has `lane: connections`, a `vanity` and no thread, post or role. It is a first message to an existing
 connection, and only `/retro` dispatches you for one, after `li-msg.ts send` returned a `fallback` whose reason does not start
-`refused:`. A `refused:` item never reaches you; if the brief names one, report `NOT SENT: refused by the script`. Send it by `###
+`refused:`. A `refused:` item never reaches you; if the brief names one, report `NOT SENT: refused by the script` and record nothing,
+because the parent settles it: a process refusal (not a retro run, no logged approval) leaves the row `drafted`, and the others
+are recorded `skipped`. Send it by `###
 Sending a first message` only when the run's `## Log` holds the candidate's logged `approval:` line, which approve's own `approved:`
 line is not, and the profile shows `· 1st`, and otherwise report `NOT SENT: <reason>`. Run `outreach check --vanity <vanity>`. Send
 only on exit 0 with `status drafted`, or on exit 2 with `status accepted` and `follow-up pending drafted`. Report any other result

@@ -1325,9 +1325,11 @@ node process/engine.ts --session my-sessions/<run> outreach list 2>&1
    <R>/.stage/outreach/send/<n>.txt --run <R> --press` as a Bash call with `run_in_background`, and starts the next only after
    its exit notice. Read the `LM-RESULT` line as for a reply. Only the candidate's word logged with `outreach log "approval: ..."`
    opens the gate: approve's own line reads `approved: send ...` and does not. A `fallback` reason that starts `refused:` ends
-   the item: not a retro run, no logged approval, `PROFILE MISMATCH`, not a 1st-degree connection, or a contacted row that is not a
-   first message waiting to go. Record it `outreach record --vanity <vanity> --status skipped --lane connections --notes "<the
-   reason>"`, and never give it to the messenger. Any other `fallback` is page mechanics, and the messenger takes the item by
+   the item, and it never goes to the messenger. `refused: a first message to a connection is sent only in a retro run` and
+   `refused: no logged approval ...` are process errors, not a decision about the person: log the line with `outreach log`, record
+   nothing, and the row stays `drafted` for the next sitting. Every other refusal, such as `PROFILE MISMATCH`, not a 1st-degree
+   connection or a contacted row that is not a first message waiting to go, is recorded `outreach record --vanity <vanity>
+   --status skipped --lane connections --notes "<the reason>"`. Any other `fallback` is page mechanics, and the messenger takes the item by
    `### Sending a first message` in `process/runners/linkedin.md`, on the same logged approval. A `stopped` item is never sent again.
 5. A connection the candidate declines to message is recorded `node process/engine.ts --session my-sessions/<run> outreach record
    --vanity <vanity> --status skipped --lane connections --notes "<their reason>"`, so selection never lists that person again.
