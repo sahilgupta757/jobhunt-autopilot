@@ -1816,6 +1816,11 @@ about it in Phase 1. `stated` 2026-11-02
    line.
 5. `outreach lanes`, `outreach roles` or `prospect-inputs` exits 2, or `outreach queries` prints
    nothing because `role_tags` is empty.
+6. `li-msg.ts send` returns `LM-RESULT limit` (exit 6). LinkedIn showed its invitation limit, so send no
+   more connection requests this run. The script has run `outreach limit` already. File nothing and
+   start no cooldown: it is not a security stop, and the next run tries again. `ours` 2026-12-11
+7. Three `fallback` results in a row on bare (`note: none`) items end the bare sends for the run. File
+   one finding that names the three reasons, because a run of them points at a broken selector. `ours` 2026-12-11
 
 ```bash
 node process/engine.ts --session my-sessions/<run> finding add --json '{"kind":"blocked","stage":"outreach","id":"-","summary":"<the line>","proposed":{"reason":"<the line>","action_for_candidate":"<what to fix, or drop it>"}}' 2>&1

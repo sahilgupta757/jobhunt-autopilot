@@ -1,5 +1,5 @@
 // LinkedIn messaging without the messenger and inbox-reader browser work: code sends a reply in an existing thread or a connection
-// request with a note, and reads the inbox into files. It uses the Easy Apply script's signed-in Chrome profile, headless.
+// request, with its note or, for a note: none item, without one, and reads the inbox into files. It uses the Easy Apply script's signed-in Chrome profile, headless.
 // `send` is a dry run unless --press. First messages, InMails and email items are not its job: it answers route fallback for them.
 // Every selector the runner does not name is a guess. Each is marked GUESS, so a first live run that fails points at it.
 import { cpus, tmpdir } from 'node:os'
@@ -43,8 +43,9 @@ function profileBusy(): boolean {
 }
 
 // kind: fallback means nothing was clicked that could send, so the messenger may take the item. stopped means a Send click went
-// out and the result is unconfirmed, so nothing may send it again.
-type Kind = 'fallback' | 'security' | 'signedout' | 'stopped'
+// out and the result is unconfirmed, so nothing may send it again. limit means LinkedIn showed its invitation limit, so the run sends
+// no more invitations, and it starts no cooldown and files no finding.
+type Kind = 'fallback' | 'security' | 'signedout' | 'stopped' | 'limit'
 class Stop extends Error {
   kind: Kind
   constructor(msg: string, kind: Kind = 'fallback') { super(msg); this.kind = kind }
@@ -72,6 +73,18 @@ async function wall(p: Page): Promise<Wall | null> {
   return hit ? 'security' : null
 }
 let wallWhy = ''
+// LinkedIn's invitation limit notice. Not in wall(): a limit is no security check and starts no cooldown.
+const LIMIT_RE = /weekly invitation limit|reached the weekly limit|too many invitations|invitation limit/i // GUESS: not seen live
+async function limitWall(p: Page): Promise<boolean> {
+  const dialogs = (await p.locator('[role="dialog"]:visible, [role="alertdialog"]:visible').allInnerTexts().catch(() => [])).join(' ').slice(0, 3000)
+  const head = (await p.title().catch(() => '')) + ' ' + (await p.locator('h1').allInnerTexts().catch(() => [])).join(' ')
+  const hit = LIMIT_RE.exec(dialogs + ' ' + head)
+  if (hit) wallWhy = `the words "${hit[0]}" in a dialog or heading`
+  return !!hit
+}
+async function checkLimit(p: Page) {
+  if (await limitWall(p)) throw new Stop(`INVITATION LIMIT: ${new URL(p.url()).pathname}, ${wallWhy}`, 'limit')
+}
 async function checkWall(p: Page) {
   const w = await wall(p)
   if (!w) return
@@ -127,8 +140,10 @@ async function clearBox(page: Page, box: Locator) {
 }
 
 // ---- the item ------------------------------------------------------------------------------------------------------
-type Sent = { n: number; thread_id: string; vanity: string; post_url: string; role_id?: string; channel: string; subject?: string; name: string; company: string; to?: string; attach?: string; text_file: string }
-type Outcome = 'sent' | 'dry' | 'fallback' | 'security' | 'stopped'
+// note is 'none' for a bare connect item, which sends with no note and has an empty text file. rank orders the bare sends, 0 for any other item.
+type Sent = { n: number; thread_id: string; vanity: string; post_url: string; role_id?: string; channel: string; subject?: string; name: string; company: string; to?: string; attach?: string; text_file: string
+  note?: string; lane?: string; rank?: number }
+type Outcome = 'sent' | 'dry' | 'fallback' | 'security' | 'stopped' | 'limit'
 type Result = {
   item: string; n: number; run: string; channel: string; outcome: Outcome; route: 'script' | 'fallback'; reason: string; dry_run: boolean
   thread_id: string; chars: number; attach: string; pressed: boolean; confirmed: boolean; recorded: boolean; seconds: number; at: string
@@ -158,7 +173,8 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   let overall: ReturnType<typeof setTimeout> | undefined
   const fin = (): number => {
     clearTimeout(overall)
-    if (res.pressed && res.outcome !== 'sent') res.outcome = 'stopped' // after a click that can send, nothing else is true
+    // after a click that can send, nothing else is true, except LinkedIn's limit notice, which says it refused the invitation
+    if (res.pressed && res.outcome !== 'sent' && res.outcome !== 'limit') res.outcome = 'stopped'
     res.seconds = +((Date.now() - t0) / 1000).toFixed(1); res.at = new Date().toISOString()
     res.route = res.outcome === 'fallback' ? 'fallback' : 'script'
     try { mkdirSync(join(dir, 'send'), { recursive: true }); writeFileSync(resPath, JSON.stringify(res, null, 1) + '\n') } catch (e) { console.error('result not written: ' + (e as Error).message) }
@@ -168,15 +184,18 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   const fb = (reason: string, code = 0): number => { res.outcome = 'fallback'; res.reason = reason; exit = code; return fin() }
   // The marker is written before the first click that can send. Once it exists the item is never fallback and never pressed again.
   const mark = () => { if (closing) throw new Stop('Chrome is closing, no click was made'); mkdirSync(join(dir, 'send'), { recursive: true }); writeFileSync(markPath, new Date().toISOString() + '\n'); res.pressed = true }
-  // After a click that can send, every ending is sent or stopped. A wall keeps its exit code and its cooldown.
+  // After a click that can send, every ending is sent or stopped, except the limit notice. A wall keeps its exit code and its cooldown.
   const wrap = (s: Stop) => {
     if (s.kind === 'security') secReason = s.message
-    if (res.pressed) { res.outcome = 'stopped'; res.reason = `STOPPED: a click that can send went out, then ${s.message}` }
+    if (s.kind === 'limit') { res.outcome = 'limit'; res.reason = s.message + (res.pressed ? ', after a click that can send' : '') }
+    else if (res.pressed) { res.outcome = 'stopped'; res.reason = `STOPPED: a click that can send went out, then ${s.message}` }
     else { res.outcome = s.kind === 'signedout' ? 'fallback' : s.kind; res.reason = s.message }
-    exit = s.kind === 'security' ? 4 : s.kind === 'signedout' ? 5 : 0
+    exit = s.kind === 'security' ? 4 : s.kind === 'signedout' ? 5 : s.kind === 'limit' ? 6 : 0
   }
-  // The cooldown for a wall, and a finding for /retro for a stopped item or one sent and not recorded.
+  // The cooldown for a wall, and a finding for /retro for a stopped item or one sent and not recorded. A limit only logs itself:
+  // no cooldown and no finding, and the next run tries again.
   const after = () => {
+    if (res.outcome === 'limit') { const l = engine('--session', R, 'outreach', 'limit', '--reason', res.reason); if (l.code !== 0) console.error('outreach limit failed: ' + first(l.out)); return }
     if (secReason) { const s = engine('--session', R, 'outreach', 'stop', '--reason', secReason); if (s.code !== 0) console.error('outreach stop failed: ' + first(s.out)) }
     if (res.outcome !== 'stopped' && !res.reason.startsWith('SENT, NOT RECORDED')) return
     const f = engine('--session', R, 'finding', 'add', '--json', JSON.stringify({ kind: 'blocked', stage: /-(\w+)$/u.exec(basename(R))?.[1] ?? 'retro', id: `lm-${n}`,
@@ -204,11 +223,14 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   if (existsSync(markPath)) { res.outcome = 'stopped'; res.pressed = true; res.reason = 'already pressed once'; return fin() }
   const reply = it.channel !== 'email' && it.channel !== 'inmail' && it.channel !== 'connect' && !!it.thread_id
   if (!reply && it.channel !== 'connect') return fb(it.channel === 'email' ? 'email item' : it.channel === 'inmail' ? 'InMail is out of scope' : 'a first message is out of scope')
+  // a bare item is a connection request with no note, so its text file is empty, and decided before the empty-text check
+  const bare = it.channel === 'connect' && it.note === 'none'
   const textPath = resolve(C.REPO, it.text_file)
   if (!existsSync(textPath)) return fb('text file missing: ' + it.text_file)
   const text = readFileSync(textPath, 'utf8').replace(/\n+$/u, '')
   res.chars = text.length
-  if (!text.trim()) return fb('text file is empty')
+  if (bare && text.trim()) return fb('a no-note connect item has text in its file')
+  if (!bare && !text.trim()) return fb('text file is empty')
   if (text.length > TEXT_MAX) return fb(`text is ${text.length} characters, over the ${TEXT_MAX} that can be typed at a human pace`)
   if (pressIt && reply && !approvalLogged(R)) return fb('no logged approval in the run, so a reply is not pressed')
   if (!linkedinClear()) { res.outcome = 'security'; res.reason = 'LinkedIn security cooldown is running'; exit = 4; return fin() }
@@ -223,21 +245,21 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   if (chk.code === 2 && (!reply || (new RegExp(`session ${basename(R)}\\b`).test(chk.out) && /follow-up none/.test(chk.out)))) { res.outcome = 'sent'; res.reason = 'already sent'; res.confirmed = true; res.recorded = true; return fin() }
   if (chk.code !== 0 && chk.code !== 2) return fb('outreach check exited ' + chk.code + ': ' + first(chk.out))
   if (!reply && !it.vanity) return fb('the connect item has no vanity')
-  const max = Number(/note_max_chars\s+(\d+)/u.exec(engine('outreach', 'prospect-inputs').out)?.[1] ?? 300)
-  if (!reply && text.length > max) return fb(`note is ${text.length} characters, over prospect.note_max_chars ${max}`)
+  const max = bare ? 0 : Number(/note_max_chars\s+(\d+)/u.exec(engine('outreach', 'prospect-inputs').out)?.[1] ?? 300)
+  if (!reply && !bare && text.length > max) return fb(`note is ${text.length} characters, over prospect.note_max_chars ${max}`)
 
   try { ctx = await launch(true) } catch (e) { return fb(profileBusy() ? 'profile in use' : 'launch failed: ' + first((e as Error).message)) }
   let page: Page | undefined
   try {
     page = ctx.pages()[0] ?? (await ctx.newPage())
     if (reply) await sendReply(page, it, text, attach, pressIt, res, mark)
-    else await sendConnect(page, it, text, max, pressIt, res, mark)
+    else await sendConnect(page, it, text, max, bare, pressIt, res, mark)
     if (!pressIt) { res.outcome = 'dry'; res.reason = res.reason || `would send ${text.length} characters${attach ? ' with ' + basename(attach) : ''}` }
     else {
       res.outcome = 'sent'
       const rec = reply
         ? engine('--session', R, 'outreach', 'record', '--thread', it.thread_id, '--vanity', it.vanity, '--name', it.name, '--company', it.company, '--status', 'sent', '--notes', 'reply sent')
-        : engine('--session', R, 'outreach', 'record', ...(it.post_url ? ['--post', it.post_url] : ['--role', it.role_id ?? '']), '--vanity', it.vanity, '--name', it.name, '--company', it.company, '--channel', 'connect', '--status', 'sent', '--notes', 'invitation sent')
+        : engine('--session', R, 'outreach', 'record', ...(it.post_url ? ['--post', it.post_url] : ['--role', it.role_id ?? '']), '--vanity', it.vanity, '--name', it.name, '--company', it.company, '--channel', 'connect', '--status', 'sent', '--notes', bare ? 'invitation sent with no note' : 'invitation sent')
       res.recorded = rec.code === 0
       res.reason = res.recorded ? (reply ? 'reply sent' : 'invitation sent') : `SENT, NOT RECORDED: ${rec.code} ${first(rec.out)}`
     }
@@ -326,38 +348,127 @@ async function sendReply(page: Page, it: Sent, text: string, attach: string, pre
   throw new Stop('the sent text did not show as the newest message')
 }
 
-async function sendConnect(page: Page, it: Sent, text: string, max: number, pressIt: boolean, res: Result, mark: () => void) {
+// The profile page has no h1, so the name is the first segment of document.title, `<Name> | LinkedIn`, after an optional `(<n>) `
+// notification count. main h1 and h1 come first, in case LinkedIn brings the heading back. tried holds each source and the first
+// 30 characters it gave, for the miss reason. artefact 2026-12-11
+async function profileName(page: Page): Promise<{ name: string; tried: string }> {
+  const tried: string[] = []
+  for (const sel of ['main h1', 'h1']) {
+    const loc = page.locator(sel).first()
+    const t = (await loc.count().catch(() => 0)) ? first((await loc.innerText({ timeout: 3000 }).catch(() => '')).trim()).trim() : ''
+    tried.push(`${sel} "${t.slice(0, 30)}"`)
+    if (t) return { name: t, tried: tried.join(', ') }
+  }
+  const title = await page.title().catch(() => '')
+  tried.push(`document.title "${title.slice(0, 30)}"`)
+  const cut = title.replace(/^\(\d+\)\s+/u, '')
+  const at = cut.indexOf(' | LinkedIn')
+  return { name: at > 0 ? cut.slice(0, at).trim() : '', tried: tried.join(', ') }
+}
+
+// The top card's controls are anchors, and the card is rendered twice in the DOM, so a control is taken only where it is visible.
+// The profile's own More is scoped to main, because the global nav has a More button too. artefact 2026-12-11
+const CONNECT_SEL = 'a[aria-label^="Invite " i][aria-label$=" to connect" i]' // artefact 2026-12-11: aria-label "Invite <Name> to connect", text Connect
+const MENU_CONNECT_SEL = '[role="menuitem"][aria-label^="Invite " i][aria-label$=" to connect" i]' // artefact 2026-12-11: a[role=menuitem] under the profile's More
+const PENDING_SEL = 'a[aria-label^="Pending" i], button[aria-label^="Pending" i]' // artefact 2026-12-11 for the anchor "Pending, click to withdraw ..."; the button is GUESS
+const MORE_SEL = 'button[aria-label="More"]' // artefact 2026-12-11: main button[aria-label="More"]
+const MESSAGE_SEL = 'a[href*="messaging/compose"]' // artefact 2026-12-11: Message is a link, never a button
+
+// The first visible Connect control under scope whose aria-label names the item's person, so a Connect for anyone else is never clicked.
+async function connectFor(scope: Page | Locator, sel: string, name: string): Promise<{ el: Locator | null; hidden: number }> {
+  const all = scope.locator(sel)
+  let hidden = 0
+  for (let i = 0, n = await all.count().catch(() => 0); i < n; i++) {
+    const el = all.nth(i)
+    const who = /^invite (.+) to connect$/iu.exec(((await el.getAttribute('aria-label').catch(() => '')) ?? '').trim())?.[1] ?? ''
+    if (!who || !nameMatches(who, name)) continue
+    if (await el.isVisible().catch(() => false)) return { el, hidden }
+    hidden++
+  }
+  return { el: null, hidden }
+}
+
+// A connect item, noted or bare (note: none). Without pressIt nothing that can send is clicked: the page is read, the profile's own More
+// menu may be opened to look for Connect and is closed with Escape, and the result is dry.
+async function sendConnect(page: Page, it: Sent, text: string, max: number, bare: boolean, pressIt: boolean, res: Result, mark: () => void) {
   await page.goto(`${BASE}/in/${encodeURIComponent(it.vanity)}/`, { waitUntil: 'domcontentloaded' })
   await checkWall(page)
-  await page.locator('main h1').first().waitFor({ timeout: 25_000 }).catch(() => {})
-  // earlier threads reopen as overlays and cover the top card, so close each (runner quirk 2026-10-28)
+  await checkLimit(page) // a limit notice can show before any click
+  // the name is in document.title, and the top card's controls come in later
+  await page.waitForFunction(() => / \| LinkedIn\s*$/u.test(document.title), undefined, { timeout: 25_000 }).catch(() => {})
+  await page.locator(`main ${MORE_SEL}:visible, main ${MESSAGE_SEL}:visible, main ${CONNECT_SEL}:visible`).first().waitFor({ timeout: 15_000 }).catch(() => {})
+  await sleep(between(1500, 3000))
+  await checkWall(page)
+  await checkLimit(page)
+  // earlier threads reopen as overlays and cover the top card, so close each (runner quirk 2026-10-28). These close a chat overlay and send nothing.
   for (const b of await page.locator('button[aria-label^="Close your conversation"]').all()) await b.click({ timeout: 3000 }).catch(() => {})
-  const h1 = (await page.locator('main h1').first().innerText({ timeout: 5000 }).catch(() => ''))
-  if (!h1) { await missSample(page, res.miss_sample, 'profile name not found'); throw new Stop('profile name not found') }
-  if (!nameMatches(h1, it.name)) throw new Stop(`PROFILE MISMATCH: the page names ${h1.replace(/\s+/gu, ' ').slice(0, 40)}`)
+  const { name, tried } = await profileName(page)
+  if (!name) { await missSample(page, res.miss_sample, 'profile name not found'); throw new Stop(`profile name not found (tried: ${tried})`) }
+  if (!nameMatches(name, it.name)) throw new Stop(`PROFILE MISMATCH: the page names ${name.replace(/\s+/gu, ' ').slice(0, 40)}`)
   const card = page.locator('main').first()
-  if (await card.getByRole('button', { name: /^pending/i }).count().catch(() => 0)) throw new Stop('the profile already shows Pending')
-  const connect = card.getByRole('button', { name: /^(connect|invite .* to connect)/i }).first() // GUESS: the aria-label is "Invite <name> to connect"
-  const more = card.getByRole('button', { name: /^more/i }).first() // GUESS
-  const direct = (await connect.count().catch(() => 0)) > 0
-  if (!direct && !(await more.count().catch(() => 0))) { await missSample(page, res.miss_sample, 'no Connect or More button'); throw new Stop('no Connect button') }
-  // The Connect click can send an invitation with no note, so a dry run stops here and clicks nothing.
-  if (!pressIt) { res.reason = `would click ${direct ? 'Connect' : 'More, then Connect'}, then Add a note, and type ${text.length} characters`; return }
-  if (direct) { mark(); await press(page, connect) }
-  else {
-    await press(page, more)
-    const item = page.getByRole('menuitem', { name: /connect/i }).first() // GUESS: the runner says Connect sits under More
-    if (!(await item.count().catch(() => 0))) { await missSample(page, res.miss_sample, 'More has no Connect'); throw new Stop('no Connect button') }
-    mark(); await press(page, item)
+  const degree = /·\s*(1st|2nd|3rd\+?)/u.exec(await card.innerText({ timeout: 5000 }).catch(() => ''))?.[1] ?? 'not shown'
+  res.notes.push(`degree: ${degree}`)
+  // Pending in either copy of the top card: a request is out already, and clicking Pending withdraws it
+  if (await card.locator(PENDING_SEL).count().catch(() => 0)) throw new Stop('the profile already shows Pending')
+
+  let { el: connect, hidden } = await connectFor(card, CONNECT_SEL, it.name)
+  let how = 'Connect'
+  let menuOpen = false
+  const closeMenu = async () => { if (!menuOpen) return; await page.keyboard.press('Escape').catch(() => {}); await sleep(600); menuOpen = false }
+  if (!connect) {
+    const more = card.locator(`${MORE_SEL}:visible`).first()
+    if (await more.count().catch(() => 0)) {
+      await press(page, more) // opens the profile's own More menu, which sends nothing
+      menuOpen = true
+      await page.locator('[role="menuitem"]:visible').first().waitFor({ timeout: 5000 }).catch(() => {})
+      if (await page.locator(`[role="menuitem"][aria-label^="Pending" i]:visible`).count().catch(() => 0)) { await closeMenu(); throw new Stop('the profile already shows Pending') } // GUESS: Pending under More not seen live
+      const m = await connectFor(page, MENU_CONNECT_SEL, it.name)
+      connect = m.el; hidden += m.hidden
+      how = 'More, then Connect'
+    }
   }
-  const dialog = page.getByRole('dialog').first()
-  if (!(await dialog.waitFor({ timeout: 10_000 }).then(() => true, () => false))) {
-    // no note dialog: LinkedIn may have sent the invitation as it was
-    if (await page.getByText(/invitation sent/i).or(page.getByRole('button', { name: /^pending/i })).count().catch(() => 0)) throw new Stop('sent without a note')
-    await missSample(page, res.miss_sample, 'no invitation dialog'); throw new Stop('no invitation dialog after Connect')
+  if (!connect) {
+    await closeMenu()
+    if (hidden) throw new Stop('a Connect control for the person is in the page but not visible')
+    // Message and no Connect, in the top card or under More: the person is a connection already
+    if (await card.locator(MESSAGE_SEL).or(card.getByRole('link', { name: 'Message', exact: true })).count().catch(() => 0)) throw new Stop('already a connection')
+    await missSample(page, res.miss_sample, 'no Connect control'); throw new Stop('no Connect button')
+  }
+  if (!pressIt) {
+    await closeMenu()
+    res.reason = `the page names ${name.replace(/\s+/gu, ' ').slice(0, 40)}, ${degree}; would click ${how}, then ${bare ? 'Send without a note' : `Add a note, and type ${text.length} characters`}`
+    return
+  }
+
+  // From here on pressIt is set. The Connect click can send an invitation with no dialog, so the marker goes first.
+  await sleep(between(1200, 3000))
+  mark()
+  await press(page, connect)
+  await checkLimit(page)
+  // "Invitation sent" anywhere, or a Pending control in the top card. Neither was there before the click.
+  const seen = page.getByText(/invitation sent/i).or(card.locator(PENDING_SEL)).first()
+  const dialog = page.getByRole('dialog').filter({ visible: true }).first()
+  const opened = await dialog.waitFor({ timeout: 10_000 }).then(() => true, () => false)
+  await checkLimit(page)
+  if (!opened) {
+    // no dialog: LinkedIn may have sent the invitation as it was. For a bare item that is the send it wanted.
+    if (await seen.count().catch(() => 0)) { if (bare) { res.confirmed = true; return } throw new Stop('sent without a note') }
+    await missSample(page, res.miss_sample, 'no invitation dialog')
+    throw new Stop(bare ? 'no-note send not confirmed' : 'no invitation dialog after Connect')
   }
   const dismiss = async () => { await page.keyboard.press('Escape').catch(() => {}); await sleep(800) }
   if (await dialog.locator('input[type=email], input[name=email]').count().catch(() => 0)) { await dismiss(); throw new Stop('asks for email') } // GUESS
+  if (bare) {
+    // a note: none item is the one connect that sends with no note; every other connect keeps its note
+    const go = dialog.getByRole('button', { name: /send without a note/i }).first() // GUESS: confirmed at the first live send
+    if (!(await go.isEnabled({ timeout: 5000 }).catch(() => false))) { await missSample(page, res.miss_sample, 'no Send without a note'); await dismiss(); throw new Stop('no Send without a note control') }
+    await sleep(between(800, 2000))
+    await press(page, go)
+    await checkLimit(page)
+    if (!(await seen.waitFor({ timeout: 15_000 }).then(() => true, () => false))) { await checkLimit(page); throw new Stop('no-note send not confirmed') }
+    res.confirmed = true
+    return
+  }
   const add = dialog.getByRole('button', { name: /add a note/i }).first()
   if (!(await add.count().catch(() => 0))) { await dismiss(); await missSample(page, res.miss_sample, 'no Add a note'); throw new Stop('no Add a note control') }
   await press(page, add)
@@ -375,12 +486,10 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, pres
   } else res.notes.push('no note counter found')
   const go = dialog.getByRole('button', { name: /^send( invitation| now)?$/i }).first() // GUESS
   if (!(await go.isEnabled({ timeout: 5000 }).catch(() => false))) { await clearBox(page, note); await dismiss(); throw new Stop('Send button not found or disabled') }
-  mark()
   await sleep(between(800, 2000))
   await press(page, go)
-  // "Invitation sent" or a Pending button, either one
-  const seen = page.getByText(/invitation sent/i).or(page.getByRole('button', { name: /^pending/i }))
-  await seen.first().waitFor({ timeout: 15_000 }).catch(() => { throw new Stop('neither "Invitation sent" nor Pending appeared') })
+  await checkLimit(page)
+  if (!(await seen.waitFor({ timeout: 15_000 }).then(() => true, () => false))) { await checkLimit(page); throw new Stop('neither "Invitation sent" nor Pending appeared') }
   res.confirmed = true
 }
 
@@ -541,7 +650,8 @@ async function main(argv: string[]): Promise<number> {
   if (cmd === 'send' && arg && !arg.startsWith('--')) return send(arg, val('--run'), argv.includes('--press'))
   if (cmd === 'inbox') return inbox(val('--run'))
   console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder>\n' +
-    'exit 0 any LM-RESULT or LM-INBOX line, 2 usage, 3 timeout, 4 security stop, 5 signed out (run node process/tools/ea-apply.ts login)')
+    'exit 0 any LM-RESULT or LM-INBOX line, 2 usage, 3 timeout, 4 security stop, 5 signed out (run node process/tools/ea-apply.ts login), ' +
+    '6 LM-RESULT limit: LinkedIn showed its invitation limit, so send no more invitations this run')
   return 2
 }
 
