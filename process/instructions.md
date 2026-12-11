@@ -1197,6 +1197,16 @@ candidate creates the account or signs in, as the account wall rule in R6 says. 
 "drop", after the candidate grants the domain in Chrome's site permissions. On "granted" each row goes
 by the submit path. `ours` 2026-10-16
 
+Pair applications go one row at a time. A Pair application is a held row that waits on the candidate
+doing something themselves: making an account, signing in, typing a field no agent types, or solving a
+CAPTCHA. `/retro` opens one tab on that row's apply page, says in one line what the candidate does
+there, and waits without asking. The candidate says in chat when they have signed in or finished,
+and the submit path then works that row. The next row's tab opens only once this row is applied or
+held again. A tab belongs to the agent that
+opened it, and the Chrome tab hook keeps every other agent out. So when the candidate has typed into an
+applier's tab, resume that same applier to finish it. When the candidate's sign-in lives only in a tab they or `/retro` opened, `/retro` fills that tab itself, typing into each field rather than setting values by script, and the candidate sets any password and submits. When no agent can reach the tab, the candidate
+finishes and submits the form there, and `/retro` records it with `ingest sent`. `stated` 2026-12-11, no ask 2026-12-11
+
 #### Before a row is sent again
 
 A hold can mean the form already went out. `stated` 2026-11-02

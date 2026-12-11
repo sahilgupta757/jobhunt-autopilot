@@ -141,6 +141,7 @@ node process/engine.ts dedupe record --source <source> --company "<company>" --r
 - GoHire: the modal form is a cross-origin iframe, and `form_input` reports false success on the parent page. Navigate to `app.gohire.io/widget/<boardId>/<jobId>`.
 - Eightfold: a consent modal follows the upload. Address fields render only after Country of Residence is set. Commit combobox values through the element's `onChange` with a `persist()` stub.
 - Avature: click the From Device button, neutralise `input#resumeFile`'s `click()`, then set that input directly.
+- Avature (*.avature.net): the Register page is the application form and the account at once, so it needs a password from the candidate. Its compensation boxes take digits only: enter whole rupees a year (for example `pay value current_total_inr_lakh` x 100000), never text such as 'lakh' or 'negotiable', or Continue stalls and the page reloads with the resume-parsed defaults. Date fields are dd-mm-yy pickers: type the date, then click outside the field rather than pressing Escape, or the picker can overwrite the value. Values set by script do not stick; type into each field. `artefact` 2026-12-11
 - Workday: dismiss the cookie banner before computing coordinates, because it shifts content by about 150px. Once an account exists, "Use My Last Application" pre-fills the form.
 - Google Careers: the Careers profile step recurs with most fields blank. Saving it is a commit, so save it only on a clean form you are about to submit.
 - Google Careers: there is no file input. Use the proxy upload, then dispatch `dragenter`, `dragover` and `drop` on the drop zone.
@@ -148,6 +149,7 @@ node process/engine.ts dedupe record --source <source> --company "<company>" --r
 - Google Careers: Google allows three applications per 30 days. Spend them on the highest `match` rows.
 - One startup careers page: the "Make your case" modal took about 40 seconds to animate in, and the first Apply click showed an empty modal. The form gives no success URL, and the only confirmation is the on-page text "TRANSMISSION LOGGED". It saves no draft. `artefact` 2026-10-12
 - Zoho Recruit: a branded careers host submitted with no CAPTCHA. City, State, Zip, Country and Skill Set are autocompletes that ignore typing. `form_input` sets them, and the typed text persists after Escape, so no suggestion needs picking. The Duration year pickers filter on typing and accept a year only. `artefact` 2026-10-28 (F-2, 28Oct2026-1257-hunt)
+- Oracle Candidate Experience (*.fa.*.oraclecloud.com, hcmUI/CandidateExperience): the email and code sign-in does not carry into a new tab an agent opens. Each application asks again for an email, a terms checkbox and an emailed code. Agents never tick terms or enter codes, so the row is a Pair application. The candidate signs in and finishes the form in their own tab, and /retro records it with `ingest sent`. `artefact` 2026-12-11
 
 ## Open findings
 
