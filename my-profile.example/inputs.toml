@@ -187,6 +187,18 @@ roles_match_min = 70
 roles_per_run = 5
 # LinkedIn pages the roles lane may load in one run to find people: job pages, people searches and profiles.
 people_searches_per_run = 20
+# Place order for ranking people and roles, best first. Words split by "|" inside one entry share a rank.
+location_order = ["remote"]
+# Words in a headline that mark a recruiter or talent person.
+recruiter_terms = ["recruiter", "talent", "acquisition", "hiring", "hr"]
+# Bare connection requests, with no hiring post or role behind them, one run may send.
+connect_only_per_run = 10
+# Connections-lane requests one run may send.
+connections_per_run = 10
+# Connections-lane requests per rolling 7 days.
+connections_per_week = 50
+# Connections-lane requests one /retro sitting may send.
+connections_per_retro = 10
 
 [phone]
 # The GitHub account that phone:publish may publish to. A different gh login is refused.

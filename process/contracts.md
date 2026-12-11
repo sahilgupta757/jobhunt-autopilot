@@ -213,6 +213,7 @@ check this file yet. A row is seeded when `outreach record` runs with no `--thre
 | `pending` | Empty by default. On a `sent` row it holds the follow-up to that person: `drafted` or `declined`. `record --status sent` clears it, and `--status skipped` clears `drafted`. An `accepted` row takes `drafted` there too |
 | `replied_date` | The date of the person's first reply to our message, `YYYY-MM-DD`. `outreach replied` sets it and never overwrites it. The yield report reads it |
 | `role_id` | The prospects.csv id of the applied or held role a `roles` lane row is about. Empty on every other row, and on rows from before 10 Nov 2026 |
+| `lane` | The `/outreach` lane that last wrote the row: `roles`, `posts` or `connections`. `record --lane` sets it on a new row and on every update, and an empty `--lane` leaves it. A row from before the column reads it empty, and `laneOf` (`process/lib/lane.ts`) infers `roles` from `role_id`, else `posts` from `post_url`, else empty. `ours` 2026-12-11 |
 
 A row is found by five keys in order, and the first hit wins:
 
@@ -296,6 +297,8 @@ the lines cannot cover is held at `drafted`, and approve prints `over budget: <l
 roles due <n>, listing <k> (prospect.roles_match_min <m>, prospect.roles_per_run <cap>)
 id <id>  match <match>  status <applied|held|skipped>  first <marks joined by commas, or ->  company <company>  role <role>  link <link>  contact <contact, or ->
 ```
+
+The `[prospect]` table also holds six keys for the connect-only and connections work. `location_order` is a list of places, best first, where an entry may hold alternatives split by `|` that share one rank. `recruiter_terms` is a list of headline words that mark a recruiter. `connect_only_per_run`, `connections_per_run`, `connections_per_week` and `connections_per_retro` are integers of 1 or more. A missing or mistyped key exits 2 from `prospectInputs`. `ours` 2026-12-11
 
 ### roles/<id>.md
 

@@ -18,7 +18,7 @@
 //
 // Usage (through engine.ts)
 //     outreach check  [--thread T] [--post P] [--vanity V] [--name N] [--company C] [--role R]   exit 2 when status is sent or accepted
-//     outreach record [--thread T] [--post P] [--vanity V] [--name N] [--company C] [--role R] --status S
+//     outreach record [--lane L] [--thread T] [--post P] [--vanity V] [--name N] [--company C] [--role R] --status S
 //                     [--channel CH] [--date D] [--notes X] [--by-candidate]   status sent needs --session R, or --by-candidate
 //     outreach drafted                    rows at status drafted, and sent rows with pending drafted, with post and session
 //     outreach inputs                     the [outreach] keys in inputs.toml; an absent quote is an open question
@@ -46,6 +46,7 @@ import { basename, join, relative, resolve } from 'node:path'
 import * as C from '../constants.ts'
 import { readDicts, writeDicts, type CsvRow } from '../lib/csv.ts'
 import { decodeStrict, isoSeconds, pyStrip, strftime } from '../lib/py.ts'
+import { laneOf } from '../lib/lane.ts'
 import { Help, UsageError, locked, normaliseCompany, parseSub } from './dedupe.ts'
 import { ingest, IngestError } from './ingest.ts'
 import { Exit, withLock, writeAtomic, type Out } from './io.ts'
@@ -157,7 +158,7 @@ const wentOut = (r: CsvRow): boolean => r['status'] === 'sent' || r['status'] ==
 // An empty column on the row is filled from `who`; a different thread id replaces the old one,
 // and the old one is kept in the notes. `channel` sets the channel of a new row, default message, and of
 // a row not yet sent; empty leaves it alone.
-export function record(who: Who, status: string, date: string, notes: string, channel = ''): Recorded {
+export function record(who: Who, status: string, date: string, notes: string, channel = '', lane = ''): Recorded {
   const run = runFolder()
   const session = run ? basename(run) : ''
   return locked(C.CONTACTED, (): Recorded => {
@@ -182,6 +183,7 @@ export function record(who: Who, status: string, date: string, notes: string, ch
         ['name', pyStrip(who.name)], ['company', pyStrip(who.company)], ['role_id', pyStrip(who.role ?? '')]]
       for (const [col, value] of fill) if (value && !pyStrip(hit[col] ?? '')) hit[col] = value
       if (channel && !INVITED.has(hit['status'] ?? '')) hit['channel'] = channel
+      if (lane) hit['lane'] = lane
       if (hit['status'] === 'sent' && ANSWERED.has(status)) {
         hit['status'] = status
         hit['pending'] = ''
@@ -203,7 +205,7 @@ export function record(who: Who, status: string, date: string, notes: string, ch
     const row: CsvRow = {
       thread_id: pyStrip(who.thread), vanity: normaliseVanity(who.vanity), post_url: normalisePost(who.post),
       name: pyStrip(who.name), company: pyStrip(who.company), channel: channel || 'message', status,
-      first_date: date, last_date: date, session, notes: line, pending: '', role_id: pyStrip(who.role ?? ''),
+      first_date: date, last_date: date, session, notes: line, pending: '', role_id: pyStrip(who.role ?? ''), lane,
     }
     rows.push(row)
     save(rows)
@@ -271,12 +273,16 @@ export interface ProspectInputs {
   posted_within: string; max_search_pages: number; invites_per_day: number; invites_per_week: number
   withdraw_after_days: number; max_pending_invites: number; inmail_per_month: number; note_max_chars: number
   security_cooldown_hours: number; max_sends_per_run: number
+  location_order: string[]; recruiter_terms: string[]
+  connect_only_per_run: number; connections_per_run: number; connections_per_week: number; connections_per_retro: number
 }
 
 const TAG_LISTS = ['hiring_tags', 'role_tags', 'place_tags', 'ignored_tags'] as const
 const POSTED_WITHIN = ['past-24h', 'past-week', 'past-month']
 const PROSPECT_COUNTS = ['max_search_pages', 'invites_per_day', 'invites_per_week', 'withdraw_after_days',
-  'max_pending_invites', 'inmail_per_month', 'note_max_chars', 'security_cooldown_hours', 'max_sends_per_run'] as const
+  'max_pending_invites', 'inmail_per_month', 'note_max_chars', 'security_cooldown_hours', 'max_sends_per_run', 'connect_only_per_run', 'connections_per_run',
+  'connections_per_week', 'connections_per_retro'] as const
+const PROSPECT_STRING_LISTS = ['location_order', 'recruiter_terms'] as const
 const ZERO_TURNS_OFF = new Set(['invites_per_day', 'invites_per_week', 'inmail_per_month'])   // 0 stops that channel
 
 // The [prospect] keys, checked in the order the table lists them. It is not in SCHEMA, so a profile
@@ -294,6 +300,10 @@ export function prospectInputs(): ProspectInputs {
     const v = need(k)
     const min = ZERO_TURNS_OFF.has(k) ? 0 : 1
     if (!(typeof v === 'number' && Number.isInteger(v) && v >= min)) inputsFail(`key prospect.${k} must be an integer of ${min} or more`)
+  }
+  for (const k of PROSPECT_STRING_LISTS) {
+    const v = need(k)
+    if (!(Array.isArray(v) && v.every((x) => typeof x === 'string' && x.trim() !== ''))) inputsFail(`key prospect.${k} must be a list of non-empty strings`)
   }
   return t as unknown as ProspectInputs
 }
@@ -1028,11 +1038,11 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
     text: 'Exit 2 when the matching row is at status sent or accepted, and say whether a follow-up is pending. Give at least one key: --thread, --post, --vanity, --role, or --name with --company.',
   },
   record: {
-    usage: `usage: engine.ts [--session R] outreach record [-h] ${KEYS}\n                               --status {${C.CONTACT_STATUSES.join(',')}}\n                               [--channel {${C.CONTACT_CHANNELS.join(',')}}] [--date YYYY-MM-DD] [--notes NOTES] [--by-candidate]\n`,
-    opts: [...KEY_OPTS, '--status', '--channel', '--date', '--notes'],
-    text: 'Upsert one row in contacted.csv. --date defaults to today and sets last_date, and first_date on a new row. --channel sets the channel of a new row, default message, or of a row not yet sent. A sent row stays sent: drafted and declined set its pending column, sent clears it, and skipped clears a pending drafted. A sent connect row may move to accepted or withdrawn, and keeps its send date in last_date. An accepted row takes drafted, sent and skipped like a sent row and stays accepted, and sent leaves its last_date alone. Any other status on an accepted row, or any on a withdrawn one, exits 2. Status sent needs the global --session flag naming a run whose approved.json has a send item for this person, and exits 2 without it. --by-candidate replaces that check for a message the candidate typed themselves, which no run sent, and adds the note "sent by the candidate". A repeat send to a connect or inmail row keeps its first last_date.',
+    usage: `usage: engine.ts [--session R] outreach record [-h] ${KEYS}\n                               --status {${C.CONTACT_STATUSES.join(',')}}\n                               [--channel {${C.CONTACT_CHANNELS.join(',')}}] [--lane {${C.OUTREACH_LANES.join(',')}}] [--date YYYY-MM-DD] [--notes NOTES] [--by-candidate]\n`,
+    opts: [...KEY_OPTS, '--status', '--channel', '--lane', '--date', '--notes'],
+    text: 'Upsert one row in contacted.csv. --date defaults to today and sets last_date, and first_date on a new row. --channel sets the channel of a new row, default message, or of a row not yet sent. --lane names the /outreach lane writing the row and is set on a new row and on every update. A sent row stays sent: drafted and declined set its pending column, sent clears it, and skipped clears a pending drafted. A sent connect row may move to accepted or withdrawn, and keeps its send date in last_date. An accepted row takes drafted, sent and skipped like a sent row and stays accepted, and sent leaves its last_date alone. Any other status on an accepted row, or any on a withdrawn one, exits 2. Status sent needs the global --session flag naming a run whose approved.json has a send item for this person, and exits 2 without it. --by-candidate replaces that check for a message the candidate typed themselves, which no run sent, and adds the note "sent by the candidate". A repeat send to a connect or inmail row keeps its first last_date.',
   },
-  drafted: { usage: 'usage: engine.ts outreach drafted [-h]\n', opts: [], text: 'Print every row at status drafted and every sent row with pending drafted.' },
+  drafted: { usage: `usage: engine.ts outreach drafted [-h] [--lane {${C.OUTREACH_LANES.join(',')}}]\n`, opts: ['--lane'], text: 'Print every row at status drafted and every sent row with pending drafted, with its lane. --lane prints only the rows of that lane.' },
   inputs: { usage: 'usage: engine.ts outreach inputs [-h]\n', opts: [], text: 'Print the [outreach] keys. An absent quote prints as an open question.' },
   'prospect-inputs': { usage: 'usage: engine.ts outreach prospect-inputs [-h]\n', opts: [], text: 'Print the [prospect] keys. Exit 2 naming the first missing or mistyped key.' },
   queries: { usage: 'usage: engine.ts outreach queries [-h]\n', opts: [], text: 'Print one line per post search: the pass, first or all, then the URL. Every first line comes before every all line.' },
@@ -1147,7 +1157,11 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
       }
     }
     let r: Recorded
-    try { r = record(who, status, date, notes, channel) } catch (e) {
+    const lane = v('--lane')
+    if (lane && !(C.OUTREACH_LANES as readonly string[]).includes(lane)) {
+      return fail(`argument --lane: invalid choice: '${lane}' (choose from ${C.OUTREACH_LANES.join(', ')})`)
+    }
+    try { r = record(who, status, date, notes, channel, lane) } catch (e) {
       if (e instanceof RecordError) return fail(e.message)
       throw e
     }
@@ -1155,11 +1169,15 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     return 0
   }
   if (cmd === 'drafted') {
-    const rows = load().filter((r) => stateOf(r) === 'drafted')
+    const lane = v('--lane')
+    if (lane && !(C.OUTREACH_LANES as readonly string[]).includes(lane)) {
+      return fail(`argument --lane: invalid choice: '${lane}' (choose from ${C.OUTREACH_LANES.join(', ')})`)
+    }
+    const rows = load().filter((r) => stateOf(r) === 'drafted' && (!lane || laneOf(r) === lane))
     if (!rows.length) { out('no drafted rows\n'); return 0 }
     for (const r of rows) {
       out(`${keyOf(r)}${r['pending'] ? '  (follow-up)' : ''}  name ${r['name'] || '-'}  company ${r['company'] || '-'}  vanity ${r['vanity'] || '-'}  last ${r['last_date']}` +
-          `${r['post_url'] ? `  post ${r['post_url']}` : ''}${r['role_id'] ? `  role ${r['role_id']}` : ''}${r['session'] ? `  session ${r['session']}` : ''}\n`)
+          `${r['post_url'] ? `  post ${r['post_url']}` : ''}${r['role_id'] ? `  role ${r['role_id']}` : ''}  lane ${laneOf(r) || '-'}${r['session'] ? `  session ${r['session']}` : ''}\n`)
     }
     return 0
   }
