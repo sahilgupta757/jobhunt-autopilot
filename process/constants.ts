@@ -83,7 +83,8 @@ export const SESSION_SUFFIX = 'hunt'
 // An /outreach run works in <SESSION_NAME_FORMAT>-outreach, with its drafts under STAGE_DIR/OUTREACH_STAGE.
 export const OUTREACH_SUFFIX = 'outreach'
 // The /outreach lanes, in the order a bare run works them. A new lane is a name here, an O1 step in R14 and a runner section.
-export const OUTREACH_LANES = ['roles', 'posts'] as const
+export const OUTREACH_LANES = ['roles', 'posts', 'connections'] as const
+export type OutreachLane = typeof OUTREACH_LANES[number]
 export const RETRO_SUFFIX = 'retro'
 export const PROFILE_SUFFIX = 'profile'
 export const OUTREACH_STAGE = 'outreach'
@@ -599,6 +600,8 @@ export const HELD_OUTCOMES: ReadonlySet<string> = new Set(['held', 'blocked_info
 export const TRIAGE_COMPONENTS = ['fd_30', 'ai_25', 'reach_20', 'level_15', 'stack_10'] as const
 export const HELD_PREFIX = 'HELD:'       // a hold for the candidate's review: `skipped` at any match
 export const EA_FLOOR_REASON = 'HELD: easy apply floor, outreach works it' // R1 row 9: /outreach roles takes the row, /retro does not list it
+// A naukri_search row under scores.ns_match_floor, the same rule as the Easy Apply floor: /outreach roles may take it, /retro does not list it. `stated` 2026-12-13
+export const NS_FLOOR_REASON = 'HELD: naukri search floor, outreach works it'
 export const DECLINED_PREFIX = 'declined (Not interested):' // ingest's note on a Naukri invite the applier answered with Not interested
 export const HELD_AGED = 'held too long' // ingest age's note on a held row it retired
 export const SWEEP_ROW_REQUIRED = ['source', 'channel', 'company', 'role', 'link'] as const
@@ -659,8 +662,9 @@ export const DISTINCT_COLS = ['job_id_a', 'job_id_b', 'date', 'reason'] as const
 // `accepted` and `withdrawn` apply only to `connect` rows. `sent` is sticky, except that a `connect` row
 // moves from `sent` to `accepted` or `withdrawn`. `pending` holds a drafted or declined follow-up to a
 // sent person, and is empty otherwise. `role_id` is the prospects.csv id of the role a roles lane row is about, and is empty on every other row.
+// `lane` is the /outreach lane that last wrote the row; an old row reads with it empty and lib/lane.ts infers it.
 export const CONTACTED_COLS = ['thread_id', 'vanity', 'post_url', 'name', 'company', 'channel', 'status', 'first_date',
-  'last_date', 'session', 'notes', 'pending', 'replied_date', 'role_id'] as const
+  'last_date', 'session', 'notes', 'pending', 'replied_date', 'role_id', 'lane'] as const
 export const CONTACT_STATUSES = ['drafted', 'sent', 'declined', 'skipped', 'accepted', 'withdrawn'] as const
 export const CONTACT_CHANNELS = ['message', 'inmail', 'connect', 'email'] as const
 export const BOARD_COLS = ['id', 'company', 'role', 'link', 'source', 'channel', 'lane', 'match', 'resume', 'owner',

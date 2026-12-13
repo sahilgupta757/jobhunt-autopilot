@@ -12,7 +12,7 @@ import type { Card } from './types.ts'
 
 export type { OpenRun, Run }
 export type RunsData = { runs: Run[]; open: OpenRun | null; cooldownUntil: string | null }
-export type CampaignKey = 'naukri' | 'naukri_search' | 'hirist' | 'uplers' | 'remote_boards' | 'linkedin-ea' | 'linkedin-ex' | 'roles' | 'posts'
+export type CampaignKey = 'naukri' | 'naukri_search' | 'hirist' | 'uplers' | 'remote_boards' | 'linkedin-ea' | 'linkedin-ex' | 'roles' | 'posts' | 'connections'
 
 export interface Campaign {
   key: CampaignKey
@@ -34,7 +34,7 @@ export function isLive(c: Campaign): boolean {
 
 export const CAMPAIGNS: readonly Campaign[] = [
   { key: 'naukri', title: 'Naukri invites', blurb: 'Recruiter invites from the Naukri inbox, answered whatever the score', lanes: 'Naukri', command: '/hunt --naukri', caps: [], linkedin: false, people: false },
-  { key: 'naukri_search', title: 'Naukri search', blurb: 'Roles found by search on Naukri, applied with Quick apply', lanes: 'Naukri search', command: '/hunt --naukri-search', caps: [], linkedin: false, people: false },
+  { key: 'naukri_search', title: 'Naukri search', blurb: 'Roles found by search on Naukri, applied with Quick apply', lanes: 'Naukri search', command: '/hunt --naukri-search', caps: ['max_queries_per_run', 'max_rows_per_run', 'min_rows_per_run', 'posted_within_days'], linkedin: false, people: false },
   { key: 'hirist', title: 'Hirist', blurb: 'Roles found by search on Hirist, applied with its one-click Apply', lanes: 'Hirist', command: '/hunt --hirist', caps: [], linkedin: false, people: false },
   { key: 'uplers', title: 'Uplers', blurb: 'Roles found by search on Uplers, applied with Apply Now', lanes: 'Uplers', command: '/hunt --uplers', caps: [], linkedin: false, people: false },
   { key: 'remote_boards', title: 'Remote boards', blurb: 'Remote roles from four public board feeds, any country, any time zone', lanes: 'Remote OK, Himalayas, Remotive and We Work Remotely', command: '/hunt --remote-boards', caps: ['max_rows_per_run', 'posted_within_days'], linkedin: false, people: false },
@@ -42,6 +42,7 @@ export const CAMPAIGNS: readonly Campaign[] = [
   { key: 'linkedin-ex', title: 'LinkedIn external', blurb: 'Roles that apply on the company form', lanes: 'LinkedIn external', command: '/hunt --linkedin-ex', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: true, people: false },
   { key: 'roles', title: 'Role contacts', blurb: 'One person at each applied or held role above the bar', lanes: 'LinkedIn people at applied and held roles', command: '/outreach --roles', caps: ['roles_match_min', 'roles_per_run', 'people_searches_per_run', 'invites_per_day', 'invites_per_week', 'max_pending_invites', 'inmail_per_month'], linkedin: true, people: true },
   { key: 'posts', title: 'Hiring posts', blurb: 'Outreach, within the prospect caps', lanes: 'LinkedIn hiring posts', command: '/outreach --posts', caps: ['invites_per_day', 'invites_per_week', 'max_pending_invites', 'inmail_per_month', 'withdraw_after_days'], linkedin: true, people: true },
+  { key: 'connections', title: 'Connections', blurb: 'Messages to people already in your network, sent from /retro.', lanes: 'Messages to existing connections', command: '/outreach --connections', caps: ['connections_per_run', 'connections_per_week'], linkedin: true, people: true },
 ]
 
 // A run belongs to a campaign when it touched that channel. An outreach run belongs to the lane it worked. A hunt belongs to every channel
@@ -158,9 +159,10 @@ const squash = (t: string): string => t.toLowerCase().replace(/\s+/gu, ' ').trim
 // row that came from a post, because a /retro reply overwrites the row's session. A role campaign matches by company.
 export function contactsOf(contacts: readonly Contact[], s: Pick<Stat, 'campaign' | 'runs'>, companies: readonly string[]): Contact[] {
   if (s.campaign.key === 'roles') return contacts.filter((c) => c.fromRole)
+  if (s.campaign.key === 'connections') return s.runs.length ? contacts.filter((c) => c.lane === 'connections') : []
   if (s.campaign.people) {
     const names = new Set(s.runs.map((r) => r.name))
-    return contacts.filter((c) => !c.fromRole && ((c.session !== '' && names.has(c.session)) || c.fromPost))
+    return contacts.filter((c) => !c.fromRole && c.lane !== 'connections' && ((c.session !== '' && names.has(c.session)) || c.fromPost))
   }
   const co = new Set(companies.map(squash).filter(Boolean))
   return contacts.filter((c) => c.company !== '' && co.has(squash(c.company)))

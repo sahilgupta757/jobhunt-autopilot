@@ -1,7 +1,7 @@
 ---
 name: outreach
-description: Writes first contacts on LinkedIn, in lanes. The roles lane finds one person at each applied or held role above the bar. The posts lane searches LinkedIn posts for open roles and judges each one. /outreach runs every live lane, roles first. /outreach --roles or /outreach --posts runs one. It drafts, sends within the prospect caps and withdraws stale connection requests, in one run. It is AFK, asks nothing and never sends email. It does not touch the inbox, because /retro reads, drafts and sends every reply. /outreach status prints a read-only report. /outreach --dry-run runs the whole flow, with or without a lane flag, and sends nothing.
-argument-hint: "[--dry-run | --roles | --posts | status]"
+description: Writes first contacts on LinkedIn, in lanes. The roles lane finds one person at each applied or held role above the bar. The posts lane searches LinkedIn posts for open roles and judges each one. The connections lane drafts messages to existing connections for /retro. /outreach runs every live lane, roles first. /outreach --roles, --posts or --connections runs one, and --connect-only sends bare connection requests with no note from the roles and posts lanes. It drafts, sends within the prospect caps, checks which requests were accepted and withdraws stale connection requests, in one run. It is AFK, asks nothing and never sends email. It does not touch the inbox, because /retro reads, drafts and sends every reply. /outreach status prints a read-only report. /outreach --dry-run runs the whole flow, with or without a lane flag, and sends nothing.
+argument-hint: "[--dry-run | --roles | --posts | --connect-only | --connections | status]"
 disable-model-invocation: true
 allowed-tools: Read, Grep, Glob, Agent, Bash(node process/engine.ts:*), Bash(cp -R my-sessions/ledger:*), Bash(node process/tools/li-msg.ts:*), Bash(git status:*)
 ---
@@ -17,8 +17,8 @@ The procedure is R14 in `process/instructions.md`. This file only says where to 
 
 ## /outreach
 
-Open `process/instructions.md` and follow R14 in order. `/outreach` always runs steps O0, O1a for `roles`,
-O1b for `posts`, O1c and O3, in one run folder. Each step names who does the work, which model it runs on
+Open `process/instructions.md` and follow R14 in order. `/outreach` runs steps O0, O0b, O1a for `roles`,
+O1b for `posts`, O1d for `connections`, O1c and O3, in one run folder, each for the lanes it keeps. Each step names who does the work, which model it runs on
 and the exact commands. `stated` 2026-11-10
 
 Invoking `/outreach` is the go-ahead for finding a person for each due role, searching the posts, and drafting and sending the drafts in O1c. The run
@@ -32,8 +32,15 @@ goes on and the parent logs that line. `stated` 2026-11-25 The run ends with `ou
 existing prospects, with no go-ahead and no question, and the run still never reads the mailbox or the
 LinkedIn inbox. `stated` 2026-11-30
 
+`--connect-only` changes the `roles` and `posts` lanes. Each person who is not a connection gets a bare
+connection request with no note, sent in O1c by `li-msg.ts` in the candidate's location order, and the
+run stops at the first LinkedIn limit notice. `--connections` runs the `connections` lane alone, which
+drafts messages to existing connections. The run never sends them, and `/retro` does after the candidate
+says send. Every run first checks which sent requests were accepted, in O0b. `stated` 2026-12-10
+
 You are the orchestrator. You dispatch the agents each step names and you never do their work. The
-post-reader runs O1a in roles mode and O1b in posts mode, and the messenger runs O1c.
+post-reader runs O1a in roles mode, O1b in posts mode and O1d in connections mode, and the messenger runs
+O1c for the noted items.
 
 If `outreach lanes` exits 2, or the flag's lane is not live, the skill reports in one line and stops, as O0 step 2 says. You open no browser page, and you never send a
 message or an invitation yourself. Name the model on every Agent call, as each step says. File every
@@ -42,7 +49,7 @@ stop as `### When a step stops` in R14 says.
 ## /outreach --dry-run
 
 `--dry-run` runs O0 to O3 on a copy of the ledger and never sends a message, an InMail or a connection
-request. It combines with `--roles` and `--posts`. It still takes the run folder and respects the
+request. It combines with `--roles`, `--posts`, `--connect-only` and `--connections`. It still takes the run folder and respects the
 security cooldown. Follow R15 of `process/instructions.md`. The run ends by saying that nothing was sent,
 listing what would have gone out and telling the candidate that `/outreach` without the flag runs it
 live. `stated` 2026-11-26
@@ -67,4 +74,4 @@ and nothing about the inbox.
 
 ## Arguments
 
-`status`, `--dry-run`, `--roles` and `--posts` are the arguments. A bare `/outreach` runs every live lane, `roles` first. Any other argument gets a one-line reply naming the four, and the run does not start. `stated` 2026-11-10
+`status`, `--dry-run`, `--roles`, `--posts`, `--connect-only` and `--connections` are the arguments. A bare `/outreach` runs every live lane, `roles` first. Any other argument gets a one-line reply naming the six, and the run does not start. `--connect-only` together with `--connections` gets the same reply. `stated` 2026-11-10, the two new ones `stated` 2026-12-10

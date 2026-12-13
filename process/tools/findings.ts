@@ -556,7 +556,7 @@ export function heldSkipped(since: Date | null): number {
   const from = since === null ? '' : strftime('%Y-%m-%d', since)
   // A row `ingest age` retired also carries HELD:, but that was a wait that ran out, not a scoring decision.
   return csvRows(C.PROSPECTS).filter((r) => rget(r, 'status') === 'skipped' && (rget(r, 'notes') ?? '').includes(C.HELD_PREFIX)
-    && !(rget(r, 'notes') ?? '').includes(C.HELD_AGED) && !(rget(r, 'notes') ?? '').includes(C.EA_FLOOR_REASON) && (rget(r, 'date_found') ?? '') >= from).length
+    && !(rget(r, 'notes') ?? '').includes(C.HELD_AGED) && !(rget(r, 'notes') ?? '').includes(C.EA_FLOOR_REASON) && !(rget(r, 'notes') ?? '').includes(C.NS_FLOOR_REASON) && (rget(r, 'date_found') ?? '') >= from).length
 }
 
 const OPEN_STATUS = (status: string): boolean => !['applied', 'skipped', 'wrong_job', 'dropped'].includes(status) && !C.WAITING_STATUSES.has(status)

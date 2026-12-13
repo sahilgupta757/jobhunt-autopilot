@@ -83,7 +83,7 @@ export function Campaigns({ data, down, cards, onConversation }: { data: RunsDat
         <FilterRow cap="Campaigns" count={all.length} />
         <DataTable label="Campaigns" columns={COLS} groups={[{ key: 'applications', head: 'Applications', rows: all.filter((s) => !s.campaign.people) }, { key: 'outreach', head: 'Outreach', rows: all.filter((s) => s.campaign.people) }]} shut={shut} onGroup={(k) => setShut((p) => { const x = new Set(p); if (!x.delete(k)) x.add(k); return x })} id={(s) => s.campaign.key} onRow={(s) => go(addr('campaigns', s.campaign.key))} focusable />
         <p className="page-note">
-          A role counts under the channel that found it, whichever run worked it. A full hunt, started with /hunt, works every application campaign in one run. Held is what waits now. Role contacts and Hiring posts count people drafted, messages sent and replies from the people messaged.
+          A role counts under the channel that found it, whichever run worked it. A full hunt, started with /hunt, works every application campaign in one run. Held is what waits now. Role contacts and Hiring posts count people drafted, messages sent and replies from the people messaged. Connections counts drafts only, because its messages are sent in /retro.
         </p>
       </div>
     </>
@@ -154,7 +154,7 @@ function RunsTable({ runs, openName, c }: { runs: Run[]; openName: string | null
   )
 }
 
-const LANE: Record<string, string> = { naukri: 'Naukri', naukri_search: 'Naukri search', hirist: 'Hirist', uplers: 'Uplers', remote_boards: 'Remote boards', 'linkedin-ea': 'LinkedIn Easy Apply', 'linkedin-ex': 'LinkedIn external', roles: 'Role contacts', posts: 'Hiring posts' }
+const LANE: Record<string, string> = { naukri: 'Naukri', naukri_search: 'Naukri search', hirist: 'Hirist', uplers: 'Uplers', remote_boards: 'Remote boards', 'linkedin-ea': 'LinkedIn Easy Apply', 'linkedin-ex': 'LinkedIn external', roles: 'Role contacts', posts: 'Hiring posts', connections: 'Connections' }
 
 // The Retro numbers, cut to the rows this campaign's runs had on their boards. A person is not a role, so Hiring posts gets its own totals.
 function Results({ s, onConversation }: { s: Stat; onConversation?: (ref: string) => void }) {

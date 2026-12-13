@@ -32,9 +32,10 @@ it leaves both LinkedIn lanes off that line and names them on a `Paused:` line. 
 
 ## /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --naukri-search, /hunt --hirist, /hunt --uplers or /hunt --remote-boards
 
-The flag runs one lane only. Any lane flags may be given together, as `/hunt --naukri --naukri-search --uplers`, and then the run works each named lane: pass `--lanes <lane> <lane>` to `session open` and dispatch one sweep agent for each in step 2. `--linkedin-ea` is lane `linkedin-ea`, the Easy Apply roles.
+The flag runs one lane only, except `--naukri`, which runs both Naukri lanes. Any lane flags may be given together, as `/hunt --naukri --uplers`, and then the run works each named lane: pass `--lanes <lane> <lane>` to `session open` and dispatch one sweep agent for each in step 2. `--linkedin-ea` is lane `linkedin-ea`, the Easy Apply roles.
 `--linkedin-ex` is lane `linkedin-ex`, the roles that apply through an external link. `--naukri` is
-lane `naukri`, the recruiter invites in the Naukri inbox, and a bare `--naukri` means invites only. `--naukri-search` is lane `naukri_search`, the roles found by search on Naukri and applied with Quick apply. `--hirist` is lane `hirist`, the roles found
+lane `naukri`, the recruiter invites in the Naukri inbox, together with lane `naukri_search`, the roles found by search on
+Naukri, when it is live. Pass whichever of the two are live, invites first, as `--lanes naukri naukri_search`. `--naukri-search` is lane `naukri_search` alone. `--hirist` is lane `hirist`, the roles found
 by search on Hirist. `--uplers` is lane `uplers`, the roles found by search on Uplers and applied with Apply Now. `stated` 2026-12-02 `--remote-boards` is lane `remote_boards`, the remote roles read from the public feeds of Remote OK, Himalayas, Remotive and We Work Remotely. Follow the
 same steps as a bare `/hunt`, with two changes. Pass `--lanes <lane>` to `session open` in step 1,
 and dispatch the sweep agent for that lane only in step 2. If the lane is on neither preflight's
@@ -43,7 +44,7 @@ are live. If the lane is on the `Paused:` line, step 1 files a `blocked` finding
 nothing worked. `go` may come with a flag, and changes nothing.
 
 You are the orchestrator. You dispatch the agents each step names and you never do their work. You
-open no browser page, because each browser agent pins Chrome itself. The things you run yourself are the Easy Apply script, as step 3c-1 of `process/instructions.md` says, and the Naukri script, as step 2 and step 3c-2 say. Hirist has no script, so its sweep and applier agents run in the pinned Chrome. `stated` 2026-11-27 You never stop to ask the
+open no browser page, because each browser agent pins Chrome itself. The things you run yourself are the Easy Apply script, as step 3c-1 of `process/instructions.md` says, the Naukri script for both Naukri lanes, as step 2 and step 3c-2 say, and the Hirist script when `[hirist] script` is true in `inputs.toml`, as step 2 and step 3c-3 say. With it off, the default, the Hirist sweep and applier agents run in the pinned Chrome. You never stop to ask the
 candidate anything. A row that needs them is held, and `/retro` takes it up when they choose. Name
 the model on every Agent call, as each step says.
 

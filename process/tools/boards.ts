@@ -98,11 +98,19 @@ function boardLink(raw: string): string {
 }
 const TZ_ONLY = /time\s?zones?|^(utc|gmt)\b|\b(utc|gmt)[+-]/iu
 const ANYWHERE = /worldwide|anywhere|global/iu
+// A bare "Remote" names no place, so it scopes nothing, as an empty location does. `ours` 2026-12-13
+const NO_PLACE = /^(100% |fully |full[- ]time )?remote( only| first| ok)?$/iu
+// Words in a JD that open a region-tagged role to a candidate abroad: R1 says the JD's words decide, and contractor or
+// employer-of-record hiring counts as remote anywhere. `ours` 2026-12-13
+const OPENS = /\b(independent contractor|as a contractor|contractor basis|contract basis|employer of record|EOR|deel|oyster hr|remote\.com|anywhere in the world|work from anywhere|from any country|in any country|all countries|worldwide|globally distributed|global team)\b/iu
 
-// A reason to drop from a location value alone: it names places and none is reachable. Time zones are ignored.
-function scopeReason(location: string): string | null {
-  const places = location.split(',').map((p) => p.trim()).filter((p) => p && !TZ_ONLY.test(p))
+// A reason to drop from a location value alone: it names places and none is reachable. Time zones and a bare Remote are ignored.
+// A board's region tag can be narrower than the JD, so a JD that hires contractors or through an employer of record, or names
+// the world, keeps the row for the matcher, which reads the JD.
+function scopeReason(location: string, description = ''): string | null {
+  const places = location.split(',').map((p) => p.trim()).filter((p) => p && !TZ_ONLY.test(p) && !NO_PLACE.test(p))
   if (!places.length || places.some((p) => ANYWHERE.test(p) || reachTier(p) !== 'unstated')) return null
+  if (OPENS.test(htmlToText(description))) return null
   return `remote but scoped to ${location}`
 }
 
@@ -239,7 +247,9 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
   try { const d: unknown = JSON.parse(readFileSync(stamp, 'utf8')); if (isTable(d)) fetched = d as Record<string, string> } catch { /* none yet */ }
   const cutoff = Date.now() - b.posted_within_days * 86_400_000
   const within = (j: Job): boolean => j.posted >= cutoff
-  const terms = b.terms.map((t) => t.toLowerCase().split(/\s+/u).filter(Boolean))
+  // Words are compared with spaces and hyphens squeezed out, so the term backend also takes Back-end and Back End. `ours` 2026-12-13
+  const squash = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+  const terms = b.terms.map((t) => t.split(/\s+/u).map(squash).filter(Boolean))
   const results: Result[] = []
   for (const feed of b.feeds) {
     const age = (Date.now() - Date.parse(fetched[feed] ?? '')) / 3_600_000
@@ -261,7 +271,7 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
   for (const r of results) {
     r.jobs = r.jobs.filter((j) => {
       if (!within(j)) return false
-      const role = j.role.toLowerCase()
+      const role = squash(j.role)
       if (!terms.some((t) => t.every((w) => role.includes(w)))) return false
       const k = keyOf(j.company, j.role)
       const first = seen.get(k)
@@ -271,12 +281,15 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
       return true
     })
   }
-  const kept = results.flatMap((r) => r.jobs).sort((a, c) => c.posted - a.posted).slice(0, b.max_rows_per_run)
-  for (const j of kept) {
+  const all = results.flatMap((r) => r.jobs).sort((a, c) => c.posted - a.posted)
+  for (const j of all) {
     // Remote OK's location field is unreliable and never drops a row. Every other feed is read as structured.
-    j.drop_reason = j.part_time ? 'part-time' : j.feed === 'remoteok' ? null : scopeReason(j.location)
+    j.drop_reason = j.part_time ? 'part-time' : j.feed === 'remoteok' ? null : scopeReason(j.location, j.description)
   }
-  const live = kept.filter((j) => !j.drop_reason)
+  // The cap counts live rows only, so a dropped row never takes a live row's place. The dropped rows are staged too, newest
+  // first and under the same cap, so the ledger records them and the next sweep skips them. `ours` 2026-12-13
+  const live = all.filter((j) => !j.drop_reason).slice(0, b.max_rows_per_run)
+  const kept = [...live, ...all.filter((j) => j.drop_reason).slice(0, b.max_rows_per_run)].sort((a, c) => c.posted - a.posted)
   const dropped = kept.length - live.length
   const failedFeeds = results.filter((r) => r.error).length
   const summary = `remote_boards: fetched ${requests} requests, ${live.length} kept, ${dropped} dropped, ${dupes} duplicates, ${failedFeeds} feeds failed\n`

@@ -106,7 +106,7 @@ first message`, `### Sending an InMail` and `### Sending a connection request` i
    so it is not sent if the composer shows an InMail credit line. An `inmail` item types the
    `subject` from `approved.json` and then the body from the `text_file`, and it is held when the
    credit line shows 0 credits or no credit line. A `connect` item types the `text_file` as the note
-   and never sends without one.
+   and never sends without one. A bare item (`note: none`) never reaches you, because the parent sends it with `li-msg.ts`. If the brief names one anyway, report `NOT SENT: bare item, the parent sends it` and carry on. `ours` 2026-12-11
 5. Hold the item, leave it at `drafted` and report `NOT SENT: <reason>` when a profile asks for the
    member's email before it will connect, offers Follow only, or shows a note counter over
    `prospect.note_max_chars`. A held item is never recorded.
@@ -116,8 +116,19 @@ first message`, `### Sending an InMail` and `### Sending a connection request` i
    --notes "<first message, InMail or invitation> sent"`. A `message` or `inmail` item adds `--thread
    <id>`, read from the new thread, and a `connect` item has none.
 7. When LinkedIn shows its invitation limit after a Connect or Send click (a dialog or message saying the weekly limit is reached), quote the page's words verbatim, because the wording is not recorded yet. Send no further `connect` item. Report `INVITE LIMIT: <what the page showed>`, then carry on with any `message` or `inmail` items left, and report each `connect` item left as `NOT SENT: invite limit`. `stated` 2026-11-26
-8. Never click Send without a note, Accept, Ignore or Withdraw. Withdrawing belongs to the
+8. Never click Send without a note on a noted item, and never click Accept, Ignore or Withdraw. Withdrawing belongs to the
    post-reader.
+
+A connections item has `lane: connections`, a `vanity` and no thread, post or role. It is a first message to an existing
+connection, and only `/retro` dispatches you for one, after `li-msg.ts send` returned a `fallback` whose reason does not start
+`refused:`. A `refused:` item never reaches you; if the brief names one, report `NOT SENT: refused by the script` and record nothing,
+because the parent settles it: a process refusal (not a retro run, no logged approval) leaves the row `drafted`, and the others
+are recorded `skipped`. Send it by `###
+Sending a first message` only when the run's `## Log` holds the candidate's logged `approval:` line, which approve's own `approved:`
+line is not, and the profile shows `· 1st`, and otherwise report `NOT SENT: <reason>`. Run `outreach check --vanity <vanity>`. Send
+only on exit 0 with `status drafted`, or on exit 2 with `status accepted` and `follow-up pending drafted`. Report any other result
+as `NOT SENT: <the check line>`, and never send it. Record it with `outreach record --vanity "<vanity>" --name "<name>" --company
+"<company>" --thread <id> --status sent --lane connections --notes "first message sent"`. `ours` 2026-12-11
 
 ## Dry run
 

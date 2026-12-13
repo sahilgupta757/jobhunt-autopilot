@@ -92,9 +92,9 @@ A rare phrase decays by page 3 or 4 on a 24-hour window. A one-word regex such a
 `ours` 2026-12-09. The page facts are in `## Known quirks`.
 
 1. Use it only when the guest script prints `fallback`, or guest calls fail with a 429, a 999 or a sign-in page. It runs in the pinned Chrome, under `### Long loops in a browser tab` and `### Sanitising tool output`.
-2. Open `https://www.linkedin.com/jobs/search/?keywords=<q>&geoId=<search.linkedin_geo_id>&sortBy=DD&start=<n>`, stepping `start` by 25. It redirects to `/jobs/search-results/`.
+2. Open `https://www.linkedin.com/jobs/search-results/?keywords=<q>&geoId=<search.linkedin_geo_id>&f_TPR=<window>&start=<n>`, stepping `start` by 25. Do not add `sortBy=DD`, because the redirect from `/jobs/search/` drops it. `artefact` 2026-12-10
 3. A card is `[componentkey^=job-card-component-ref-]`, and the job id is the rest of the key. The link is `https://www.linkedin.com/jobs/view/<id>/`. The list is virtualised, so scroll it and read the cards after each step.
-4. `f_TPR` is not honoured, so never rely on it. Keep a card only when its relative age is inside the lane's posting-window key (see `### The guest search endpoint`), and write `posted_at` as step 3 of `### Parsing the cards` says.
+4. `f_TPR` is honoured for `r86400`, so pass it as `<window>`. Still check each card, and keep it only when its relative age is inside the lane's posting-window key (see `### The guest search endpoint`). Write `posted_at` as step 3 of `### Parsing the cards` says. `artefact` 2026-12-10
 5. A card with the Easy Apply badge is `easy_apply`. A card without it is `external_ats`, and the applier reads the button. This replaces the second `f_AL=true` pass of `### Classifying Easy Apply cheaply` for this route.
 6. Leave `work_mode` and the employment type empty.
 
@@ -185,7 +185,7 @@ Click `more`, then walk up from the `About the job` heading until the ancestor e
 - The apply button label is the channel. `Easy Apply` is `easy_apply`, `Apply` is `external_ats`, and `Applied` means skip. Read it with `document.querySelector('.jobs-apply-button, [class*="jobs-apply-button"]')`. Never infer it.
 - An external `Apply` link is wrapped as `linkedin.com/safety/go/?url=<encoded destination>`. Decode the `url` parameter and return the host only.
 - The page names the hiring contact, the applicant count, the repost age, and whether responses are managed off LinkedIn. Capture them while it is open.
-- The matcher writes the hiring contact and the poster into the extract's `hiring_contact` and `poster` keys, each with the name and the `/in/` URL. `ours` 2026-11-10
+- The matcher writes the hiring contact and the poster into the extract's `hiring_contact` and `poster` keys, each with the name and the `/in/` URL. `li-score.ts` writes both as `null`, because the staged JD does not carry them, and `### Finding the person for a role` step 2 reads the poster later. `ours` 2026-11-10
 
 ## Money rule
 
@@ -264,7 +264,7 @@ node process/engine.ts dedupe record --source linkedin --company "<company>" --r
 
 ## Post search
 
-This section serves the post-reader of `/outreach`. R14 step O1b of `process/instructions.md` decides which posts to keep and whom to write to. Everything here runs in the pinned Chrome, pinned and used as `### Browser rules` in R6 of `process/instructions.md` says, which also covers the agent's own tab. A sign-in wall, a challenge page, a restriction notice or the same read failing twice stops the run and gets reported, never worked around. Nothing in this section sends a message or an invitation. The unrun mechanics carry `ours` 2026-10-23, and the first live run confirms each one.
+This section serves the post-reader of `/outreach`. R14 step O1b of `process/instructions.md` decides which posts to keep and whom to write to. Everything here runs in the pinned Chrome, pinned and used as `### Browser rules` in R6 of `process/instructions.md` says, which also covers the agent's own tab. A sign-in wall, a challenge page, a restriction notice or the same read failing twice stops the run and gets reported, never worked around. Nothing in this section sends a message or an invitation. A step with no tag of its own carries `ours` 2026-10-23. Live runs from 27 Oct 2026 on have worked the search and the card reads, and `## Known quirks` records what they found.
 
 ### The search URL
 
@@ -295,6 +295,21 @@ Do this before any search, once a day, in the 12:00 run. The rows come from `out
 4. A due row with no entry in the list is not pending. Open `https://www.linkedin.com/in/<vanity>/` and read the degree badge. A 1st badge means the invitation was accepted, so record `--status accepted`. Any other badge means LinkedIn dropped it, so leave the row alone and report `NOT FOUND: <vanity>`.
 5. Never click Accept or Ignore on a received invitation, and never open the Received tab.
 
+### Checking acceptances
+
+Every `/outreach` run does this before it withdraws anything. `node process/tools/li-msg.ts accepted --run <run folder>` reads the candidate's Connections page, `https://www.linkedin.com/mynetwork/invite-connect/connections/`, which lists connections newest first with "Connected on <Month> <d>, <yyyy>" on each card. It takes the pending list from `outreach pending-connects`, which prints `<vanity> <last_date>` for each connect row still `sent`, oldest first. It scrolls the `<main>` element for up to 10 rounds, and stops early when a round adds no new `/in/` link or a card's Connected date is a calendar day before the oldest pending `last_date`. Each card whose vanity is pending is recorded `accepted` through `outreach record`. It prints `LM-RESULT accepted <n>`, and nothing is clicked except the scroll. With nothing pending it loads no page. A security wall exits 4 after `outreach stop` and prints `LM-RESULT security ...`, any other failure exits 3 with `LM-RESULT fallback <reason>`, a signed-out page exits 5, and a running cooldown exits 4 without a page load. This is a cheap pre-check only: the withdraw pass below still reads the profile badge before it records `accepted` for a row missing from the Sent list, so a card the page missed is still caught. `ours` 2026-12-11
+
+### Reading the connections list
+
+`/outreach --connections` needs each connection's company and position, which LinkedIn's data export no longer carries. `node process/tools/li-msg.ts connections --run <run folder> [--max N] [--out PATH]` reads them from the same Connections page, `https://www.linkedin.com/mynetwork/invite-connect/connections/`, newest first, in the script's own headless Chrome. It reads each card and clicks nothing except a "Show more results" or "Load more" button, which only loads more of the list. It opens no profile, sends nothing and records nothing in `contacted.csv`. `artefact` 2026-12-11 for the page and the "Connected on" text, `ours` 2026-12-13 for the rest.
+
+- Card: the nearest ancestor, inside `<main>` only, of an `a[href*="/in/"]` link that holds exactly one distinct `/in/` vanity and whose text holds "Connected on <Month> <d>, <yyyy>". The vanity is the link's `/in/` part, decoded and lowercased. The name is the first line of the card's name element (`[class*="connection-card__name"]` or `[class*="entity-lockup__title"]`), or of the link text. The headline is `[class*="occupation"]`, or else the line under the name. These two class selectors are GUESS until a live read confirms them, and the first read that differs reports a `QUIRK:` line.
+- Scroll: the `<main>` element, 2 to 4 seconds a round. The page always starts at the newest card, so a later read resumes past the people the list already holds. The known set is the vanities in the existing file, loaded only when it has a Headline column. Only a round that loaded cards, all of them already known, waits just 0.5 to 1 second. A round that showed no new link at all keeps the 2 to 4 second pace. A known card the read reaches keeps the old value of any field the fresh read left empty. A known card the read reaches replaces that row with the fresh read and does not count as new. It stops at `--max` new cards, which are the ones outside the known set (default `prospect.connections_read_max`), after 2 rounds in a row with no new link, at the end of the list or at a soft limit of 270 seconds, which keeps what was read and adds `stopped at the time limit` to the result line (a hard exit at 300 seconds is the backstop). When the first round's cards all lack a name and a headline it writes nothing and exits 3 with `LM-RESULT fallback connections cards have no name or headline (selectors)`.
+- Headline: the first segment, which ends at `|`, `||`, `·` or `•`. Never split on ` - ` or `, ` first. `<role> at <company>`, `<role> @ <company>` or `<role> @<company>`, split on the last ` at ` or `@` in that segment, gives Position and Company, and the company stops at the first ` Ex-` style note (for example ` l Ex- <old employer>`). Any other headline gives Position and an empty Company. The full headline stays in its own column. The recruiter terms match Position and the whole headline together. `ours` 2026-12-13
+- File: `my-profile/linkedin/Connections.csv`, with the header `First Name,Last Name,URL,Email Address,Company,Position,Connected On,Headline`, written atomically. "Connected On" is `DD Mon YYYY`, or empty when the card shows no date. A file with a Headline column keeps its earlier rows this read did not reach, and a LinkedIn export is backed up once to `Connections.csv.export.bak` and replaced.
+- Total: the page heading `<n> connections` (the regex `/^([\d,]+)\s+connections?$/i` over the headings), read after the first cards load. `artefact` 2026-12-13 With no such heading the result line has no `of` part.
+- Result: `LM-RESULT connections <read> read, <new> new, <total> in file[ of <pageTotal> on the page], <withCompany> with a company, <withHeadline> with a headline[, complete][, stopped at the time limit]`, exit 0. `complete` means the list holds every connection: with a page total, the file holds at least that many people, and with no page total, the read saw 4 slow empty rounds in a row while `<main>` stopped growing. Without a page total, 4 empty rounds end the read, and a stall that is not the end prints no `complete`. The heading is tried again each round until it shows. A connection the candidate removed stays in the file, so the count can reach the page total a few short. A running cooldown or a security wall exits 4 (the wall runs `outreach stop` in the run `--run` names, so `--run` is required and a call without it exits 2 before any browser starts), a signed-out page exits 5, any other failure exits 3 with `LM-RESULT fallback <reason>`.
+
 ## People search
 
 This section serves the post-reader in roles mode. R14 step O1a and `### Finding the person for a role` in `process/instructions.md` decide whom to write to. The browser rules, the stop rules and `### Sanitising tool output` apply as they do for post search. Nothing here sends a message or an invitation. The mechanics are unrun and carry `ours` 2026-11-10. The first live run confirms each one and reports a `QUIRK:` line for each one that differs.
@@ -312,7 +327,7 @@ This section serves the post-reader in roles mode. R14 step O1a and `### Finding
 
 This section serves `/retro`, where R10 of `process/instructions.md` decides what a reply says, and
 `/outreach`, where R14 decides what a prospect message says. The hunt never opens messaging.
-Everything here runs in the pinned Chrome, in a tab of the agent's own, as the Browser rules in R6
+Everything the agents do here runs in the pinned Chrome, in a tab of the agent's own, as the Browser rules in R6
 of `process/instructions.md` say. A sign-in wall, a challenge page or the same read failing twice
 stops the run and gets reported, never worked around. `ours` 2026-10-18, readers `ours` 2026-11-02
 
@@ -320,11 +335,11 @@ The script `process/tools/li-msg.ts` runs first for a reply in an existing threa
 Easy Apply script's own Chrome profile, and `inbox` reads the unread, drafted and recently sent threads, and every thread whose last activity is on or after the start of the previous /retro whether read or not, into `R/.stage/mail/linkedin-<id>.md`.
 The agents below do the rest, and they take over any item the script returns as `fallback`. First messages and InMails are theirs always.
 Every selector in the script is a guess until a live run confirms it. `ours` 2026-11-26
+The one first message the script sends is a connections-lane item in `/retro`, as `### Sending a first message to a connection` says. `ours` 2026-12-11
 
 ### Finding unread threads
 
-1. Open `https://www.linkedin.com/messaging/`. If the page shows a sign-in form, a challenge page,
-   or the same read fails twice, stop and report it. `ours` 2026-10-18
+1. Open `https://www.linkedin.com/messaging/`. `ours` 2026-10-18
 2. Use the conversation list's filter to show Unread. Message requests and InMails count as threads.
    Check the Focused and Other tabs both, when the account shows them. `ours` 2026-10-18
 3. If the Unread filter is missing, scan the list for the unread marker instead. The marker is the
@@ -332,6 +347,7 @@ Every selector in the script is a guess until a live run confirms it. `ours` 202
    fails twice, stop and report it. `ours` 2026-10-18
 4. The list is virtualised. Scroll it and read it with `get_page_text` until no new names appear.
    Write down every unread sender before you open any thread, because opening one marks it read.
+   A run that stops part-way lists the unread threads it opened, so the candidate can find them.
    `ours` 2026-10-18
 5. A sponsored message is never job-related. Record it `skipped` with the reason `sponsored`.
    `ours` 2026-10-18
@@ -356,12 +372,11 @@ Every selector in the script is a guess until a live run confirms it. `ours` 202
    `ours` 2026-10-18
 6. Read the full thread text with `get_page_text`, and clean any text you return through
    `javascript_tool` as `### Sanitising tool output` shows. `ours` 2026-10-18
-7. Reading a thread never types into the message box, and it never clicks Accept or Decline on a
-   message request. Every read pass leaves those controls alone. `ours` 2026-10-18
+7. Reading a thread never types into a message box or an invitation note, and it never clicks Accept
+   or Decline on a message request. Every read pass leaves those controls alone. Only a send step
+   types there, in `li-msg.ts send` or in the steps below. `ours` 2026-10-18
 
 ### Sending in a thread
-
-Only the messenger's send steps type in a message box or an invitation note. No read pass does. `ours` 2026-10-18
 
 1. Read the thread header's name first. If it differs from the item's name, stop that item and
    report `THREAD MISMATCH`. Never type under a different name. `ours` 2026-10-18
@@ -372,9 +387,11 @@ Only the messenger's send steps type in a message box or an invitation note. No 
    `document.execCommand('insertText', false, <line>)` for each line of the text file, with
    `document.execCommand('insertParagraph')` between lines. `ours` 2026-10-18
 4. Never press Enter in the box. The account may send on Enter. `ours` 2026-10-18
-5. If `javascript_tool` blocks any line part-way, the box holds partial text. Select all in the box,
-   delete it, and take a screenshot to confirm the box is empty. Then report `NOT SENT` for this
-   item. Never record it as sent, and never send the rest. `ours` 2026-10-18
+5. `javascript_tool` judges the code it is sent, so a line that holds a URL or an email address can
+   trip it. Pass the text in from the file and expect a block on such a line. If `javascript_tool`
+   blocks any line part-way, the box holds partial text. Select all in the box, delete it, and take a
+   screenshot to confirm the box is empty. Then report `NOT SENT` for this item. Never retype a
+   blocked line by hand, never record it as sent, and never send the rest. `ours` 2026-10-18
 6. Attach the resume, only for an item with an `attach`. Send from the full-page thread view,
    `https://www.linkedin.com/messaging/thread/<id>/`. Use `find` with the query `file input` and pick
    the input that accepts `.pdf`, not the one that accepts `image/*`. Run `file_upload` on it with the
@@ -393,12 +410,39 @@ Only the messenger's send steps type in a message box or an invitation note. No 
 
 This serves a prospect item with `channel` `message` and no thread. The mechanics below are unrun, and the first live send confirms each one. `ours` 2026-10-23
 
-1. Open `https://www.linkedin.com/in/<vanity>/`. Read the name in the profile header first. If it differs from the item's name, stop that item and report `PROFILE MISMATCH`. Never type under a different name.
-2. Click Message in the profile's button row. A composer opens over the page.
+1. Open `https://www.linkedin.com/in/<vanity>/`. Read the name in the profile header first, which is the first segment of `document.title` because the page has no `h1`, as the 2026-12-11 quirk lines say. If it differs from the item's name, stop that item and report `PROFILE MISMATCH`. Never type under a different name.
+2. Click Message in the profile's button row. A composer opens over the page. Message is an anchor, not a button, as the 2026-12-11 quirk lines say.
 3. A free message shows no InMail credit line. If the composer shows "Use 1 of N InMail credits", or any line that spends a credit, close it and report `NOT SENT: would spend an InMail credit`. A `message` item never spends one.
 4. Set the box and send as `### Sending in a thread` steps 3 to 5 and 7 say, with the item's text file. Never press Enter in the box.
 5. Confirm the text appears as the newest message in the composer. Then open `https://www.linkedin.com/messaging/`, click the top conversation and read the thread id from the tab URL that `tabs_context_mcp` reports, as `### Reading a thread` step 1 says. Check that the thread header names the item's person and that the newest message is the text you sent.
 6. Record the send with `outreach record --thread <id> <item key> --vanity "<vanity>" --name "<name>" --company "<company>" --channel message --status sent`, where `<item key>` is `--post <url>` for a post item or `--role <id>` for a role item. If the thread id cannot be read, record without `--thread` and say so in the report. An unconfirmed send is never recorded.
+
+### Sending a first message to a connection
+
+This serves a `/retro` item with `lane: connections`, a `vanity` and no thread: a first message to someone who is already a 1st-degree
+connection. The candidate has seen its final text and said send, and the run's `## Log` holds the logged `approval:` line.
+`li-msg.ts send <n> --run <R> --press` sends it, and refuses it outside a retro run or without that line. `ours` 2026-12-11
+
+1. Open `https://www.linkedin.com/in/<vanity>/` and check the name in `document.title`, as `### Sending a first message` step 1 says.
+2. The person must be a connection. The main text shows `· 1st`, the top card shows a visible Message link, and neither copy of the
+   top card shows Connect or Pending for the person. Anything else is `fallback`, and nothing has been clicked. A name that differs,
+   or a person who is not a 1st-degree connection, gives a reason that starts `refused:`, which ends the item.
+3. Without `--press` the script stops here and returns `LM-RESULT dry <n> would message <chars> chars`. It never clicks Message, never
+   types and never clicks Send.
+4. With `--press` the script clicks Message, which sends nothing. A `role=dialog` opens over the profile and the path stays
+   `/in/<vanity>/`. The dialog's `Close your conversation with <Name>` button, or its first line, must name the person. The box is the
+   dialog's textbox in a shadow root, which only Playwright locators reach. A dialog that does not open, an InMail line or a box that
+   already holds a draft is `fallback`.
+5. It types the text at a human pace and checks the box holds the whole text. A mismatch, or a Send that is missing or disabled,
+   clears the box and is `fallback`. Then it writes the `send/<n>.pressed` marker, clicks the dialog's `Send` and confirms the start of
+   the text shows once more in the dialog with the box empty. Unconfirmed after the click is `stopped`, with a `blocked` finding,
+   because the message may have gone.
+6. It reads the thread id from the URL when it holds `/messaging/thread/<id>/`, else from a visible thread link in the dialog. It
+   records `outreach record --vanity <vanity> --name <name> --company <company> --thread <id> --status sent --lane connections --notes
+   "first message sent"`. With no thread id it records without `--thread` and notes `thread id not read`, and the next inbox read
+   finds the thread.
+
+The dialog and its controls come from the 2026-12-11 quirk lines. No live send has confirmed steps 4 to 6. `ours` 2026-12-11
 
 ### Sending an InMail
 
@@ -417,13 +461,24 @@ This serves a prospect item with `channel` `inmail`. The item's `subject` comes 
 This serves a prospect item with `channel` `connect`. The item's text is the note. `ours` 2026-10-23
 
 1. Open the profile and check the name, as `### Sending a first message` step 1 says.
-2. Find Connect in the profile's button row. If it is not there, open More and look for Connect there. A profile that shows Message, Follow and More has Connect under More. Treat the profile as Follow only only when More lacks Connect too. Then report `NOT SENT: no Connect button` and leave the item `drafted`. `artefact` 2026-10-28
-3. Click Connect. A dialog asks whether to add a note. Click Add a note. Never click Send without a note, because every `connect` item carries one.
+2. Find Connect in the profile's button row. Connect is an anchor, and the 2026-12-11 quirk lines give its selector and the `document.title` name for the step 1 check. If it is not there, open More and look for Connect there. A profile that shows Message, Follow and More has Connect under More. Treat the profile as Follow only only when More lacks Connect too. Then report `NOT SENT: no Connect button` and leave the item `drafted`. `artefact` 2026-10-28
+   A profile that shows Message and no Connect, in the button row or under More, is a connection already: report `NOT SENT: already a connection`. `ours` 2026-12-11
+3. Click Connect. A dialog asks whether to add a note. The item's `note` field decides the button. `ours` 2026-12-11
+   - An item with a note: click Add a note, and never click Send without a note.
+   - A `note: none` item: always click Send without a note, and skip steps 4 to 7. `li-msg.ts send` sends these items. It confirms each
+     by a visible Pending control or a new "Invitation sent" toast. If no dialog opens and a visible Pending shows, the request went out
+     with no note, which is the send a `note: none` item wants. The label `Send without a note` is unconfirmed until the first live send.
 4. Set the note box as `### Sending in a thread` step 3 says. The dialog shows a character counter. Check that the count equals the length of the item's text and does not pass `prospect.note_max_chars`. If it passes the limit, clear the box and report `NOT SENT: note too long`.
 5. If the dialog asks for the member's email, or any other detail, cancel it and report `NOT SENT: asks for email`. The item stays `drafted`.
 6. Take a screenshot, check the note, then click Send at its real coordinates.
 7. Confirm "Invitation sent" appears, or that the profile's button reads Pending, or, on a profile that shows Follow, that Pending shows in the More menu. Without one of them, do not record it. `stated` 2026-11-27
 8. Record the send with `outreach record <item key> --vanity "<vanity>" --name "<name>" --company "<company>" --channel connect --status sent`, where `<item key>` is `--post <url>` for a post item or `--role <id>` for a role item. A connection request has no thread, so there is no `--thread`.
+
+LinkedIn's invitation limit shows as a dialog or heading with words such as "weekly invitation limit", "reached the weekly limit",
+"too many invitations" or "invitation limit". It is not a security check. On one, send no more connection requests this run, run
+`outreach limit --reason "<the words>"` under `--session`, and start no cooldown. When the notice shows after a Send click and the
+send shows as made, record that send first. `li-msg.ts send` returns `LM-RESULT limit`, exit 6, and runs `outreach limit` itself.
+The phrases are unseen live. `ours` 2026-12-11
 
 ### Messaging quirks
 
@@ -431,12 +486,6 @@ A run that learns a messaging fact files an `instruction_drift` finding against 
 `## Known quirks` says, and `/retro` writes it here.
 
 - On 26 Nov 2026 LinkedIn paused search on the candidate's account at the 74th account search page of the day, and the last 19 were post searches in 6 minutes. The guest API harvest in `li-harvest.ts` is not account traffic. `outreach search-tick` now paces and caps account searches. `artefact` 2026-11-26
-- Opening a thread marks it read on LinkedIn. A run that stops part-way has to list the unread
-  threads it opened, so the candidate can find them. `ours` 2026-10-18
-- `javascript_tool` judges the code it is sent. A reply that contains a URL or an email address can
-  trip it, so pass the text in from the file and expect a block on such a line. A blocked line is
-  `NOT SENT`, never retyped by hand, and the box is cleared as `### Sending in a thread` step 5
-  says. `ours` 2026-10-18
 - The message box drops markdown list formatting, so numbered or bulleted items paste as plain
   run-on lines. Mark list items with a leading hyphen and a space instead, one per line. `stated` 2026-10-21
 
@@ -456,6 +505,7 @@ A hunt that learns a new site fact files an `instruction_drift` finding with `no
 - In the "Add a note?" dialog, Add a note shows in the dialog text but is not among the elements with role button, while Dismiss and Send without a note are. A match on `getByRole('button', { name: /add a note/ })` finds nothing, so `li-msg.ts` matches the exact label as a button, a link or plain text, and saves the dialog HTML to `miss_sample` when it still misses. `artefact` 2026-11-28 (28Nov2026-1230-outreach items 2 and 3)
 - The person's own Connect opens the "Add a note?" dialog and sends nothing, so `li-msg.ts` writes the pressed marker only before Send in the filled note box, or when a reload shows Pending, and a note box that never opens is a fallback with its HTML and screenshot in `send/<n>.note-miss.*`. `stated` 2026-11-30
 - On 8 Dec 2026 the signed-in `/jobs/search/` page in Chrome redirected to `/jobs/search-results/`, and the card ids differed from the line above. Each page holds 25 cards, paged with `start=25n`. A card is `[componentkey^=job-card-component-ref-]`, and the job id is the rest of that `componentkey`. Each card shows an Easy Apply badge when the role has one, and a relative posting age such as "22 hours ago". The `f_TPR` window is not honoured on this page: the chip read Past 24 hours for a window of three hours, and cards up to 22 hours old came back. The age on the card is the only reliable filter. `artefact` 2026-12-08 (F-26, F-33, 08Dec2026-1950-hunt)
+- On 10 Dec 2026 `/jobs/search-results/?keywords=<q>&geoId=<id>&f_TPR=r86400&start=<n>` showed the Past 24 hours chip and every card was inside 24 hours. `/jobs/search/?...&sortBy=DD` redirected, dropped `sortBy` and showed cards up to 3 months old. This supersedes the 8 Dec 2026 line above on `f_TPR`. `artefact` 2026-12-10
 - The employment type and the Contract tag never appear on a search card. They arrive with the JD in Route 1.
 - Bench-staffing posts often name no end client. Record "end client not named" in `notes`.
 - Recruiting marketplaces and staffing firms repost under their own names. Name them in `notes` so the reposter penalty can be applied.
@@ -508,6 +558,14 @@ A hunt that learns a new site fact files an `instruction_drift` finding with `no
 - Deleting an entry cannot be undone. Copy the text out first.
 - The About section sometimes fails to render, even to `get_page_text`. Query `main section` in the DOM.
 - An InMail reply typed in the main message box clears on Send but never posts while the InMail is unaccepted. The reply goes through the composer that "Yes, interested..." opens, and Send there can open a "Share your contact info?" dialog that holds the message until a button is clicked. `artefact` 2026-10-21
+- Profile name for the headless profile page (probed read-only, 2026-12-11): the page has no `h1` at all, neither `main h1` nor `h1`. The person's name is the first segment of `document.title`, which reads `<Name> | LinkedIn` and may start with a `(<n>) ` notification count that the reader strips. In the top card it is an `h2` inside `main`, and the page holds about 11 `main h2`, so match the `h2` whose text equals the title's name. The profile URL is `/in/<vanity>/`. `artefact` 2026-12-11
+- A profile's top card is rendered twice in the DOM, once for the page and once for the sticky bar, so each control matches twice. Take `.first()` of the visible one. The degree shows in the main text as `· 1st` or `· 2nd`. The global nav also has a `More` button, so scope the profile's own to `main button[aria-label="More"]`, or the menu opened is the nav's (`Puzzle games`, `Dashboard`, `News`, `Groups`, `Events`, `Newsletters`). `artefact` 2026-12-11
+- The top-card controls on a 2nd-degree profile are anchors, not buttons. Connect is `a` with text `Connect` and `aria-label="Invite <Name> to connect"`. Message is `a[href*="messaging/compose"]`, role link, name `Message`, and `getByRole('button', { name: 'Message' })` finds nothing. After a request is sent the Connect anchor is `a` with text `Pending` and `aria-label="Pending, click to withdraw invitation sent to <First>"`. Clicking Pending withdraws, so never click it to probe. A 2nd-degree profile can show no Connect at all and a `Following` menu item instead, when the candidate follows the person. A 1st-degree profile shows `Message` and `More`. The probe never clicked Connect, so the dialog and its `Send without a note` label are still unconfirmed. `artefact` 2026-12-11
+- The profile's `More` menu (2nd degree, Connect shown) holds `menuitem` entries `Send profile in a message`, `Save to PDF`, `Follow <Name>` (or `Following, click to unfollow <Name>`), `Report <First>`, `Block <First>` and `About this member`. It holds no Connect item on those profiles. `Escape` closes it. `artefact` 2026-12-11
+- The Connections page `https://www.linkedin.com/mynetwork/invite-connect/connections/` lists the newest first. A card is a `div[componentkey]` that holds an `a[componentkey][href*="/in/"]` and the text `Connected on <Month> <D>, <YYYY>`, for example `Connected on December 9, 2026`, with no zero padding. Class names are hashed, so key on `a[href*="/in/"]` and the `Connected on` text, and walk up to the nearest ancestor whose text holds `Connected on`. The hrefs are absolute, `https://www.linkedin.com/in/<vanity>/`, with the vanity already decoded. The first load held 20 distinct `/in/` links. `artefact` 2026-12-11
+- On the Connections page the scroll container is `<main>` (`main.scrollHeight > main.clientHeight`) and the document does not scroll. One `main.scrollTo(0, main.scrollHeight)` followed by a 3.5 second wait took the list from 20 to 30 distinct `/in/` links. `artefact` 2026-12-11
+- Message box on a 1st-degree profile: `getByRole('link', { name: 'Message', exact: true }).first().click()` opens a `role=dialog` over the profile and the path stays `/in/<vanity>/`. The box is `div[role="textbox"][contenteditable="true"][aria-label="Write a message…"]` with class `msg-form__contenteditable`. It sits in a shadow root, so `document.querySelectorAll` returns nothing and only Playwright locators find it, for example `getByRole('dialog').getByRole('textbox')`. The dialog buttons include `Send`, `Open send options`, `Attach a file to your conversation` and `Close your conversation with <Name>`. `Escape` does not close it, so close it with the Close button. `artefact` 2026-12-11
+- Connect under More (probed read-only, 2026-12-11): on a 3rd-degree profile the top card showed `Message`, a `button` named `Follow <Name>` (text Follow) and `More`, with no direct Connect. `main button[aria-label="More"]` opened a menu whose Connect item is `a[role="menuitem"]` with `aria-label="Invite <Name> to connect"` and text `Connect`, the same label as the direct anchor. The other items were `Send profile in a message`, `Save to PDF` (a `div` menuitem), `Report <First>`, `Block <First>` and `About this member`. The menu also listed three `div[role=menuitem]` reactions (`React with ...`), so match by text or by the `Invite` label. Escape closed it. `Follow` sits in the top card on a profile the candidate does not follow, and a `Following, click to unfollow <Name>` item sits in More on one the candidate follows, where Connect was absent. Connect itself was not clicked. `artefact` 2026-12-11
 
 ## Open findings
 
@@ -516,3 +574,4 @@ These are engine defects that LinkedIn sweeps keep hitting. Each needs a `/retro
 1. `dedupe.identify` strips the query string from unrecognised hosts. Rows whose link is a search URL then collapse onto one key, although a search link's identity is its query. Until this is fixed, never write a row whose link is a search URL where a job id exists. If a search link is unavoidable, compare ingest's `duplicate_link` count for the file against the number of distinct queries, because ingest keys links through `dedupe.identify`, which drops the query string. `artefact` 2026-09-12
 2. The 10-page cap binds only on common keywords. Whether to raise it per keyword is undecided.
 3. `reach.home_tokens` lacks suburb names that appear alone on a card, such as Serilingampalli (Hyderabad) and Sahibzada Ajit Singh Nagar (Mohali). Such a card scores `reach.unstated_points` although the place is in India. Add the tokens to `inputs.toml`. No row is dropped.
+- LinkedIn's data export has carried no company or job title for connections since December 2026, so the connections lane reads the Connections page instead, as `### Reading the connections list` says. `artefact` 2026-12-13

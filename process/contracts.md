@@ -74,9 +74,9 @@ ingest writes these note fragments, so a reader can search for them:
 - `triage <decision>: <reason>` on a row triage did not score, and `triage: <reason>` on one it did.
 - `resume: <file>` when triage or the tailor names a file.
 - `apply failed attempts=<n>` after each failed apply.
-- `held: <reasons>` when an apply file holds a row, or `ingest hold` does.
+- `held: <reasons>` when an apply file holds a row, or `ingest hold` does. `ingest hold` also adds `held_on <YYYY-MM-DD>`, with no colon so the hold parsers skip it, and `ingest age` reads it.
 - `account: <reasons>` when an apply file stops a row at an account wall, or `ledger migrate` moves an older skipped one. `stated` 2026-11-26
-- `released <YYYY-MM-DD>` when `ingest release` moves a held row back to `ready`, and `released <YYYY-MM-DD>, account created` for an `account` row. A row with that note that meets a wall again is held, never set back to `account`. `stated` 2026-11-26
+- `released <YYYY-MM-DD>` when `ingest release` moves a held row back to `ready`, `released <YYYY-MM-DD>, retailor` when `--retailor` moves it to `scored`, and `released <YYYY-MM-DD>, account created` for an `account` row. A row with that note that meets a wall again is held, never set back to `account`. `stated` 2026-11-26
 - `candidate skip: <reason>` when `ingest skip` closes a row.
 - `sent by hand <YYYY-MM-DD>: <reason>` when `ingest sent` marks a row the candidate sent themselves as `applied`.
 - `reopened <YYYY-MM-DD>: <reason>` when `ingest reopen` sends a skipped row back to triage.
@@ -214,6 +214,7 @@ check this file yet. A row is seeded when `outreach record` runs with no `--thre
 | `pending` | Empty by default. On a `sent` row it holds the follow-up to that person: `drafted` or `declined`. `record --status sent` clears it, and `--status skipped` clears `drafted`. An `accepted` row takes `drafted` there too |
 | `replied_date` | The date of the person's first reply to our message, `YYYY-MM-DD`. `outreach replied` sets it and never overwrites it. The yield report reads it |
 | `role_id` | The prospects.csv id of the applied or held role a `roles` lane row is about. Empty on every other row, and on rows from before 10 Nov 2026 |
+| `lane` | The `/outreach` lane that last wrote the row: `roles`, `posts` or `connections`. `record --lane` sets it on a new row and on every update, and an empty `--lane` leaves it. A row from before the column reads it empty, and `laneOf` (`process/lib/lane.ts`) infers `roles` from `role_id`, else `posts` from `post_url`, else empty. `ours` 2026-12-11 |
 
 A row is found by five keys in order, and the first hit wins:
 
@@ -230,7 +231,7 @@ old id is kept in `notes` as `thread was <id>`. `record` refuses a row that has 
 Both commands normalise a post URL before they compare or store it. A URL with an activity id becomes
 `https://www.linkedin.com/feed/update/urn:li:activity:<id>/`, and any other URL loses its query and
 fragment. A `--post` that is not a LinkedIn URL exits 2. `record` takes `--thread`, `--post`, `--vanity`, `--name`,
-`--company`, `--role`, `--status`, and optionally `--channel`, `--date`, `--notes` and `--by-candidate`. `ours` 2026-10-23
+`--company`, `--role`, `--status`, and optionally `--channel`, `--lane`, `--date`, `--notes` and `--by-candidate`. `ours` 2026-10-23
 
 `record --status sent` is the one record an approval gates. It needs the global `--session` flag naming
 an outreach, retro or profile run whose `approved.json` has a send item for this person, and it exits 2
@@ -277,6 +278,7 @@ invites today      <sent>/<invites_per_day>
 invites this week  <sent>/<invites_per_week>
 pending            <n>/<max_pending_invites>
 inmail this month  <n>/<inmail_per_month>
+invite limit       <iso>, or none
 messages today     <n>/<messages_per_day>
 job views today    <n>/<job cap>
 profile views today <n>/<profile cap>
@@ -299,8 +301,10 @@ the lines cannot cover is held at `drafted`, and approve prints `over budget: <l
 
 ```text
 roles due <n>, listing <k> (prospect.roles_match_min <m>, prospect.roles_per_run <cap>)
-id <id>  match <match>  status <applied|held|skipped>  first <marks joined by commas, or ->  company <company>  role <role>  link <link>  contact <contact, or ->
+id <id>  match <match>  status <applied|held|skipped>  first <marks joined by commas, or ->  location <location, or ->  mode <work_mode, or ->  company <company>  role <role>  link <link>  contact <contact, or ->
 ```
+
+The `[prospect]` table also holds six keys for the connect-only and connections work. `location_order` is a list of places, best first, where an entry may hold alternatives split by `|` that share one rank. `recruiter_terms` is a list of headline words that mark a recruiter. `connect_only_per_run`, `connections_per_run`, `connections_per_week` and `connections_per_retro` are integers of 1 or more. A missing or mistyped key exits 2 from `prospectInputs`. `ours` 2026-12-11 Two more keys, `connections_refresh_days` and `connections_read_max`, are integers of 1 or more and may be missing: the code then uses its own default. The first is the age in days after which `outreach connections` warns and O1d reads the Connections page again, and the second is the default of `li-msg.ts connections --max`. `ours` 2026-12-13
 
 ### roles/<id>.md
 
@@ -320,11 +324,11 @@ prospects.csv is the record of status. Its sections, in order:
 | `## Artifacts` | resume-tailor | The founder message it wrote, by path |
 | `## History` | any agent | Dated events, one per row |
 
-No command creates the file. The matcher writes it from this skeleton and fills what it knows.
-`ours` 2026-10-12
+No engine command creates the file. The matcher, or `li-score.ts` for a LinkedIn row (section 5), writes it from this
+skeleton and fills what it knows. `ours` 2026-10-12
 
 The role file quotes the JD and never holds all of it. The full text lives beside it in
-`L/roles/<id>.jd.md` (`constants.JD_SUFFIX`), which the matcher writes. The text is verbatim, and
+`L/roles/<id>.jd.md` (`constants.JD_SUFFIX`), which the matcher or `li-score.ts` writes. The text is verbatim, and
 its first line is `<!-- source: <url>, read <date> -->`. The application filer reads it from there.
 `ours` 2026-10-13
 
@@ -429,7 +433,7 @@ The statuses mean these things.
 | `dropped` | Failed a hard filter, at sweep or in the JD |
 
 An owner tag is `<letter>-<row id>`, such as `m-2026-09-17-LI-002`. Background agents that own no
-single row carry their own tags. A sweeper is `s-<source>`. It never sets `owner` on its provisional
+single row carry their own tags. A sweeper is `s-<lane>`. It never sets `owner` on its provisional
 board rows, so the tick can claim them once ingest gives them an id. `ours` 2026-10-12 `AGENT` maps
 each claiming lane to its agent and model: matcher, resume-tailor and applier all run on Sonnet.
 
@@ -472,12 +476,12 @@ The ingest commands outside the stage files are these.
 
 1. `node process/engine.ts ingest hold <id> ... --reason R`, `ingest release <id> ...
    [--retailor]` and `ingest skip <id> ... --reason R` change held rows, as instructions.md R8 says.
-   `release` sets each `held` or `blocked_info` row to `ready` and appends `unblocked <YYYY-MM-DD>`,
-   or with `--retailor` sets it to `scored` with `PENDING_TAILOR`, so a tailor picks the variant
-   again. Each exits 1 and writes nothing if
+   `release` sets each `held` or `blocked_info` row to `ready` and appends `released <YYYY-MM-DD>`,
+   or with `--retailor` sets it to `scored` with `PENDING_TAILOR` and appends `released <YYYY-MM-DD>, retailor`,
+   so a tailor picks the variant again. Each exits 1 and writes nothing if
    an id is missing or at the wrong status. None needs an open session, and each moves the open
    session's board rows to match. `unblock` is the older name for `release`. `ours` 2026-10-16
-   `node process/engine.ts ingest reopen <id> ... --reason R` takes `skipped` rows only. It sets each
+   `node process/engine.ts ingest reopen <id> ... --reason R` takes `skipped` rows. It sets each
    to `extracted`, empties `match`, `semantic` and the five `TRIAGE_COMPONENTS`, and appends
    `reopened <YYYY-MM-DD>: <reason>`. `queue triage` then returns the row, so the next hunt's matcher
    scores it again. It keeps `evidence` until triage overwrites it. Same exit code, lock and board
@@ -489,8 +493,12 @@ The ingest commands outside the stage files are these.
    the row to `applied` with today's `applied_date`, and appends `sent by hand <YYYY-MM-DD>: <reason>`.
    It has the same exit code, lock and board sync as `skip`. `ours` 2026-10-23
 2. `node process/engine.ts ingest age [--dry-run]` sets every `new` row older than
-   `budgets.stale_days` to `skipped` and appends `aged out, never reached`. It leaves `override=yes`
-   rows alone and prints the count. The hunt runs it in step 1 after the session opens.
+   `budgets.stale_days` to `skipped` and appends `aged out, never reached`. A Naukri invite row never ages out.
+   It also sets every `held` or `blocked_info` row to `skipped` when its newest `held_on` date, else its
+   `date_found`, is more than `budgets.held_max_age_days` days old, with the note `held too long, <n> days:
+   <last reason>` (`HELD_AGED`), led by `HELD:` when the row has none. A held row whose last hold reason holds
+   `STOPPED:` stays, because its form may have gone out. It leaves `override=yes` rows alone and prints the
+   two counts. `--dry-run` lists the ids and writes nothing. The hunt runs it in step 1 after the session opens.
    `engine.ts status` lists stale `new` rows in their own section. `ours` 2026-10-12
 
 A wrong-channel re-route is not a failure. An apply file with `outcome: failed` whose `notes`
@@ -502,7 +510,7 @@ Triage has two more rejections. ingest refuses a `scored` decision in the semant
 is `semantic` under `scores.semantic_proceed` and `match` under `scores.semantic_middle_min_match`.
 It also refuses a `scored` decision on a `waas_message` row whose `match` is under
 `scores.waas_send_match_min`. Both rows are written `skipped` with a `HELD:` reason. `ours` 2026-10-12
-It also refuses a `scored` decision on an `easy_apply` row whose `match` is under `scores.ea_match_floor`.
+It also refuses a `scored` decision on an `easy_apply` row whose `match` is under `scores.ea_match_floor`, and on a `naukri_search` row (id holds `-NS-`) whose `match` is under `scores.ns_match_floor`, which is written `skipped` with the reason `HELD: naukri search floor, outreach works it` (`stated` 2026-12-13).
 That row is written `skipped` with the reason `HELD: easy apply floor, outreach works it`
 (`EA_FLOOR_REASON`). `/retro` does not count it under `Skipped under a HELD:`, and `outreach roles`
 takes it as a due role. `stated` 2026-11-22
@@ -531,7 +539,7 @@ my-sessions/
 
 The folder name comes from `SESSION_NAME_FORMAT` in constants.ts, with a zero-padded day and a
 three-letter English month. It does not sort by date as text, so a tool orders sessions with
-`constants.session_folders()`, which parses the date from the name. The older
+`constants.sessionFolders()`, which parses the date from the name. The older
 `YYYY-MM-DD-HHMM-hunt` form and a name without a time, such as `12Oct2026-restructure`, still parse.
 A folder that is not a session name, such as `ledger/`, is skipped. `ours` 2026-10-13
 
@@ -566,7 +574,7 @@ my-sessions/
       <role-file>.md               one draft per due role, written by post-reader in roles mode (section 5)
       zcarried-<file>.md           a copy of an earlier /outreach run's unsent draft, written by outreach carry; `outreach carrying` lists what would carry (prospect.carry_days, no pressed marker). `stated` 2026-11-28
       approval.json                the numbered list, written by outreach list
-      approved.json                send (every item approved so far), held and answers, written by outreach approve
+      approved.json                send (every item approved so far, each with note, lane and rank), held and answers, written by outreach approve
       send/<n>.txt                 the exact text for item n, written by outreach approve
       send/<n>.result.json         what li-msg.ts send did with item n (section 5, li-msg)
       send/<n>.pressed             written by li-msg.ts send before a click that can send
@@ -712,7 +720,7 @@ invite. Its `link` is `https://www.naukri.com/mnjuser/inbox#<invite key>`, where
 characters of the SHA-256 of the card's `data-uniqueid`, computed in the page, so the raw id never reaches the
 ledger. The fragment is part of the canonical link, and `dedupe` reads the key as the `job_id`.
 An agency invite that hides its client has the company `Client not named (<agency>)`, and `dedupe` skips key 3 for
-it. The sweep also writes the invite's full JD to `my-sessions/ledger/roles/naukri-<invite key>.jd.md`. `stated` 2026-11-02 The `remote_boards` lane is written by `engine.ts boards sweep`, not by an agent. It writes one file, `<firing>-remote_boards-1.json`, and stages each JD at `my-sessions/ledger/roles/board-<first 12 hex of sha256 of link>.jd.md`, with `<!-- source: <link>, read <date> -->` on the first line. It reads `L/boards-fetched.json` and writes it after a real run. `--dry-run` writes nothing. `ours` 2026-11-10 The `hirist` lane's script writes `<firing>-hirist-1.json` and stages each JD at `my-sessions/ledger/roles/hirist-<job id>.jd.md`, where the job id is the trailing number of the row's link `https://www.hirist.tech/j/<slug>-<job id>`. `ours` 2026-11-26 The `linkedin-ea` and `linkedin-ex` lanes' script, `process/tools/li-harvest.ts hunt-sweep`, writes `<firing>-<lane>-<n>.json` for each results page that kept a row, and stages each JD at `my-sessions/ledger/roles/linkedin-<id>.jd.md`, where `<id>` is the job id in the row's canonical link. One signed-in sweep writes both lanes' files, and a row's lane follows its `channel`. Its stdout lines are in `### li-harvest` below. A sweep that stops partway still stages every row it found. Some JD files may be missing, and the matcher fetches those itself. `stated` 2026-11-28
+it. The sweep also writes the invite's full JD to `my-sessions/ledger/roles/naukri-<invite key>.jd.md`. `stated` 2026-11-02 The `remote_boards` lane is written by `engine.ts boards sweep`, not by an agent. It writes one file, `<firing>-remote_boards-1.json`, and stages each JD at `my-sessions/ledger/roles/board-<first 12 hex of sha256 of link>.jd.md`, with `<!-- source: <link>, read <date> -->` on the first line. It reads `L/boards-fetched.json` and writes it after a real run. `--dry-run` writes nothing. `ours` 2026-11-10 The `hirist` lane's script writes `<firing>-hirist-1.json` and stages each JD at `my-sessions/ledger/roles/hirist-<job id>.jd.md`, where the job id is the trailing number of the row's link `https://www.hirist.tech/j/<slug>-<job id>`. `ours` 2026-11-26 The `naukri_search` lane's script, `process/tools/naukri.ts search-sweep`, writes `<firing>-naukri_search-1.json` and stages each JD at `my-sessions/ledger/roles/naukri-search-<job id>.jd.md`, where the job id is the trailing number of the row's link `https://www.naukri.com/job-listings-<slug>-<job id>`, written with no query string. Its rows have id prefix `NS`, `channel` `direct` and no score exemption. Its stdout line is `NS-SWEEP ok <kept>`, `NS-SWEEP security`, `NS-SWEEP signed-out` or `NS-SWEEP fallback <reason>`. `ours` 2026-12-13 The `linkedin-ea` and `linkedin-ex` lanes' script, `process/tools/li-harvest.ts hunt-sweep`, writes `<firing>-<lane>-<n>.json` for each results page that kept a row, and stages each JD at `my-sessions/ledger/roles/linkedin-<id>.jd.md`, where `<id>` is the job id in the row's canonical link. One signed-in sweep writes both lanes' files, and a row's lane follows its `channel`. Its stdout lines are in `### li-harvest` below. A sweep that stops partway still stages every row it found. Some JD files may be missing, and the matcher fetches those itself. `stated` 2026-11-28
 
 `drop_reason` is for a hard filter only, never a score. ingest assigns the id and runs prelim. It
 skips a link already in the queue or in applied.csv. It stores LinkedIn and Work at a Startup links
@@ -859,8 +867,9 @@ For a prospect draft, `outreach list` also prints `Channel:` and `Post:` lines u
 line, and a `Subject:` line when the draft has a subject.
 
 `outreach list` numbers the valid drafts and writes `approval.json` as `{session, items: [{n, file,
-thread_id, vanity, post_url, channel, subject, name, company, to, attach, questions}]}`. Every item
-carries all of those keys. A LinkedIn reply has an empty `post_url`, `subject`, `to` and `attach`, and
+thread_id, vanity, post_url, role_id, channel, subject, name, company, to, attach, questions, note, lane, rank}]}`.
+Every item carries all of those keys. `note` is `none` for a bare connect item and empty for any other. `lane` is the
+draft's `lane` key or empty. `rank` is `locationRank` for a bare item and 0 for any other. A LinkedIn reply has an empty `post_url`, `subject`, `to` and `attach`, and
 the channel `message`. A draft keeps the number an earlier list in the run gave it, and a new draft takes
 the highest number ever given plus one, so a number never changes and never repeats. The cap
 `outreach.max_replies_per_run` counts LinkedIn reply drafts only, in file-name order, with numbered
@@ -937,6 +946,29 @@ A `MALFORMED` prospect draft is left off the list and is never sent. O1c records
 `approval.json` item has an empty `thread_id` until a thread exists. An `approved.json` `send` item
 carries `channel`, `post_url` and `vanity`, and `subject` for an InMail. The messenger reads the
 subject from there. `ours` 2026-10-23
+
+A bare connect draft sends a connection request with no note. It has `channel: connect`, `note: none`, a
+`post_url` or `role_id`, and a `vanity`, and it may hold `location` and `work_mode`. Its `## Reply` may be empty
+and it needs no `## Claims`. The prospect lint and `prospect.note_max_chars` do not apply, because no text goes
+out. `outreach list` prints one line for it: `<n>. connect (no note) to <name> at <company>, <location, else
+work_mode, else location unknown>`. A bare item counts against `prospect.connect_only_per_run`, and not against
+`prospect.max_sends_per_run`. It still spends the invite budget. Its `send/<n>.txt` is empty. `ours` 2026-12-11
+
+A connections draft has `lane: connections` and the keys `channel`, `name`, `company`, `asked` and `vanity`. It has
+no `thread_id`, `post_url` or `role_id`, and it may hold `group`, `about_role` and `about_post`. `## Reply` and one
+claim line are required, and it gets the prospect lint. Only a /retro run lists and sends it, at most
+`prospect.connections_per_retro` of them, apart from `outreach.max_replies_per_run`. An outreach run leaves it out and
+prints `connections drafts: <k> wait for /retro`. `ours` 2026-12-11
+
+`approved.json` `send` items carry `note`, `lane` and `rank`. The items one `outreach approve` call adds are ordered
+by `rank`, then by `n`. A bare item's rank is `locationRank(location, work_mode, prospect.location_order)`: twice the
+index of the first `location_order` entry with an alternative (split on `|`) inside the lowercased location and work
+mode, or the entry count when none matches, plus 0 for a hybrid place and 1 for any other. Any other item has rank 0.
+Items from earlier calls keep their place. `ours` 2026-12-11
+
+`outreach limit --reason TEXT` in an outreach or retro run writes `invite_limit: <iso>` to its notes.md front-matter and a
+`invite limit:` line under `## Log`. `outreach budget` prints the newest one within 7 days as `invite limit`, else `none`.
+`ours` 2026-12-11
 
 #### Page files
 

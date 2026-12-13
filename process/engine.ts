@@ -73,7 +73,7 @@ const HELP_LINES: [string, string][] = [
   ['findings', 'findings fold, list, pending, question-tick, proposal-set, age and ours-old'],
   ['retro', 'sessions with retro work waiting'],
   ['application', 'application file <id>, list and backfill: one folder per application sent'],
-  ['outreach', 'the contacted ledger and the /outreach run: check, record, drafted, inputs, prospect-inputs, queries, budget, tags, open, stop, cooldown, recent-sent, replied, unsent, list, approve, log, tag, jobs, close, pause, resume, lanes, roles'],
+  ["outreach", "the contacted ledger and the /outreach run: check, record, drafted, inputs, prospect-inputs, queries, budget, tags, open, stop, cooldown, recent-sent, replied, unsent, list, approve, log, tag, jobs, close, pause, resume, lanes, roles, connections, queue, limit, pending-connects, pickup"],
   ['suggestion', 'suggestion add, set, list or inputs: the memory of /retro suggestions'],
   ['mail', 'the candidate\'s Gmail through Google\'s API: login, status, search, audit, thread, attachment, and send for one approved email item'],
   ['prospects', 'the prospect log in my-prospects/: put --file PATH [--replace], check, list, sync, questions [--json], unlinked put --file PATH, answer'],

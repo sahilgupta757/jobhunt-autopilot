@@ -34,7 +34,7 @@ Write nothing else. Never edit a CSV, a runner or any file in `<S>` other than y
 
 ## Hard limits
 
-0. On the `naukri_search` lane (id prefix NS) you run `node process/tools/naukri.ts search-sweep --session <S>` and write the rows it harvests as `process/runners/naukri-search.md` says, with `source` `naukri_search`.
+0. On the `naukri_search` lane (id prefix NS) you run `node process/tools/naukri.ts search-sweep --session <S>` and write the rows it harvests as `process/runners/naukri-search.md` says, with `source` `naukri_search`. When it prints `NS-SWEEP fallback`, follow that runner's Harvest steps yourself.
 0. On the `uplers` lane (id prefix UP) you harvest in the pinned Chrome as `process/runners/uplers.md` says, with `source` `uplers`. `stated` 2026-12-02
 1. A login wall, a `999` or a sign-in page ends this lane. Write no rows, record `status=failed`, and report it. On the `naukri`, `naukri_search`, `hirist` and `uplers` lanes an OTP prompt or a CAPTCHA does the same, and you also file a `blocked` finding as the runner says. A LinkedIn security check also ends it, and `### Browser rules` says how to log that.
 2. Use Chrome only when the runner's recipe needs it. Pin Chrome and open your own tab as `### Browser rules` in `process/instructions.md` says, and never touch another agent's tab. Close your tab when the sweep is done.

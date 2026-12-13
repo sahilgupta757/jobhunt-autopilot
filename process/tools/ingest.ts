@@ -229,7 +229,7 @@ export function checkStageData(stage: string, d: unknown): string[] {
       }
       if (match < c.ns_match_floor && /-NS-/.test(sv(d['id']))) {
         errs.push(`'scored' on a naukri_search row needs match >= ${c.ns_match_floor}: write ` +
-                  `'skipped' with a reason starting ${repr(C.HELD_PREFIX)} (below the naukri_search floor)`)
+                  `'skipped' with the reason ${repr(C.NS_FLOOR_REASON)}`)
       }
       if (match < c.waas_send_match_min && rowChannel(d['id']) === 'waas_message') {
         errs.push(`'scored' on a waas_message row needs match >= ${c.waas_send_match_min}: write ` +

@@ -33,7 +33,7 @@ linkedin_ex_posted_within = ""  # set me
 # linkedin-ea (Easy Apply) and linkedin-ex (external link). A lane is live when it is listed here
 # and has a runner file in process/runners/. Turning on a dormant lane needs this one edit.
 # career_page is live but has no harvest: it gets no sweep agent, and `engine.ts outreach jobs`
-# files its rows.
+# files its rows. naukri is the recruiter invites and naukri_search the roles found by search on Naukri.
 live_sources = []  # set me. Lanes: naukri, naukri_search, uplers, linkedin-ea, linkedin-ex, hirist, remote_boards, career_page
 # A company here is never applied to under any title. List a company you have been rejected by, or that you rule out.
 blocked_companies = []
@@ -167,8 +167,9 @@ semantic_proceed = 50
 # Off: 0 means the middle band never holds a role.
 semantic_middle_min_match = 0
 # Off: 0 means Easy Apply takes a role at any match.
-ns_match_floor = 0  # naukri_search roles under this match are skipped with a HELD: reason
 ea_match_floor = 0
+# Naukri search roles under this match are skipped with a HELD: reason. 0 means none is held on match alone.
+ns_match_floor = 0
 # Work at a Startup founder send bar. Under it, the role is held for review, not messaged.
 waas_send_match_min = 60
 # Off: 0 means the fd part never holds a role on its own.
@@ -263,7 +264,7 @@ max_pending_invites = 100
 inmail_per_month = 5
 # Connection note length on Premium. LinkedIn Help a6239760.
 note_max_chars = 300
-# The /outreach lanes that run: roles, posts. A bare /outreach works them in that order.
+# The /outreach lanes that run: roles, posts, connections. A bare /outreach works them in that order. The connections lane drafts messages to existing connections, and /retro sends them.
 live_lanes = ["roles", "posts"]
 # The roles lane writes to someone at each applied or held role with a match at or above this.
 roles_match_min = 70
@@ -300,10 +301,40 @@ search_pause_hours = 48
 carry_days = 3
 # Post search keywords, one query each: one role term plus "hiring". Only datePosted and sortBy filter them.
 post_terms = []
+# Place order for ranking people and roles, best first. Words split by "|" inside one entry share a rank.
+location_order = ["remote"]
+# Words in a headline that mark a recruiter or talent person.
+recruiter_terms = ["recruiter", "talent", "acquisition", "hiring", "hr"]
+# Bare connection requests, with no note, that one /outreach run may send. Each comes from a hiring post or a role.
+connect_only_per_run = 10
+# Connections-lane drafts one /outreach run may write. The lane drafts and does not send.
+connections_per_run = 10
+# Connections-lane drafts per rolling 7 days.
+connections_per_week = 50
+# Connections-lane messages one /retro sitting may send.
+connections_per_retro = 10
+# Days before the connections list counts as old and /outreach --connections reads the Connections page again. ours 2026-12-13
+connections_refresh_days = 7
+# The most connections one read of the Connections page takes. It is the default of li-msg.ts connections --max. ours 2026-12-13
+connections_read_max = 1000
 
 [phone]
 # The GitHub account that phone:publish may publish to. A different gh login is refused.
 github_login = ""
+
+[naukri_search]
+# The naukri_search lane: roles found by searching Naukri with search.primary, then search.rotation.
+# Every key is optional, and a key left out takes the default shown.
+# The most rows one sweep keeps, newest first.
+max_rows_per_run = 40
+# The rotation also runs when the primaries return fewer than twice this many jobs (and always under 10).
+min_rows_per_run = 5
+# The most searches one sweep makes.
+max_queries_per_run = 8
+# A role posted longer ago than this many days is cut first, before any page read. Naukri's own filter rounds up to 1, 3, 7, 15 or 30.
+posted_within_days = 3
+# City names for Naukri's location filter, such as "Bengaluru". Empty means all of India.
+locations = []
 
 [boards]
 # The remote boards the remote_boards lane reads, in order. Each name needs its <name>_url key below.
