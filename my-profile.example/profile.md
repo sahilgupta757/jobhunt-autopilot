@@ -106,7 +106,7 @@ One line for each source: whether the candidate holds an account, and how a run 
 |---|---|---|
 | LinkedIn | <yes or no, handle> | <the signed-in Chrome profile> |
 | Work at a Startup | <yes or no> | <the signed-in Chrome profile> |
-| Gmail | <address> | the Gmail connector in Claude, with `engine.ts mail` as the fallback |
+| Gmail | <address> | `engine.ts mail`, signed in once with `mail login` |
 
 ## Sync surfaces
 
