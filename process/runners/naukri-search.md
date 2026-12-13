@@ -16,7 +16,7 @@ The lane is live when `naukri_search` is in `search.live_sources`. Its caps are 
 |---|---|---|
 | `max_rows_per_run` | 40 | rows the sweep keeps in one run, newest first |
 | `min_rows_per_run` | 5 | the rotation also runs when the primaries return fewer than twice this many jobs, because about half survive the filters |
-| `max_queries_per_run` | 8 | searches in one run: the primaries first, then the rotation when the primaries find fewer than 10 new jobs |
+| `max_queries_per_run` | 8 | searches in one run: the primaries first, then the rotation when fewer than 10, or twice `min_rows_per_run`, fresh jobs came back, then page 2 of each term while still short. GUESS: page 2 is `<words>-jobs-2` `ours` 2026-12-13 |
 | `posted_within_days` | 3 | the freshness cut. The search asks Naukri for the nearest age it offers (1, 3, 7, 15 or 30, rounded up), and the sweep then drops every job whose `createdDate` is older, before any other check or page read |
 | `locations` | `[]` | city names for the location filter. Empty means all of India. |
 

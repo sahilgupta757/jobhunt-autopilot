@@ -352,10 +352,11 @@ export function searchInputs(): SearchInputs {
 }
 
 // GUESS for the location part: Naukri's own search writes `<words>-jobs-in-<city>` and `&l=<cities>`. Without locations the search is all of India.
-function searchUrl(term: string, si: SearchInputs): string {
+// GUESS: page N of a search is `<words>-jobs-N`, as Naukri's own pager writes it. `ours` 2026-12-13
+function searchUrl(term: string, si: SearchInputs, pg = 1): string {
   const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
   const age = JOB_AGES.find((a) => a >= si.posted_within_days) ?? JOB_AGES[JOB_AGES.length - 1]
-  const loc = si.locations.length ? `-in-${slug(si.locations[0])}` : ''
+  const loc = (si.locations.length ? `-in-${slug(si.locations[0])}` : '') + (pg > 1 ? `-${pg}` : '')
   return `https://www.naukri.com/${slug(term)}-jobs${loc}?k=${encodeURIComponent(term)}${si.locations.length ? `&l=${encodeURIComponent(si.locations.join(', '))}` : ''}&jobAge=${age}`
 }
 
@@ -440,12 +441,12 @@ async function searchSweep(out: string, jdDir = out): Promise<number> {
       try { diag.search_replies++; for (const d of ((await r.json()) as { jobDetails?: Record<string, any>[] }).jobDetails ?? []) if (d?.jobId && !jobs.has(String(d.jobId))) jobs.set(String(d.jobId), { ...d, _query: q }) } catch { /* not JSON */ }
     })
     let queries = 0
-    const runQuery = async (q: string) => {
+    const runQuery = async (q: string, pg = 1) => {
       if (queries >= si.max_queries_per_run || over()) return
       queries++
       const before = jobs.size
       current = q
-      const url = searchUrl(q, si)
+      const url = searchUrl(q, si, pg)
       if (diag.urls.length < 3) diag.urls.push(url)
       await page.goto(url, { waitUntil: 'domcontentloaded' })
       await checkWall(page)
@@ -453,11 +454,16 @@ async function searchSweep(out: string, jdDir = out): Promise<number> {
       // the results page is one page of 20; scrolling to the foot lets it fetch no more, so one reply per query is expected
       await page.mouse.move(700, 500)
       for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, 2500); await page.waitForTimeout(1200) }
-      perQuery.push({ q, pages: 1, kept: 0, found: jobs.size - before })
+      perQuery.push({ q, pages: pg, kept: 0, found: jobs.size - before })
     }
     const clean = (q: string) => q.replace(/"/g, '').trim()
     for (const q of conf.search_primary.map(clean).filter(Boolean)) await runQuery(q)
-    if (jobs.size < Math.max(SEARCH_LITTLE, 2 * si.min_rows_per_run)) for (const q of conf.search_rotation.map(clean).filter(Boolean)) await runQuery(q)
+    // Count only jobs inside the freshness window: on 13 Dec, 119 of 156 primary results were older than 2 days, which a raw
+    // count hid. `ours` 2026-12-13
+    const fresh = (): number => [...jobs.values()].filter((d) => { const c = Number(d.createdDate ?? 0); return !(c > 1e11 && Date.now() - c > si.posted_within_days * 86_400_000) }).length
+    if (fresh() < Math.max(SEARCH_LITTLE, 2 * si.min_rows_per_run)) for (const q of conf.search_rotation.map(clean).filter(Boolean)) await runQuery(q)
+    // Still short of fresh jobs after every term: read page 2 of each term, primaries first, within max_queries_per_run. `stated` 2026-12-13
+    if (fresh() < 2 * si.min_rows_per_run) for (const q of [...conf.search_primary, ...conf.search_rotation].map(clean).filter(Boolean)) { if (fresh() >= 2 * si.min_rows_per_run) break; await runQuery(q, 2) }
     collecting = false
     if (!diag.search_replies) throw new Stop('no /jobapi/v3/search reply caught from any query (a changed page)')
     // newest first, so the row cap keeps the freshest roles, as the Easy Apply window's reason says
