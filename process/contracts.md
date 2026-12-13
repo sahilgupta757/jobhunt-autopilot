@@ -504,7 +504,7 @@ Triage has two more rejections. ingest refuses a `scored` decision in the semant
 is `semantic` under `scores.semantic_proceed` and `match` under `scores.semantic_middle_min_match`.
 It also refuses a `scored` decision on a `waas_message` row whose `match` is under
 `scores.waas_send_match_min`. Both rows are written `skipped` with a `HELD:` reason. `ours` 2026-10-12
-It also refuses a `scored` decision on an `easy_apply` row whose `match` is under `scores.ea_match_floor`.
+It also refuses a `scored` decision on an `easy_apply` row whose `match` is under `scores.ea_match_floor`, and on a `naukri_search` row (id holds `-NS-`) whose `match` is under `scores.ns_match_floor`, which is written `skipped` with the reason `HELD: naukri search floor, outreach works it` (`stated` 2026-12-13).
 That row is written `skipped` with the reason `HELD: easy apply floor, outreach works it`
 (`EA_FLOOR_REASON`). `/retro` does not count it under `Skipped under a HELD:`, and `outreach roles`
 takes it as a due role. `stated` 2026-11-22

@@ -327,11 +327,13 @@ async function sweep(out: string, jdDir = out): Promise<number> {
 export const SEARCH = 'naukri_search'
 const SEARCH_BUDGET_MS = 350_000 // the parent's Bash call has 480 s, so the sweep stops reading new job pages at 350 s and writes what it has
 const SEARCH_LITTLE = 10 // under this many new jobs from the primaries adds the rotation, as the hirist lane does
+// About half the jobs a search returns survive the filters (13 Dec dry run: 59 seen, 30 kept), so the rotation also runs when the
+// primaries return fewer than twice naukri_search.min_rows_per_run. `stated` 2026-12-13
 const JOB_AGES = [1, 3, 7, 15, 30] // GUESS: the values Naukri's freshness filter offers. A posted_within_days value is rounded up to one of them.
 
 // The [naukri_search] keys. The table is optional, so an older profile runs the lane on these defaults. Each value must be an integer of 1 or more.
-export const SEARCH_DEFAULTS = { max_rows_per_run: 40, max_queries_per_run: 8, posted_within_days: 3 } as const
-type SearchInputs = { max_rows_per_run: number; max_queries_per_run: number; posted_within_days: number; locations: string[] }
+export const SEARCH_DEFAULTS = { max_rows_per_run: 40, min_rows_per_run: 5, max_queries_per_run: 8, posted_within_days: 3 } as const
+type SearchInputs = { max_rows_per_run: number; min_rows_per_run: number; max_queries_per_run: number; posted_within_days: number; locations: string[] }
 export function searchInputs(): SearchInputs {
   const t = C.load()['naukri_search'] as Record<string, unknown> | undefined
   const out: SearchInputs = { ...SEARCH_DEFAULTS, locations: [] }
@@ -412,7 +414,7 @@ async function searchSweep(out: string, jdDir = out): Promise<number> {
   const t0 = Date.now()
   const over = () => Date.now() - t0 > SEARCH_BUDGET_MS
   const si = searchInputs()
-  const stats = { jobs_seen: 0, offsite: 0, in_ledger: 0, spent: 0, city_copies: 0, closed: 0, no_jd: 0, kept: 0, capped: 0, truncated: false }
+  const stats = { jobs_seen: 0, stale: 0, offsite: 0, in_ledger: 0, spent: 0, city_copies: 0, closed: 0, no_jd: 0, kept: 0, capped: 0, truncated: false }
   const perQuery: { q: string; pages: number; kept: number; found: number }[] = []
   const diag: { search_replies: number; jd_chars: number[]; miss_sample: string[]; urls: string[] } = { search_replies: 0, jd_chars: [], miss_sample: [], urls: [] }
   const rows: Record<string, unknown>[] = []
@@ -455,7 +457,7 @@ async function searchSweep(out: string, jdDir = out): Promise<number> {
     }
     const clean = (q: string) => q.replace(/"/g, '').trim()
     for (const q of conf.search_primary.map(clean).filter(Boolean)) await runQuery(q)
-    if (jobs.size < SEARCH_LITTLE) for (const q of conf.search_rotation.map(clean).filter(Boolean)) await runQuery(q)
+    if (jobs.size < Math.max(SEARCH_LITTLE, 2 * si.min_rows_per_run)) for (const q of conf.search_rotation.map(clean).filter(Boolean)) await runQuery(q)
     collecting = false
     if (!diag.search_replies) throw new Stop('no /jobapi/v3/search reply caught from any query (a changed page)')
     // newest first, so the row cap keeps the freshest roles, as the Easy Apply window's reason says
@@ -467,6 +469,10 @@ async function searchSweep(out: string, jdDir = out): Promise<number> {
     const copies = new Map<string, Record<string, unknown> | null>()
     for (const d of list) {
       stats.jobs_seen++
+      // The staleness cut comes first, before any other check or page read. Naukri's jobAge filter is a guess and rounds up
+      // (2 days asks for 3), so a job whose createdDate is older than posted_within_days is left out here. `stated` 2026-12-13
+      const created = Number(d.createdDate ?? 0)
+      if (created > 1e11 && Date.now() - created > si.posted_within_days * 86_400_000) { stats.stale++; continue }
       if (d.companyApplyJob) { stats.offsite++; continue }
       const link = jobLink(String(d.jdURL ?? ''))
       const id = jobIdOf(link) || String(d.jobId)

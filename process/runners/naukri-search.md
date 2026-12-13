@@ -8,13 +8,16 @@ The `naukri_search` lane finds roles by searching Naukri's job listings with the
 
 A search row has no score exemption. It meets the R1 decision table and the same floors as any other role, and it is never declined with Not interested, which is an invite's answer. The LinkedIn security cooldown does not touch this lane. `stated` 2026-12-02
 
+Like Easy Apply, a search row needs match at or above `scores.ns_match_floor` to be `scored`. Under it, the matcher writes `skipped` with the reason `HELD: naukri search floor, outreach works it`, and ingest refuses a `scored` decision. /retro does not list these rows, and `/outreach --roles` may take them. `stated` 2026-12-13
+
 The lane is live when `naukri_search` is in `search.live_sources`. Its caps are in the optional `[naukri_search]` table of `inputs.toml`, and a key left out takes the default below. `ours` 2026-12-13
 
 | Key | Default | What it caps |
 |---|---|---|
 | `max_rows_per_run` | 40 | rows the sweep keeps in one run, newest first |
+| `min_rows_per_run` | 5 | the rotation also runs when the primaries return fewer than twice this many jobs, because about half survive the filters |
 | `max_queries_per_run` | 8 | searches in one run: the primaries first, then the rotation when the primaries find fewer than 10 new jobs |
-| `posted_within_days` | 3 | the freshness filter, rounded up to one Naukri offers (1, 3, 7, 15 or 30) |
+| `posted_within_days` | 3 | the freshness cut. The search asks Naukri for the nearest age it offers (1, 3, 7, 15 or 30, rounded up), and the sweep then drops every job whose `createdDate` is older, before any other check or page read |
 | `locations` | `[]` | city names for the location filter. Empty means all of India. |
 
 ## Access

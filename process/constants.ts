@@ -214,6 +214,7 @@ export const SCHEMA: readonly (readonly [string, string, Kind])[] = [
   ['scores', 'semantic_proceed', 'int'],
   ['scores', 'semantic_middle_min_match', 'int'],
   ['scores', 'ea_match_floor', 'int'],
+  ['scores', 'ns_match_floor', 'int'],
   ['scores', 'waas_send_match_min', 'int'],
   ['scores', 'collapse_fd', 'int'],
   ['scores', 'collapse_ai', 'int'],
@@ -349,6 +350,7 @@ export interface Config {
   readonly semantic_proceed: number
   readonly semantic_middle_min_match: number
   readonly ea_match_floor: number
+  readonly ns_match_floor: number
   readonly waas_send_match_min: number
   readonly collapse: Record<string, number>
   readonly junior_max_years: number
@@ -405,6 +407,7 @@ export function cfg(): Config {
     semantic_proceed: sc.semantic_proceed,
     semantic_middle_min_match: sc.semantic_middle_min_match,
     ea_match_floor: sc.ea_match_floor,
+    ns_match_floor: sc.ns_match_floor,
     waas_send_match_min: sc.waas_send_match_min,
     collapse: { fd: sc.collapse_fd, ai: sc.collapse_ai, level: sc.collapse_level, stack: sc.collapse_stack },
     junior_max_years: sc.junior_max_years,
@@ -495,6 +498,8 @@ export const HELD_OUTCOMES: ReadonlySet<string> = new Set(['held', 'blocked_info
 export const TRIAGE_COMPONENTS = ['fd_30', 'ai_25', 'reach_20', 'level_15', 'stack_10'] as const
 export const HELD_PREFIX = 'HELD:'       // a hold for the candidate's review: `skipped` at any match
 export const EA_FLOOR_REASON = 'HELD: easy apply floor, outreach works it' // R1 row 9: /outreach roles takes the row, /retro does not list it
+// A naukri_search row under scores.ns_match_floor, the same rule as the Easy Apply floor: /outreach roles may take it, /retro does not list it. `stated` 2026-12-13
+export const NS_FLOOR_REASON = 'HELD: naukri search floor, outreach works it'
 export const DECLINED_PREFIX = 'declined (Not interested):' // ingest's note on a Naukri invite the applier answered with Not interested
 export const HELD_AGED = 'held too long' // ingest age's note on a held row it retired
 export const SWEEP_ROW_REQUIRED = ['source', 'channel', 'company', 'role', 'link'] as const

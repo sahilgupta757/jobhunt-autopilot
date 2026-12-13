@@ -507,7 +507,8 @@ wording wins. Any other row that also fires goes in the role file's Score breakd
 | 4 | Semantic is under `scores.semantic_floor` | `wrong_job` |
 | 5 | The money rule is ambiguous | `skipped`, reason starts `HELD:` |
 | 6 | A `waas_message` role has `match` under `scores.waas_send_match_min` | `skipped`, reason `HELD: below founder send bar` |
-| 7 | None of the above | `scored` |
+| 7 | An `easy_apply` role has `match` under `scores.ea_match_floor`, or a `naukri_search` role under `scores.ns_match_floor` (`stated` 2026-12-13) | `skipped`, reason `HELD: easy apply floor, outreach works it` or `HELD: naukri search floor, outreach works it` |
+| 8 | None of the above | `scored` |
 
 No other ground turns a role down. A low `match`, a low part score, a hidden client, work for the
 employer's own product, years asked above the candidate's, contract or freelance work and a time-zone

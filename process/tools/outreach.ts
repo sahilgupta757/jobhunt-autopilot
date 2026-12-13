@@ -371,7 +371,7 @@ export function dueRoles(li: LaneInputs, prospects: CsvRow[], contacted: CsvRow[
   for (const row of prospects) {
     const status = row['status'] ?? ''
     const match = row['match'] ?? ''
-    if (!(C.SPENT.has(status) || C.HELD_STATUSES.has(status) || (status === 'skipped' && (row['notes'] ?? '').includes(C.EA_FLOOR_REASON))) || match === '' || !(Number(match) >= li.roles_match_min) || worked.has(row['id'])) continue
+    if (!(C.SPENT.has(status) || C.HELD_STATUSES.has(status) || (status === 'skipped' && ((row['notes'] ?? '').includes(C.EA_FLOOR_REASON) || (row['notes'] ?? '').includes(C.NS_FLOOR_REASON)))) || match === '' || !(Number(match) >= li.roles_match_min) || worked.has(row['id'])) continue
     const ext = /extract: [^|]*/u.exec(row['notes'] ?? '')?.[0] ?? ''
     const location = row['location'] ?? ''
     const first: string[] = []
