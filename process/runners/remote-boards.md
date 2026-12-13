@@ -11,7 +11,7 @@ Each board publishes a free feed that needs no account and no login. The feed UR
 
 ## Harvest
 
-`node process/engine.ts --session <S> boards sweep` fetches the feeds, filters them and writes one sweep file. The parent runs it in step 2. It drops a row at harvest only on a structured field: a location list with no reachable place, or part-time work. It never drops for a time zone. It stages each kept JD at `my-sessions/ledger/roles/board-<hash>.jd.md`. The board's name is in the row's `batch` and in its notes as `feed: <name>`. `ours` 2026-11-10
+`node process/engine.ts --session <S> boards sweep` fetches the feeds, filters them and writes one sweep file. The parent runs it in step 2. It drops a row at harvest only on a structured field: a location list with no reachable place, or part-time work. It never drops for a time zone. A bare "Remote" names no place and drops nothing. A region tag that leaves out India does not drop the row when the JD hires contractors, hires through an employer of record or names the world, because the JD's words decide: the matcher reads it. The `[boards]` row cap counts live rows only, and a title matches a term with spaces and hyphens ignored, so `backend` also takes Back-end. `ours` 2026-12-13 It stages each kept JD at `my-sessions/ledger/roles/board-<hash>.jd.md`. The board's name is in the row's `batch` and in its notes as `feed: <name>`. `ours` 2026-11-10
 
 Himalayas pages stop at an empty page or when the offset reaches `totalCount`. `artefact` 2026-11-10
 
