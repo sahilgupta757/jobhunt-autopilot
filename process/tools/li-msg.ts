@@ -922,7 +922,17 @@ async function connections(max: number, outPath: string, R: string): Promise<num
     await checkWall(page)
     await page.locator('a[href*="/in/"]').first().waitFor({ timeout: 25_000 }).catch(() => {})
     const got = new Map<string, Record<string, string>>()
-    let idle = 0, timedOut = false
+    // The list this command wrote earlier. Its vanities are the known set, which the read passes quickly and refreshes.
+    let oldText = '', oldCols: string[] = [], oldRows: Record<string, string | undefined>[] = []
+    if (existsSync(outPath)) {
+      oldText = decodeStrict(readFileSync(outPath))
+      if (oldText.charCodeAt(0) === 0xfeff) oldText = oldText.slice(1)
+      const at = oldText.split(/\r?\n/u).findIndex((l) => l.startsWith('First Name,Last Name,URL'))
+      if (at >= 0) { const d = readDicts(oldText.split(/\r?\n/u).slice(at).join('\n')); oldCols = d.cols; oldRows = d.rows }
+    }
+    const known = new Set<string>()
+    if (oldCols.includes('Headline')) for (const r of oldRows) { const v = vanityOf(r['URL'] ?? ''); if (v) known.add(v) }
+    let idle = 0, timedOut = false, newN = 0, pageTotal = 0, endReached = false
     for (let round = 0; round < 400; round++) {
       if (Date.now() > soft) { timedOut = true; break }
       await checkWall(page)
@@ -958,8 +968,13 @@ async function connections(max: number, outPath: string, R: string): Promise<num
         }
         return [...best.values()]
       })
+      if (round === 0) {
+        // The page heading "<n> connections". artefact 2026-12-13
+        const heads = await page.locator('h1, h2, h3, [role="heading"]').allInnerTexts().catch(() => [] as string[])
+        for (const h of heads) { const m = /^([\d,]+)\s+connections?$/iu.exec(h.trim()); if (m) { pageTotal = Number(m[1].replace(/,/gu, '')); break } }
+      }
       if (round === 0 && read.length && !read.some((c) => c.name || c.headline)) throw new Stop('connections cards have no name or headline (selectors)')
-      let fresh = 0
+      let fresh = 0, fresher = 0
       for (const c of read) {
         const v = vanityOf(c.href)
         const old = got.get(v)
@@ -978,13 +993,15 @@ async function connections(max: number, outPath: string, R: string): Promise<num
         got.set(v, { 'First Name': sp < 0 ? nm : nm.slice(0, sp), 'Last Name': sp < 0 ? '' : nm.slice(sp + 1), URL: `https://www.linkedin.com/in/${v}`,
                      'Email Address': '', Company: company, Position: position, 'Connected On': connDate(c.text), Headline: hl })
         fresh++
-        if (got.size >= max) break
+        if (!known.has(v)) { fresher++; newN++ }
+        if (newN >= max) break
       }
-      if (got.size >= max) break
+      if (newN >= max) break
       idle = fresh ? 0 : idle + 1
-      if (idle >= 2) break
+      if (idle >= 2) { endReached = true; break }
       await page.locator('main').first().evaluate((el) => { el.scrollTop = el.scrollHeight })
-      await sleep(between(2000, 4000))
+      // A round with nothing new to the list is a known-only round and goes fast.
+      await sleep(fresher ? between(2000, 4000) : between(500, 1000))
       // The one click this command may make: a button that loads more of the list.
       const more = page.locator('button:visible').filter({ hasText: CONN_MORE }).first()
       if (await more.count().catch(() => 0)) { await more.click().catch(() => {}); await sleep(between(2000, 4000)) }
@@ -992,22 +1009,17 @@ async function connections(max: number, outPath: string, R: string): Promise<num
     if (!got.size) throw new Stop('no cards read from the connections page')
     // Merge: earlier rows this read did not reach stay, so the newest read wins on a shared vanity. A LinkedIn export is replaced.
     const rows = new Map<string, Record<string, string>>(got)
-    if (existsSync(outPath)) {
-      let text = decodeStrict(readFileSync(outPath))
-      if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
-      const at = text.split(/\r?\n/u).findIndex((l) => l.startsWith('First Name,Last Name,URL'))
-      const old = at < 0 ? { cols: [] as string[], rows: [] } : readDicts(text.split(/\r?\n/u).slice(at).join('\n'))
-      if (old.cols.includes('Headline')) {
-        for (const r of old.rows) { const v = vanityOf(r['URL'] ?? ''); if (v && !rows.has(v)) rows.set(v, Object.fromEntries(CONN_COLS.map((k) => [k, r[k] ?? '']))) }
-      } else if (!existsSync(outPath + '.export.bak')) copyFileSync(outPath, outPath + '.export.bak')
-    }
+    if (oldCols.includes('Headline')) {
+      for (const r of oldRows) { const v = vanityOf(r['URL'] ?? ''); if (v && !rows.has(v)) rows.set(v, Object.fromEntries(CONN_COLS.map((k) => [k, r[k] ?? '']))) }
+    } else if (existsSync(outPath) && !existsSync(outPath + '.export.bak')) copyFileSync(outPath, outPath + '.export.bak')
     mkdirSync(dirname(outPath), { recursive: true })
     const tmp = `${outPath}.tmp-${process.pid}`
     writeFileSync(tmp, writeDicts(CONN_COLS, [...got.values(), ...[...rows].filter(([v]) => !got.has(v)).map(([, r]) => r)]))
     renameSync(tmp, outPath)
     const withCo = [...got.values()].filter((r) => r['Company']).length
     const withHl = [...got.values()].filter((r) => r['Headline']).length
-    line = `LM-RESULT connections ${got.size} read, ${rows.size} in file, ${withCo} with a company, ${withHl} with a headline${timedOut ? ', stopped at the time limit' : ''}`
+    const complete = (pageTotal > 0 && rows.size >= pageTotal) || endReached
+    line = `LM-RESULT connections ${got.size} read, ${newN} new, ${rows.size} in file${pageTotal > 0 ? ` of ${pageTotal} on the page` : ''}, ${withCo} with a company, ${withHl} with a headline${complete ? ', complete' : ''}${timedOut ? ', stopped at the time limit' : ''}`
   } catch (e) {
     const s = e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message))
     if (s.kind === 'security') {

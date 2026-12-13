@@ -1939,7 +1939,7 @@ send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
    person's company, position and headline. Exit 0: log its `LM-RESULT` line with `outreach log` and go on.
    Exit 4: handle it as `### When a step stops` says, and skip O1d. Exit 5: log it and skip O1d. Exit 3: log
    it, then carry on with whatever file exists, and skip O1d if none does. A dry run (R15) runs this step as
-   normal: it only reads, and it writes the profile's list, not the ledger. `ours` 2026-12-13
+   normal: it only reads, and it writes the profile's list, not the ledger. A daily scheduled read may also fill the list, and `complete` on the `LM-RESULT` line means the list holds every connection. `ours` 2026-12-13
 1. Run `node process/engine.ts --session my-sessions/<run> outreach connections 2>&1`. On exit 2 log its
    own line with `outreach log`, which says what is wrong (a missing list, with its path and the command that reads it, or a missing `[prospect]` key), log `connections:
    stopped` and end the lane. On a `WARN:` line log it and go on. If it prints no pick, log
