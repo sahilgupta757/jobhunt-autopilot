@@ -50,7 +50,7 @@ Claude never enters a password. Where a login is needed it stops and asks you to
 | `claude -p` says you are not signed in | Run `claude` in a terminal, sign in, then run `/setup` again. |
 | Chrome is not in `/Applications` | Install Google Chrome there, then re-run the Chrome step of `/setup`. |
 | A site sign-in has expired | Re-run that site's step of `/setup`. |
-| Gmail is not connected | Re-run the Gmail step of `/setup`, which runs `node process/engine.ts mail login`. |
+| Gmail is not connected | Add or reconnect the Gmail connector in Claude's settings, then re-run the Gmail step of `/setup`. |
 | The LinkedIn security cooldown is running | Wait for it to end. The hunt skips both LinkedIn lanes and works the others. |
 | `node process/engine.ts profile` exits 2 | Run `/setup` if `my-profile/` is missing, or `/profile` if it is incomplete. The message names the gap. |
 

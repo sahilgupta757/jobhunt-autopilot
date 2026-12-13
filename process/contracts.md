@@ -242,7 +242,7 @@ inside `outreach.recheck_sent_days`. `/retro` reopens those threads to find repl
 `outreach replied --thread <id> --date <date>` sets `replied_date` on the row that answers. It exits 2
 when no row matches. `outreach unsent` lists the items in the run's `approved.json` whose row is not
 at `sent` or `accepted`, which is the queue for the next messenger after a stop, and for the parent's
-`mail send` calls. `ours` 2026-11-02
+connector or `mail send` calls. `ours` 2026-11-02
 
 | Status | Means |
 |---|---|
@@ -568,7 +568,7 @@ my-sessions/
     .stage/posts/                  the prospect lane's page files
       <n>.json                     one per search results page, `n` from 1, written by post-reader (section 5)
     .stage/jobs.json               roles found through posts, in the sweep row shape, written by post-reader
-    .stage/mail/                   a `-retro` run only. <threadId>.md, one staged Gmail thread each, written by the /retro parent
+    .stage/mail/                   a `-retro` run only. <threadId>.md, one staged Gmail thread each, written by the /retro parent or its mail stager
                                    linkedin-<id>.md, one staged LinkedIn thread each, written by li-msg.ts inbox (section 5, li-msg)
     .stage/linkedin-inbox.json     the unread senders li-msg.ts inbox listed before it opened any thread, a `-retro` run only
     .stage/suggestions.md          a `-retro` run only. One line per open suggestion, written by the suggestions reader
@@ -869,7 +869,7 @@ cap stay `drafted` for the next run. When no draft is valid it prints `no drafts
 }
 ```
 
-`send` lists the items to send, each with the file that holds its exact text. `attach` is the repo-relative path of the file to attach, or empty, and `to` is an email item's recipient. An email item with an empty `attach` is sent by the `/retro` parent through `engine.ts mail send`, and every other item goes to the messenger (R10). Both routes run `outreach check` before the send and `outreach record` after it. `stated` 2026-11-02 `held` lists chosen
+`send` lists the items to send, each with the file that holds its exact text. `attach` is the repo-relative path of the file to attach, or empty, and `to` is an email item's recipient. In a `/retro` sitting with the Gmail connector the parent sends every email item through it. Without the connector, an email item with an empty `attach` is sent by the parent through `engine.ts mail send`. Every other item goes to the messenger, as R10 and `process/runners/gmail.md` say. Every route runs `outreach check` before the send and `outreach record` after it. `stated` 2026-11-02, connector `stated` 2026-12-13 `held` lists chosen
 items with an open question left unanswered, chosen items whose draft no longer reads as valid, and chosen `connect` or `inmail` items the budget cannot cover. Their rows stay `drafted`, and O1c records an item over budget `skipped`. For a draft that no longer reads as valid, `missing` holds its shape errors in place of question numbers. For an item over budget, `missing` is empty and `over` holds the `over budget: <line>` text. `answers` lists every inline
 answer except `drop`, including answers on held items.
 
