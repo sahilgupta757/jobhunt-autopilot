@@ -25,7 +25,7 @@ export const human = (key: string): string => key.replaceAll('_', ' ')
 
 // Plain words for the ledger's vocabulary (process/contracts.md: SOURCES, CHANNELS, STATUSES, CONTACT_CHANNELS).
 export const LABELS: Readonly<Record<string, string>> = {
-  linkedin: 'LinkedIn', naukri: 'Naukri', hirist: 'Hirist', remote_boards: 'Remote boards', career_page: 'Company site', waas: 'Work at a Startup', gmail: 'Gmail',
+  linkedin: 'LinkedIn', naukri: 'Naukri', naukri_search: 'Naukri search', hirist: 'Hirist', remote_boards: 'Remote boards', career_page: 'Company site', waas: 'Work at a Startup', gmail: 'Gmail',
   wellfound: 'Wellfound', simplify: 'Simplify', referral: 'Referral',
   easy_apply: 'Easy Apply', external_ats: 'Company form', direct: 'Direct', waas_message: 'Work at a Startup message',
   outreach: 'Outreach', unknown: 'Unknown',
@@ -44,6 +44,7 @@ export const label = (key: string): string => LABELS[key] ?? human(key)
 export function laneOf(source: string, channel: string): { text: string; tone: Tone } {
   if (source === 'linkedin') return channel === 'easy_apply' ? { text: 'Easy Apply', tone: 'blue' } : { text: 'LinkedIn external', tone: 'violet' }
   if (source === 'naukri') return { text: 'Naukri', tone: 'amber' }
+  if (source === 'naukri_search') return { text: 'Naukri search', tone: 'amber' }
   if (source === 'hirist') return { text: 'Hirist', tone: 'teal' }
   if (source === 'career_page') return { text: 'Company site', tone: 'green' }
   return { text: source ? label(source) : 'Unknown', tone: 'gray' }

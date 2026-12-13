@@ -1,5 +1,6 @@
-// The naukri lane without the sweep-source and applier agents: code reads the inbox and presses Apply or Not interested.
-// `sweep` is read-only. `apply` presses only with --press. One text `claude -p` call (answerQuestions) fills a questions panel.
+// The naukri and naukri_search lanes without the sweep-source and applier agents. For `naukri`, code reads the inbox and presses
+// Apply or Not interested. For `naukri_search`, code searches Naukri's listings with the [search] terms and presses the job page's Apply.
+// `sweep` and `search-sweep` are read-only. `apply` presses only with --press. One text `claude -p` call (answerQuestions) fills a questions panel.
 // Selectors the runner does not name are guesses. Each is marked GUESS, so a first run that fails points at it.
 import { cpus, tmpdir } from 'node:os'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -319,6 +320,207 @@ async function sweep(out: string, jdDir = out): Promise<number> {
   } finally { clearTimeout(overall); await close() }
 }
 
+// ---- search sweep ----------------------------------------------------------------------------------------------
+
+// The naukri_search lane: roles found by Naukri's own search, not invites. Its rows carry source naukri_search and id prefix NS,
+// and they meet the decision table like any role. The design follows master's naukri-search runner. `ours` 2026-12-13
+export const SEARCH = 'naukri_search'
+const SEARCH_BUDGET_MS = 350_000 // the parent's Bash call has 480 s, so the sweep stops reading new job pages at 350 s and writes what it has
+const SEARCH_LITTLE = 10 // under this many new jobs from the primaries adds the rotation, as the hirist lane does
+const JOB_AGES = [1, 3, 7, 15, 30] // GUESS: the values Naukri's freshness filter offers. A posted_within_days value is rounded up to one of them.
+
+// The [naukri_search] keys. The table is optional, so an older profile runs the lane on these defaults. Each value must be an integer of 1 or more.
+export const SEARCH_DEFAULTS = { max_rows_per_run: 40, max_queries_per_run: 8, posted_within_days: 3 } as const
+type SearchInputs = { max_rows_per_run: number; max_queries_per_run: number; posted_within_days: number; locations: string[] }
+export function searchInputs(): SearchInputs {
+  const t = C.load()['naukri_search'] as Record<string, unknown> | undefined
+  const out: SearchInputs = { ...SEARCH_DEFAULTS, locations: [] }
+  if (!t || typeof t !== 'object' || Array.isArray(t)) return out
+  for (const k of Object.keys(SEARCH_DEFAULTS) as (keyof typeof SEARCH_DEFAULTS)[]) {
+    if (t[k] === undefined) continue
+    const v = t[k]
+    if (!(typeof v === 'number' && Number.isInteger(v) && v >= 1)) throw new Error(`inputs.toml: key naukri_search.${k} must be an integer of 1 or more`)
+    out[k] = v
+  }
+  if (t['locations'] !== undefined) {
+    if (!(Array.isArray(t['locations']) && t['locations'].every((x) => typeof x === 'string'))) throw new Error('inputs.toml: key naukri_search.locations must be a list of strings')
+    out.locations = (t['locations'] as string[]).map((x) => x.trim()).filter(Boolean)
+  }
+  return out
+}
+
+// GUESS for the location part: Naukri's own search writes `<words>-jobs-in-<city>` and `&l=<cities>`. Without locations the search is all of India.
+function searchUrl(term: string, si: SearchInputs): string {
+  const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
+  const age = JOB_AGES.find((a) => a >= si.posted_within_days) ?? JOB_AGES[JOB_AGES.length - 1]
+  const loc = si.locations.length ? `-in-${slug(si.locations[0])}` : ''
+  return `https://www.naukri.com/${slug(term)}-jobs${loc}?k=${encodeURIComponent(term)}${si.locations.length ? `&l=${encodeURIComponent(si.locations.join(', '))}` : ''}&jobAge=${age}`
+}
+
+// A job link with no query string: www.naukri.com/job-listings-<slug>-<job id>.
+const jobIdOf = (link: string) => /^https:\/\/www\.naukri\.com\/job-listings-[^?#]*?-(\d+)(?:[?#]|$)/.exec(link)?.[1] ?? ''
+const jobLink = (jdURL: string) => (/^https?:/.test(jdURL) ? jdURL : `https://www.naukri.com${jdURL.startsWith('/') ? '' : '/'}${jdURL}`).replace(/[?#].*$/, '')
+
+const htmlText = (h: string) => h.replace(/<\/(p|div|li|ul|ol|h\d|tr)>|<br\s*\/?>/gi, '\n').replace(/<li[^>]*>/gi, '- ').replace(/<[^>]+>/g, '')
+  .replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/&amp;/g, '&')
+  .split('\n').map((x) => x.trim()).join('\n').replace(/\n{3,}/g, '\n\n').trim()
+
+type JobPage = { jd: string; title: string; company: string; location: string; closed: boolean; offsite: boolean; miss: string }
+
+// Opens one job page. The JD comes from the page's own /jobapi/v4/job/ reply when one is caught, else from the rendered JD block.
+// GUESS: the reply's jobDetails shape and the JD block's class fragment, which master's runner names as `_jd__`. `artefact` 2026-12-02
+async function readJobPage(p: Page, link: string): Promise<JobPage> {
+  const j: JobPage = { jd: '', title: '', company: '', location: '', closed: false, offsite: false, miss: '' }
+  const onResp = async (r: import('playwright-core').Response) => {
+    if (!/\/jobapi\/v\d+\/job\//.test(r.url())) return
+    try {
+      const d = ((await r.json()) as { jobDetails?: Record<string, unknown> }).jobDetails
+      if (!d) return
+      if (typeof d['description'] === 'string' && d['description'].length > 80) j.jd ||= htmlText(d['description'])
+      j.title ||= String(d['title'] ?? ''); j.company ||= String((d['companyDetail'] as Record<string, unknown> | undefined)?.['name'] ?? '')
+      const locs = d['locations'] as { label?: string }[] | undefined
+      if (Array.isArray(locs)) j.location ||= locs.map((x) => x?.label ?? '').filter(Boolean).join(', ')
+      if (d['applyRedirectUrl'] || d['companyApplyUrl']) j.offsite = true
+    } catch { /* not JSON */ }
+  }
+  p.on('response', onResp)
+  try {
+    await p.goto(link, { waitUntil: 'domcontentloaded' })
+    await checkWall(p)
+    await p.waitForFunction(() => document.body.innerText.length > 1500 || /job description|this job is no longer|expired/i.test(document.body.innerText), undefined, { timeout: 20_000 }).catch(() => {})
+    await p.waitForTimeout(1200)
+    const text = await p.locator('body').innerText().catch(() => '')
+    j.closed = /this job is no longer available|job (has )?expired|no longer accepting applications/i.test(text)
+    if (!j.jd) {
+      for (const sel of ['[class*="_jd__"]', '[class*="job-desc"]', 'section[class*="JD"]', '.dang-inner-html']) {
+        const t = await p.locator(sel).first().innerText({ timeout: 2000 }).catch(() => '')
+        if (t.trim().length > 80) { j.jd = t.trim(); break }
+      }
+    }
+    if (!j.title) j.title = (await p.locator('h1').first().innerText({ timeout: 2000 }).catch(() => '')).trim()
+    j.offsite ||= await p.getByRole('button', { name: /apply on company site/i }).count().catch(() => 0) > 0
+    if (!j.jd) j.miss = scrub(text.slice(0, 600))
+  } finally { p.off('response', onResp) }
+  return j
+}
+
+// The search lane's harvest. Reads Naukri's own /jobapi/v3/search replies, which the results page fetches, so no card markup is parsed.
+// A job whose Apply goes to the company's site is left out: this lane applies through Naukri's own Apply only. `out` holds the sweep JSON
+// and the summary, and the JD files go to `jdDir`, which the matcher reads. `hunt-sweep` passes the ledger's roles folder.
+async function searchSweep(out: string, jdDir = out): Promise<number> {
+  mkdirSync(out, { recursive: true }); mkdirSync(jdDir, { recursive: true })
+  const t0 = Date.now()
+  const over = () => Date.now() - t0 > SEARCH_BUDGET_MS
+  const si = searchInputs()
+  const stats = { jobs_seen: 0, offsite: 0, in_ledger: 0, spent: 0, city_copies: 0, closed: 0, no_jd: 0, kept: 0, capped: 0, truncated: false }
+  const perQuery: { q: string; pages: number; kept: number; found: number }[] = []
+  const diag: { search_replies: number; jd_chars: number[]; miss_sample: string[]; urls: string[] } = { search_replies: 0, jd_chars: [], miss_sample: [], urls: [] }
+  const rows: Record<string, unknown>[] = []
+  const jobs = new Map<string, Record<string, any>>()
+  const firing = ist().slice(0, 13).replace('T', '-')
+  const conf = C.cfg()
+  // A link already in the queue is skipped before its page is read: ingest would skip it anyway, and a JD read costs seconds.
+  const known = new Set<string>(existsSync(C.PROSPECTS) ? readDicts(readFileSync(C.PROSPECTS, 'utf8')).rows.map((r) => jobIdOf(r['link'] ?? '')).filter(Boolean) : [])
+  const ctx = await launch(true)
+  let closing = false
+  const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) }
+  const done = (status: string, reason: string) => {
+    writeFileSync(join(out, 'naukri-search-sweep-summary.json'), JSON.stringify({ status, reason, firing, seconds: +((Date.now() - t0) / 1000).toFixed(1), ...stats, perQuery, diag }, null, 1) + '\n')
+    console.log(`${status}${reason ? ': ' + reason : ''}. jobs seen ${stats.jobs_seen}, company-site apply ${stats.offsite}, already in the ledger ${stats.in_ledger}, spent ${stats.spent}, closed ${stats.closed}, without JD ${stats.no_jd}, city copies ${stats.city_copies}, kept ${stats.kept}${stats.capped ? `, ${stats.capped} left for the next sweep by the row cap` : ''}${stats.truncated ? ', stopped at the time budget' : ''}`)
+  }
+  const overall = setTimeout(async () => { done('failed', 'overall timeout'); await close(); process.exit(3) }, 460_000)
+  try {
+    const page = ctx.pages()[0] ?? (await ctx.newPage())
+    let collecting = true, current = ''
+    page.on('response', async (r) => {
+      if (!collecting || !r.url().includes('/jobapi/v3/search')) return
+      const q = current
+      try { diag.search_replies++; for (const d of ((await r.json()) as { jobDetails?: Record<string, any>[] }).jobDetails ?? []) if (d?.jobId && !jobs.has(String(d.jobId))) jobs.set(String(d.jobId), { ...d, _query: q }) } catch { /* not JSON */ }
+    })
+    let queries = 0
+    const runQuery = async (q: string) => {
+      if (queries >= si.max_queries_per_run || over()) return
+      queries++
+      const before = jobs.size
+      current = q
+      const url = searchUrl(q, si)
+      if (diag.urls.length < 3) diag.urls.push(url)
+      await page.goto(url, { waitUntil: 'domcontentloaded' })
+      await checkWall(page)
+      await page.waitForTimeout(4000)
+      // the results page is one page of 20; scrolling to the foot lets it fetch no more, so one reply per query is expected
+      await page.mouse.move(700, 500)
+      for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, 2500); await page.waitForTimeout(1200) }
+      perQuery.push({ q, pages: 1, kept: 0, found: jobs.size - before })
+    }
+    const clean = (q: string) => q.replace(/"/g, '').trim()
+    for (const q of conf.search_primary.map(clean).filter(Boolean)) await runQuery(q)
+    if (jobs.size < SEARCH_LITTLE) for (const q of conf.search_rotation.map(clean).filter(Boolean)) await runQuery(q)
+    collecting = false
+    if (!diag.search_replies) throw new Stop('no /jobapi/v3/search reply caught from any query (a changed page)')
+    // newest first, so the row cap keeps the freshest roles, as the Easy Apply window's reason says
+    const list = [...jobs.values()].sort((a, b) => Number(b.createdDate ?? 0) - Number(a.createdDate ?? 0))
+    // An employer often posts one opening once per city, each with its own job id, the same title, the same experience band and
+    // the same JD (seen 13 Dec: one firm's role posted for 15 cities). Such copies are one row: the newest is kept and the other
+    // cities go into its notes, so the copies neither fill the row cap nor cost a JD read. A different band is a different opening.
+    // `ours` 2026-12-13
+    const copies = new Map<string, Record<string, unknown> | null>()
+    for (const d of list) {
+      stats.jobs_seen++
+      if (d.companyApplyJob) { stats.offsite++; continue }
+      const link = jobLink(String(d.jdURL ?? ''))
+      const id = jobIdOf(link) || String(d.jobId)
+      if (!jobIdOf(link)) continue
+      const company = String(d.companyName ?? '').trim() || 'Client not named (Naukri)'
+      const role = String(d.title ?? '').trim()
+      const ph = (t: string): string => String((d.placeholders ?? []).find((x: { type?: string }) => x?.type === t)?.label ?? '').trim()
+      const copyKey = `${nrm(company)}|${nrm(role)}|${nrm(ph('experience'))}`
+      if (copies.has(copyKey)) {
+        stats.city_copies++
+        const kept = copies.get(copyKey)
+        if (kept && ph('location')) { const other = (kept['_cities'] as string[]); if (!other.includes(ph('location'))) other.push(ph('location')) }
+        continue
+      }
+      if (known.has(id)) { stats.in_ledger++; copies.set(copyKey, null); continue }
+      if (engine('dedupe', 'check', company, role, link).code === 2) { stats.spent++; copies.set(copyKey, null); continue }
+      if (rows.length >= si.max_rows_per_run) { stats.capped++; continue }
+      if (over()) { stats.truncated = true; stats.capped++; continue }
+      const j = await readJobPage(page, link)
+      if (j.closed) { stats.closed++; continue }
+      if (j.offsite) { stats.offsite++; continue }
+      // A row without its JD file would send the matcher to a browser, so it is left for the next sweep, which reads it again.
+      if (!j.jd) { stats.no_jd++; if (diag.miss_sample.length < 2) diag.miss_sample.push(j.miss); continue }
+      diag.jd_chars.push(j.jd.length)
+      writeFileSync(join(jdDir, `naukri-search-${id}.jd.md`), `<!-- source: ${link}, read ${ist().slice(0, 10)} -->\n${scrub(j.jd)}\n`)
+      const pay = ph('salary')
+      const ts = Number(d.createdDate)
+      rows.push({
+        source: SEARCH, channel: 'direct', company, role: role || j.title, location: ph('location') || j.location, link, drop_reason: null,
+        salary_band: !pay || /not disclosed/i.test(pay) ? '' : pay, salary_period: pay && !/not disclosed/i.test(pay) ? 'year' : '',
+        posted_at: ts > 1e11 ? new Date(ts + 5.5 * 3600_000).toISOString().slice(0, 10) : postedAt(String(d.footerPlaceholderLabel ?? '')),
+        notes: [ph('experience') && `experience ${ph('experience')}`, /consult|staffing|recruit|manpower|placement|hr solutions|talent/i.test(company) && 'company may be a staffing firm'].filter(Boolean).join('; '),
+        _cities: [] as string[],
+      })
+      copies.set(copyKey, rows[rows.length - 1])
+      stats.kept++
+      const pq = perQuery.find((x) => x.q === d._query)
+      if (pq) pq.kept++
+      await page.waitForTimeout(800)
+    }
+    for (const r of rows) {
+      const other = r['_cities'] as string[]
+      if (other.length) r['notes'] = [r['notes'], `also posted for ${other.slice(0, 12).join('; ')}${other.length > 12 ? ` and ${other.length - 12} more` : ''}`].filter(Boolean).join('; ')
+      delete r['_cities']
+    }
+    writeFileSync(join(out, `${firing}-${SEARCH}-1.json`), JSON.stringify({ source: SEARCH, firing, queries: perQuery.map((x) => x.q), rows }, null, 1) + '\n')
+    done('ok', '')
+    return 0
+  } catch (e) {
+    done('failed', e instanceof Stop ? e.message : 'ERROR: ' + (e as Error).message.split('\n')[0])
+    return wallSeen === 'security' ? 4 : wallSeen === 'signedout' ? 5 : 1
+  } finally { clearTimeout(overall); await close() }
+}
+
 // ---- apply -----------------------------------------------------------------------------------------------------
 
 type Res = {
@@ -407,18 +609,37 @@ async function fillField(panel: Locator, f: PF & { idxs?: string[] }, value: str
   }
 }
 
-type Plan = { id: string; company: string; role: string; link: string; key: string }
+// key is the invite key of an inbox row. job is the Naukri job id of a search row, whose link is the job page. Exactly one is set.
+type Plan = { id: string; company: string; role: string; link: string; key: string; job: string; source: string }
 function loadPlan(id: string): Plan {
   const r = readDicts(readFileSync(C.PROSPECTS, 'utf8')).rows.find((x) => x['id'] === id)
   if (!r) throw new Error(`no prospects row ${id}`)
   const link = r['link'] ?? ''
-  const key = /^https:\/\/www\.naukri\.com\/mnjuser\/inbox#([0-9a-f]{12})$/.exec(link)?.[1]
-  if (!key) throw new Error(`row ${id} has no Naukri invite key in its link`)
-  return { id, company: r['company'] ?? '', role: r['role'] ?? '', link, key }
+  const key = /^https:\/\/www\.naukri\.com\/mnjuser\/inbox#([0-9a-f]{12})$/.exec(link)?.[1] ?? ''
+  const job = r['source'] === SEARCH ? jobIdOf(link) : ''
+  if (!key && !job) throw new Error(`row ${id} has no Naukri invite key or job id in its link`)
+  return { id, company: r['company'] ?? '', role: r['role'] ?? '', link, key, job, source: job ? SEARCH : 'naukri' }
 }
 
 const nrm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '')
 const either = (x: string, y: string) => !!nrm(x) && !!nrm(y) && (nrm(x).includes(nrm(y)) || nrm(y).includes(nrm(x)))
+
+// A job page shows its applied state three ways: the sticky Quick apply button's hidden Applied span slides in with the class
+// translate-y-0 (master's runner, 2 Dec), a disabled button reads Applied, or a plain Applied label stands where the Apply button was.
+// An unapplied Quick apply button holds the Applied span too, out of view, so the span counts only with translate-y-0.
+// GUESS: the classic page's #apply-button turning to Applied is the last form.
+const jobApplied = (p: Page) => p.evaluate(() => {
+  const slid = Array.from(document.querySelectorAll('button [class*="translate-y-0"]')).some((s) => /^\s*applied\s*$/i.test(s.textContent || ''))
+  return slid || Array.from(document.querySelectorAll('button, [id*="apply" i]')).some((b) => {
+    const t = ((b as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim()
+    const r = (b as HTMLElement).getBoundingClientRect()
+    return r.width > 0 && r.height > 0 && (/^applied$/i.test(t) || ((b as HTMLButtonElement).disabled && /\bapplied\b/i.test(t) && !/^(quick )?apply$/i.test(t)))
+  })
+}).catch(() => false)
+
+// The job page's own Apply: a button reading Apply, Apply now or Quick apply (master's runner saw a sticky Quick apply bar that renders
+// after a scroll, its text running into a hidden Applied span, as in "Quick applyApplied"). "Apply on company site" never matches.
+const jobApply = (p: Page) => p.locator('button, a[role=button]').filter({ hasText: /^\s*(quick apply|apply now|apply)(?![a-z])|^\s*quick apply/i }).filter({ hasNotText: /company site/i }).first()
 
 async function apply(id: string, o: { out: string; press: boolean; triage: string }): Promise<Res> {
   const t0 = Date.now()
@@ -450,18 +671,33 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
   const overall = setTimeout(async () => { res.reasons.push('overall timeout'); await close(); fin(); process.exit(3) }, 420_000)
   try {
     const page = ctx.pages()[0] ?? (await ctx.newPage())
-    await gotoInbox(page)
-    // find the card by key under each chip
-    let n = -1
-    for (const chip of CHIPS) {
-      await openChip(page, chip)
-      n = (await keysOf(page)).findIndex((k) => k.key === row.key)
-      if (n >= 0) { if ((await keysOf(page))[n].answered) throw new Stop('the card shows it was answered', 'already_applied', { route: 'script' }); break }
+    let drawer: Locator, text: string
+    if (row.job) {
+      // a search row: the job page is the drawer, and Not interested is an invite's answer only
+      if (notInterested) throw new Stop('Not interested is for an invite, not a search row', 'held', { route: 'script' })
+      const jp = await readJobPage(page, row.link)
+      if (jp.closed) throw new Stop('posting no longer on Naukri', 'failed', { closed: true, route: 'script' })
+      if (await jobApplied(page)) throw new Stop('the job page already shows Applied', 'already_applied', { route: 'script' })
+      if (jp.offsite) throw new Stop('the job applies on the company site: the applier takes it')
+      if (jp.title && !either(jp.title, row.role)) throw new Stop('FOCUS COLLISION DETECTED: the job page does not name the role', 'held', { route: 'script' })
+      drawer = page.locator('body'); text = jp.jd
+      await page.mouse.wheel(0, 400) // a sticky Apply bar can render only after a scroll
+      await jobApply(page).waitFor({ timeout: 10_000 }).catch(() => {})
+      if (await jobApply(page).count()) res.drawer_buttons.push((await jobApply(page).innerText().catch(() => 'Apply')).split('\n')[0].trim())
+    } else {
+      await gotoInbox(page)
+      // find the card by key under each chip
+      let n = -1
+      for (const chip of CHIPS) {
+        await openChip(page, chip)
+        n = (await keysOf(page)).findIndex((k) => k.key === row.key)
+        if (n >= 0) { if ((await keysOf(page))[n].answered) throw new Stop('the card shows it was answered', 'already_applied', { route: 'script' }); break }
+      }
+      if (n < 0) throw new Stop('invite no longer on the page', 'failed', { closed: true, route: 'script' })
+      ;({ drawer, text } = await openDrawer(page, n))
+      if (!either(text, row.role)) throw new Stop('FOCUS COLLISION DETECTED: the drawer does not name the role', 'held', { route: 'script' })
+      for (const b of await drawer.getByRole('button').allInnerTexts().catch(() => [])) if (/^(apply|not interested)$/i.test(b.trim())) res.drawer_buttons.push(b.trim())
     }
-    if (n < 0) throw new Stop('invite no longer on the page', 'failed', { closed: true, route: 'script' })
-    const { drawer, text } = await openDrawer(page, n)
-    if (!either(text, row.role)) throw new Stop('FOCUS COLLISION DETECTED: the drawer does not name the role', 'held', { route: 'script' })
-    for (const b of await drawer.getByRole('button').allInnerTexts().catch(() => [])) if (/^(apply|not interested)$/i.test(b.trim())) res.drawer_buttons.push(b.trim())
     res.plan = notInterested ? 'not_interested' : 'apply'
     // an email ask goes to the applier, which files the email finding. The address is never read into the result.
     const mailAsk = /[\w.+-]+@(?!(?:[\w-]+\.)*naukri\.com)[\w-]+\.\w/.test(text) && /\b(mail|send|share|forward|write)\b[^.\n]{0,60}\b(resume|cv|profile|details)\b|\b(resume|cv|profile|details)\b[^.\n]{0,60}\b(mail|send|share|forward)\b/i.test(text)
@@ -469,13 +705,14 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
     if (!o.press) { res.outcome = 'stopped_before_submit'; notes.push(`would ${notInterested ? 'press Not interested' : 'press Apply'}; a questions or resume panel shows only after the press`); if (mailAsk) notes.push('JD asks for an email'); return res }
     if (mailAsk) throw new Stop('the JD asks for an email: the applier files the email finding', 'held', { route: 'fallback' })
     const press1 = async (name: RegExp) => {
-      const b = drawer.getByRole('button', { name }).or(drawer.getByText(name)).first()
-      if (!(await b.count())) throw new Stop(`no ${name.source} control in the drawer`)
+      const b = row.job ? jobApply(page) : drawer.getByRole('button', { name }).or(drawer.getByText(name)).first()
+      if (!(await b.count())) throw new Stop(row.job ? 'no Apply button on the job page' : `no ${name.source} control in the drawer`)
       const c0 = clicks
       await press(page, b)
       return clicks > c0
     }
-    const waitAnswered = async (ms: number) => { for (let w = 0; w < ms / 500; w++) { await page.waitForTimeout(500); if (await answeredNow(page, row.key)) return true } return false }
+    const answered = () => (row.job ? jobApplied(page) : answeredNow(page, row.key))
+    const waitAnswered = async (ms: number) => { for (let w = 0; w < ms / 500; w++) { await page.waitForTimeout(500); if (await answered()) return true } return false }
 
     if (notInterested) {
       const total0 = await inboxTotal(page)
@@ -510,7 +747,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       res.outcome = 'declined'; notes.unshift(o.triage); return res
     }
 
-    const rsv = engine('dedupe', 'reserve', '--id', id, '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--source', 'naukri')
+    const rsv = engine('dedupe', 'reserve', '--id', id, '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--source', row.source)
     if (rsv.code !== 0) throw new Stop(rsv.code === 2 ? 'STOPPED: opening already reserved or spent' : `STOPPED: dedupe reserve exited ${rsv.code}`, 'held')
     reserved = true
     clearTimeout(overall) // nothing may exit between the click and the record
@@ -521,6 +758,13 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
     // Seen 7 Dec: after the last answer the page can move to /myapply/saveApply ("Apply Confirmation"), which holds no inbox cards.
     // That page is no proof either way, so go back to the inbox and read the card's tag.
     const answeredInInbox = async () => {
+      if (row.job) {
+        // a search row: back on its job page, the Applied state is the proof. An apply that left Naukri is the applier's.
+        if (!/(^|\.)naukri\.com$/.test(new URL(page.url()).hostname)) throw new Stop('the apply went off-site to ' + new URL(page.url()).hostname)
+        if (jobIdOf(page.url().replace(/[?#].*$/, '')) === row.job) return false
+        await page.goto(row.link, { waitUntil: 'domcontentloaded' }); await checkWall(page); await page.waitForTimeout(2500)
+        return jobApplied(page)
+      }
       if (/^\/mnjuser\/inbox/.test(new URL(page.url()).pathname)) return false
       await gotoInbox(page)
       for (const chip of CHIPS) { await openChip(page, chip); const k = (await keysOf(page)).find((x) => x.key === row.key); if (k) return k.answered }
@@ -581,7 +825,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
     }
     if (!ok) throw new Stop('the questions panel did not finish in 10 rounds')
     res.outcome = 'applied'; res.applied_date = ist().slice(0, 10)
-    const rec = engine('dedupe', 'record', '--source', 'naukri', '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--role-file', `my-sessions/ledger/roles/${id}.md`)
+    const rec = engine('dedupe', 'record', '--source', row.source, '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--role-file', `my-sessions/ledger/roles/${id}.md`)
     if (rec.code !== 0) notes.push('RECORD FAILED')
     reserved = false
     return res
@@ -594,8 +838,13 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       try {
         const pg = ctx.pages()[0]
         await pg.keyboard.press('Escape').catch(() => {})
-        await gotoInbox(pg)
-        for (const chip of CHIPS) { if (await openChip(pg, chip).catch(() => false)) { const k = (await keysOf(pg)).find((x) => x.key === row.key); if (k) { if (!k.answered) { engine('dedupe', 'unreserve', '--id', id, '--reason', s.message.slice(0, 150)); reserved = false } break } } }
+        if (row.job) {
+          await pg.goto(row.link, { waitUntil: 'domcontentloaded' }); await checkWall(pg); await pg.waitForTimeout(2500)
+          if (!(await jobApplied(pg))) { engine('dedupe', 'unreserve', '--id', id, '--reason', s.message.slice(0, 150)); reserved = false }
+        } else {
+          await gotoInbox(pg)
+          for (const chip of CHIPS) { if (await openChip(pg, chip).catch(() => false)) { const k = (await keysOf(pg)).find((x) => x.key === row.key); if (k) { if (!k.answered) { engine('dedupe', 'unreserve', '--id', id, '--reason', s.message.slice(0, 150)); reserved = false } break } } }
+        }
       } catch { notes.push('WARNING: reload check threw, the reservation stays') }
     }
     return res
@@ -613,50 +862,57 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
 const first = (s: string) => s.split('\n')[0]
 const walled = (why: string) => /SECURITY STOP|SIGNED OUT/.test(why)
 
-// The sweep of a live /hunt in one call: stdout ends in one NK-SWEEP line. The sweep JSON is staged only on success.
-async function huntSweep(S: string): Promise<number> {
+// The sweep of a live /hunt in one call: stdout ends in one NK-SWEEP line for the invites, or one NS-SWEEP line for the search lane.
+// The sweep JSON is staged only on success.
+async function huntSweep(S: string, lane: 'naukri' | typeof SEARCH = 'naukri'): Promise<number> {
   const eng = (...a: string[]) => engine('--session', S, ...a)
   const out = (s: string) => console.log(s)
-  const s0 = eng('session', 'started', 's-naukri')
-  if (s0.code !== 0) { out(`NK-SWEEP fallback session started failed: ${first(s0.out)}`); return 0 }
-  const work = join(S, '.nk', 'sweep')
+  const tok = lane === 'naukri' ? 'NK-SWEEP' : 'NS-SWEEP'
+  const s0 = eng('session', 'started', 's-' + lane)
+  if (s0.code !== 0) { out(`${tok} fallback session started failed: ${first(s0.out)}`); return 0 }
+  const work = join(S, '.nk', lane === 'naukri' ? 'sweep' : 'search-sweep')
   rmSync(work, { recursive: true, force: true })
-  const code = await sweep(work, C.ROLES)
-  let sum: { kept?: number; reason?: string; no_jd?: number; diag?: { drawer_errors?: string[] } } = {}
-  try { sum = JSON.parse(readFileSync(join(work, 'naukri-sweep-summary.json'), 'utf8')) } catch { /* no summary: fall back below */ }
+  const code = lane === 'naukri' ? await sweep(work, C.ROLES) : await searchSweep(work, C.ROLES)
+  let sum: { kept?: number; reason?: string; no_jd?: number; truncated?: boolean; diag?: { drawer_errors?: string[] }; perQuery?: { q: string; pages: number; kept: number }[] } = {}
+  try { sum = JSON.parse(readFileSync(join(work, lane === 'naukri' ? 'naukri-sweep-summary.json' : 'naukri-search-sweep-summary.json'), 'utf8')) } catch { /* no summary: fall back below */ }
   if (code === 4 || code === 5) {
     const why = code === 4 ? 'security check' : 'signed out'
-    eng('session', 'sweep', 'naukri', 'status=failed', 'reason=login wall')
-    eng('finding', 'add', '--json', JSON.stringify({ kind: 'blocked', stage: 'sweep', id: '-', summary: `Naukri sweep stopped: ${why}`, proposed: { reason: `the Naukri sweep met a ${why}`, action_for_candidate: code === 5 ? 'run: node process/tools/naukri.ts login' : 'sign in to Naukri in the pinned Chrome yourself and clear the check' } }))
-    out(`NK-SWEEP ${code === 4 ? 'security' : 'signed-out'}`); return 0
+    eng('session', 'sweep', lane, 'status=failed', 'reason=login wall')
+    eng('finding', 'add', '--json', JSON.stringify({ kind: 'blocked', stage: 'sweep', id: '-', summary: `Naukri ${lane === 'naukri' ? '' : 'search '}sweep stopped: ${why}`, proposed: { reason: `the Naukri ${lane === 'naukri' ? '' : 'search '}sweep met a ${why}`, action_for_candidate: code === 5 ? 'run: node process/tools/naukri.ts login' : 'sign in to Naukri in the pinned Chrome yourself and clear the check' } }))
+    out(`${tok} ${code === 4 ? 'security' : 'signed-out'}`); return 0
   }
-  const files = existsSync(work) ? readdirSync(work).filter((f) => /-naukri-1\.json$/.test(f)) : []
-  if (code !== 0 || files.length !== 1 || typeof sum.kept !== 'number') { out(`NK-SWEEP fallback ${sum.reason || 'sweep exited ' + code}`.slice(0, 200)); return 0 }
-  // A row without its JD file leaves the matcher with nothing to read, so a sweep that missed any JD is no success (seen 7 Dec).
-  if ((sum.no_jd ?? 0) > 0) { out(`NK-SWEEP fallback JD not read for ${sum.no_jd} of ${sum.kept} invites: ${sum.diag?.drawer_errors?.[0] ?? 'no drawer text'}`.slice(0, 200)); return 0 }
+  const files = existsSync(work) ? readdirSync(work).filter((f) => f.endsWith(`-${lane}-1.json`)) : []
+  if (code !== 0 || files.length !== 1 || typeof sum.kept !== 'number') { out(`${tok} fallback ${sum.reason || 'sweep exited ' + code}`.slice(0, 200)); return 0 }
+  // A row without its JD file leaves the matcher with nothing to read, so an invite sweep that missed any JD is no success (seen 7 Dec).
+  // The search sweep never stages a row without its JD, so it has no such case.
+  if (lane === 'naukri' && (sum.no_jd ?? 0) > 0) { out(`${tok} fallback JD not read for ${sum.no_jd} of ${sum.kept} invites: ${sum.diag?.drawer_errors?.[0] ?? 'no drawer text'}`.slice(0, 200)); return 0 }
   mkdirSync(join(S, '.stage/sweep'), { recursive: true })
   copyFileSync(join(work, files[0]), join(S, '.stage/sweep', files[0]))
-  eng('session', 'sweep', 'naukri', `query=${CHIPS.join(' + ')}`, 'pages=1', `kept=${sum.kept}`)
-  eng('session', 'sweep', 'naukri', 'status=ok')
-  out(`NK-SWEEP ok ${sum.kept}`)
+  if (lane === 'naukri') eng('session', 'sweep', 'naukri', `query=${CHIPS.join(' + ')}`, 'pages=1', `kept=${sum.kept}`)
+  else for (const q of sum.perQuery ?? []) eng('session', 'sweep', lane, `query=${q.q}`, `pages=${q.pages}`, `kept=${q.kept}`)
+  eng('session', 'sweep', lane, 'status=ok')
+  out(`${tok} ok ${sum.kept}${sum.truncated ? ' (time budget reached)' : ''}`)
   return 0
 }
 
-// Apply or Not interested comes from the row's triage reason: the triage JSON first, then the ledger note, as the applier reads it.
-// undefined means no triage was found, and the caller must not press anything.
-function triageReason(S: string, id: string): string | undefined {
+// Apply or Not interested comes from an invite's triage reason, and a search row is applied to only when its triage decision is `scored`.
+// The triage JSON is read first, then the ledger note (`triage: <reason>` for a scored row, `triage <decision>: <reason>` otherwise),
+// as the applier reads it. undefined means no triage was found, and the caller must not press anything.
+type Triage = { decision: string; reason: string }
+function triageOf(S: string, id: string): Triage | undefined {
   for (const d of [join(S, '.stage/triage/done'), join(S, '.stage/triage')]) {
     if (!existsSync(d)) continue
     for (const f of readdirSync(d).filter((n) => n.endsWith('.json') && n.includes(id)).sort().reverse()) {
-      try { const j = JSON.parse(readFileSync(join(d, f), 'utf8')); if (j.id === id && typeof j.reason === 'string') return j.reason } catch { /* next file */ }
+      try { const j = JSON.parse(readFileSync(join(d, f), 'utf8')); if (j.id === id && typeof j.reason === 'string') return { decision: typeof j.decision === 'string' ? j.decision : 'scored', reason: j.reason } } catch { /* next file */ }
     }
   }
   const notes = readDicts(readFileSync(C.PROSPECTS, 'utf8')).rows.find((x) => x['id'] === id)?.['notes'] ?? ''
-  const m = [...notes.matchAll(/triage: ([^|]*)/gu)]
-  return m.length ? m[m.length - 1][1].trim() : undefined
+  const m = [...notes.matchAll(/triage(?: (\w+))?: ([^|]*)/gu)]
+  return m.length ? { decision: m[m.length - 1][1] ?? 'scored', reason: m[m.length - 1][2].trim() } : undefined
 }
 
-// One invite from a live /hunt: bookkeeping is done here, and stdout holds NK-RESULT and NK-OFF lines. Only an applied or declined result is staged.
+// One invite or search row from a live /hunt: bookkeeping is done here, and stdout holds NK-RESULT and NK-OFF lines, for both Naukri lanes.
+// Only an applied or declined result is staged.
 async function hunt(id: string, S: string, line: string): Promise<number> {
   const eng = (...a: string[]) => engine('--session', S, ...a)
   const out = (s: string) => console.log(s)
@@ -665,10 +921,18 @@ async function hunt(id: string, S: string, line: string): Promise<number> {
   const dir = join(S, '.nk'), off = join(dir, 'script-off')
   mkdirSync(dir, { recursive: true })
   if (existsSync(off)) { const why = first(readFileSync(off, 'utf8')); out(`NK-RESULT fallback ${id} ${why}`); out(`NK-OFF ${why}`); return 0 }
-  const triage = triageReason(S, id)
-  if (triage === undefined) { out(`NK-RESULT fallback ${id} no triage found`); return 0 }
+  const lrow = readDicts(readFileSync(C.PROSPECTS, 'utf8')).rows.find((x) => x['id'] === id)
+  if (!lrow || !['naukri', SEARCH].includes(lrow['source'] ?? '')) { out(`NK-RESULT fallback ${id} not a Naukri row`); return 0 }
+  const tri = triageOf(S, id)
+  if (tri === undefined) { out(`NK-RESULT fallback ${id} no triage found`); return 0 }
+  const triage = tri.reason
+  if (lrow['source'] === SEARCH) {
+    // a search row meets the decision table as any harvested role does: only a scored row is pressed
+    if (tri.decision !== 'scored') { out(`NK-RESULT fallback ${id} triage decision is ${tri.decision}, not scored`); return 0 }
+    if (!['scored', 'ready'].includes(lrow['status'] ?? '')) { out(`NK-RESULT fallback ${id} row status is ${lrow['status'] || 'empty'}`); return 0 }
+  }
   if (!line?.trim()) { out(`NK-RESULT fallback ${id} no go-ahead line`); return 0 }
-  if (eng('session', 'log', `a-${id}: naukri press under go-ahead: ${line}`).code !== 0) { out(`NK-RESULT fallback ${id} go-ahead log failed`); return 0 }
+  if (eng('session', 'log', `a-${id}: ${lrow['source']} press under go-ahead: ${line}`).code !== 0) { out(`NK-RESULT fallback ${id} go-ahead log failed`); return 0 }
   let res: Res | undefined
   try { res = await apply(id, { out: dir, press: true, triage }) } catch (e) { console.error('apply threw: ' + (e as Error).message.split('\n')[0]) }
   const why = res?.reasons[0] ?? 'no result'
@@ -688,7 +952,7 @@ async function hunt(id: string, S: string, line: string): Promise<number> {
   try {
     const row = loadPlan(id)
     const body = [res.outcome === 'applied' ? 'submitted' : 'declined', ...res.answers.map((a) => `${a.label} [${a.kind}, ${a.action}]: ${a.value}`), ...res.reasons.map((r) => 'reason: ' + r), res.notes && 'notes: ' + res.notes].filter(Boolean).join('\n')
-    const r = spawnSync('node', [join(C.PROCESS, 'engine.ts'), '--session', S, 'session', 'send', 'add', '--id', id, '--kind', 'application', '--title', `${row.company}, ${row.role}, naukri`, '--body-file', '-'], { cwd: C.REPO, encoding: 'utf8', input: body })
+    const r = spawnSync('node', [join(C.PROCESS, 'engine.ts'), '--session', S, 'session', 'send', 'add', '--id', id, '--kind', 'application', '--title', `${row.company}, ${row.role}, ${row.source}`, '--body-file', '-'], { cwd: C.REPO, encoding: 'utf8', input: body })
     if (r.status !== 0) res.notes += '; send add FAILED'
   } catch (e) { res.notes += '; bookkeeping threw: ' + (e as Error).message.split('\n')[0] }
   // the commit point: nothing after this may fail the row
@@ -706,7 +970,13 @@ async function main(argv: string[]): Promise<number> {
     if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
     return huntSweep(val('--session'))
   }
-  if (cmd === 'hunt' && arg && argv.includes('--session') && argv.includes('--go-ahead')) {
+  if (cmd === 'search-sweep' && argv.includes('--session')) {
+    if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
+    return huntSweep(val('--session'), SEARCH)
+  }
+  if (cmd === 'search-sweep' && argv.includes('--out')) return searchSweep(val('--out'))
+  // search is the same command for a naukri_search row: hunt reads the row's source
+  if ((cmd === 'hunt' || cmd === 'search') && arg && argv.includes('--session') && argv.includes('--go-ahead')) {
     if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
     return hunt(arg, val('--session'), val('--go-ahead'))
   }
@@ -718,7 +988,7 @@ async function main(argv: string[]): Promise<number> {
     if (/SECURITY STOP/.test(why)) { console.error('SECURITY STOP. Tell the candidate; never retry.'); return 4 }
     return /SIGNED OUT/.test(why) ? 5 : 0
   }
-  console.error('usage: naukri.ts login | hunt-sweep --session <S> | hunt <row-id> --session <S> --go-ahead "<line>" | sweep --out <dir> | apply <row-id> --out <dir> [--press] [--triage-reason "<matcher reason>"]')
+  console.error('usage: naukri.ts login | hunt-sweep --session <S> | search-sweep --session <S> | hunt <row-id> --session <S> --go-ahead "<line>" | sweep --out <dir> | search-sweep --out <dir> | apply <row-id> --out <dir> [--press] [--triage-reason "<matcher reason>"]')
   return 2
 }
 

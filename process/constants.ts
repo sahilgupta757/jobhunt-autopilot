@@ -439,11 +439,11 @@ export const OVERRIDE_REENTRY: Record<string, ReadonlySet<string>> = {
 // `source` is where the role was found. `channel` is how it gets applied to. A source is live when its
 // lane is in search.live_sources and process/runners/ holds that lane's runner file. `gmail` and the
 // `outreach` channel are legacy values that old rows still carry. No step writes them now.
-export const SOURCES: ReadonlySet<string> = new Set(['linkedin', 'waas', 'naukri', 'hirist', 'remote_boards', 'gmail', 'career_page', 'wellfound', 'simplify', 'referral'])
+export const SOURCES: ReadonlySet<string> = new Set(['linkedin', 'waas', 'naukri', 'naukri_search', 'hirist', 'remote_boards', 'gmail', 'career_page', 'wellfound', 'simplify', 'referral'])
 export const CHANNELS: ReadonlySet<string> = new Set(['easy_apply', 'external_ats', 'waas_message', 'outreach', 'direct', 'unknown'])
 // Row id prefix per source, as in 2026-09-17-LI-002. Older outreach rows used OUTREACH_PREFIX.
 export const PREFIX: Record<string, string> = {
-  linkedin: 'LI', waas: 'WA', gmail: 'GM', naukri: 'NK', hirist: 'HR', remote_boards: 'RB', career_page: 'CP', wellfound: 'WF', simplify: 'SI', referral: 'RF',
+  linkedin: 'LI', waas: 'WA', gmail: 'GM', naukri: 'NK', naukri_search: 'NS', hirist: 'HR', remote_boards: 'RB', career_page: 'CP', wellfound: 'WF', simplify: 'SI', referral: 'RF',
 }
 export const OUTREACH_PREFIX = 'OR'
 
@@ -459,7 +459,7 @@ const inviteFirst = (lanes: readonly string[]): string[] => [...lanes].sort((a, 
 // live_sources; a source new to the engine also needs its name, prefix and runner file here.
 // The keys are lanes: a split source has one runner per lane and none of its own.
 export const RUNNER_FILE: Record<string, string> = {
-  'linkedin-ea': 'linkedin-ea.md', 'linkedin-ex': 'linkedin-ex.md', waas: 'workatastartup.md', naukri: 'naukri.md',
+  'linkedin-ea': 'linkedin-ea.md', 'linkedin-ex': 'linkedin-ex.md', waas: 'workatastartup.md', naukri: 'naukri.md', naukri_search: 'naukri-search.md',
   hirist: 'hirist.md', remote_boards: 'remote-boards.md', simplify: 'simplify.md', career_page: 'company-sites.md',
 }
 

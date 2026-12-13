@@ -31,7 +31,7 @@ linkedin_ex_posted_within = ""  # set me
 # linkedin-ea (Easy Apply) and linkedin-ex (external link). A lane is live when it is listed here
 # and has a runner file in process/runners/. Turning on a dormant lane needs this one edit.
 # career_page is live but has no harvest: it gets no sweep agent, and `engine.ts outreach jobs`
-# files its rows.
+# files its rows. naukri is the recruiter invites and naukri_search the roles found by search on Naukri.
 live_sources = []  # set me
 # A company here is never applied to under any title. List a company you have been rejected by, or that you rule out.
 blocked_companies = []
@@ -207,6 +207,18 @@ connections_read_max = 1000
 [phone]
 # The GitHub account that phone:publish may publish to. A different gh login is refused.
 github_login = ""
+
+[naukri_search]
+# The naukri_search lane: roles found by searching Naukri with search.primary, then search.rotation.
+# Every key is optional, and a key left out takes the default shown.
+# The most rows one sweep keeps, newest first.
+max_rows_per_run = 40
+# The most searches one sweep makes. The rotation is searched only when the primaries find fewer than 10 new jobs.
+max_queries_per_run = 8
+# A role posted longer ago than this many days is left out. Rounded up to 1, 3, 7, 15 or 30.
+posted_within_days = 3
+# City names for Naukri's location filter, such as "Bengaluru". Empty means all of India.
+locations = []
 
 [boards]
 # The remote boards the remote_boards lane reads, in order. Each name needs its <name>_url key below.

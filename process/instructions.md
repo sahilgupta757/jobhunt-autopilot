@@ -52,7 +52,7 @@ The `Lanes:` line names the lanes the sweep covers. They are the live lanes as R
 `ours` 2026-10-16
 
 A `/hunt` source flag narrows the run to one live lane: `--linkedin-ea` is lane `linkedin-ea`,
-`--linkedin-ex` is lane `linkedin-ex`, `--naukri` is lane `naukri`, `--hirist` is lane `hirist` and `--remote-boards` is lane `remote_boards`. `stated` 2026-11-10 A bare `/hunt` runs every live
+`--linkedin-ex` is lane `linkedin-ex`, `--naukri` is lane `naukri`, `--hirist` is lane `hirist` and `--remote-boards` is lane `remote_boards`. `stated` 2026-11-10 `--naukri` also takes lane `naukri_search` when it is live, so it names the live ones of `naukri` and `naukri_search`, invites first. `ours` 2026-12-13 A bare `/hunt` runs every live
 lane. The `Lanes:` line lists `naukri` first when it is live, and R9 says why. `stated` 2026-11-02 If the flag names a lane
 that neither the `Lanes:` line nor the `Paused:` line shows, stop and tell the candidate which lanes are
 live. `stated` 2026-10-21
@@ -151,6 +151,7 @@ harvest built gets no sweep agent, and its rows come from elsewhere. `career_pag
 `engine.ts outreach jobs`. `stated` 2026-10-23 The `remote_boards` lane has no sweep agent either. After the sweep agents are dispatched, the parent runs `node process/engine.ts --session <S> session started s-remote_boards`, then `node process/engine.ts --session <S> boards sweep` in the foreground. It notes each `FEED FAILED` line under Flags. `ours` 2026-11-10 The `naukri` lane is the exception to the one-agent rule: before dispatching any sweep agent, the parent runs `node process/tools/naukri.ts hunt-sweep --session <S>` itself, as one foreground Bash call with a timeout of 480000 milliseconds. The script registers `s-naukri`, stages the sweep file, writes the JD files and records the sweep line. It prints one line. `NK-SWEEP ok <kept>` means the lane's sweep is done, so dispatch no `naukri` agent. `NK-SWEEP security` or `NK-SWEEP signed-out` means the lane ends, the script has filed the `blocked` finding, and no `naukri` agent runs. `NK-SWEEP fallback <reason>`, no line, a Bash error or a timeout means dispatch the `naukri` sweep agent as below, first in the message. The tag `s-naukri` is already registered, so do not run `session started` for it again. `stated` 2026-11-25 Its sweep
 reads the recruiter invites page, and its rows are exempt from the score floors, as R1 says. `stated` 2026-11-02
 The `hirist` lane works the same way. Before dispatching any sweep agent, the parent runs `node process/tools/hirist.ts hunt-sweep --session <S>` itself, as one foreground Bash call with a timeout of 480000 milliseconds. The script registers `s-hirist`, stages the sweep file, writes the JD files to `my-sessions/ledger/roles/hirist-<job id>.jd.md` and records the sweep line. It prints one line. `HR-SWEEP ok <kept>` means the lane's sweep is done, so dispatch no `hirist` agent. `HR-SWEEP security` or `HR-SWEEP signed-out` means the lane ends, the script has filed the `blocked` finding, and no `hirist` agent runs. A signed-out profile alone does not stop the sweep, because search is public. Only a redirect to a sign-in page does. `HR-SWEEP fallback <reason>`, no line, a Bash error or a timeout means dispatch the `hirist` sweep agent as usual. The tag `s-hirist` is already registered, so do not run `session started` for it again. `ours` 2026-11-26
+The `naukri_search` lane works the same way, straight after the `naukri` call and never beside it, because both use the one Naukri profile. The parent runs `node process/tools/naukri.ts search-sweep --session <S>` itself, as one foreground Bash call with a timeout of 480000 milliseconds. The script searches Naukri with the `[search]` terms within the `[naukri_search]` caps, registers `s-naukri_search`, stages the sweep file, writes the JD files to `my-sessions/ledger/roles/naukri-search-<job id>.jd.md` and records the sweep lines. It prints one line. `NS-SWEEP ok <kept>` means the lane's sweep is done, so dispatch no `naukri_search` agent. `NS-SWEEP security` or `NS-SWEEP signed-out` means the lane ends, the script has filed the `blocked` finding, and no `naukri_search` agent runs. `NS-SWEEP fallback <reason>`, no line, a Bash error or a timeout means dispatch the `naukri_search` sweep agent as usual. The tag `s-naukri_search` is already registered, so do not run `session started` for it again. `ours` 2026-12-13
 The two LinkedIn lanes work the same way. Before dispatching any sweep agent, the parent runs `node process/tools/li-harvest.ts hunt-sweep --session <S>` once for every LinkedIn lane that this run works, as one foreground Bash call with a timeout of 480000 milliseconds. One call carries the wall and throttle state from the first lane to the second. `--lane <lane>` is only for a single-lane run, `/hunt --linkedin-ea` or `/hunt --linkedin-ex`. The script reads LinkedIn's guest endpoints with plain web requests and opens no browser. It registers `s-<lane>`, stages the sweep file, writes the JD files to `my-sessions/ledger/roles/linkedin-<id>.jd.md` and records the sweep line. It prints one `LH-SWEEP <lane>` line, and a wall also prints `LH-OFF`. `LH-SWEEP <lane> ok <kept>` means the lane's sweep is done, so dispatch no agent for it. A trailing `(time budget reached)` still means done, and a role whose JD is missing is read by the matcher as usual. `LH-SWEEP <lane> security` means a security checkpoint, and the lane ends with no `<lane>` agent. The script has run `outreach stop`, marked the lane failed and sent the other lane the same line, and R9 applies. `LH-SWEEP <lane> paused` means the security cooldown was already running, so the lane does not run. `LH-SWEEP <lane> fallback <reason>`, no line, a Bash error or an exit of 3 (`LH-SWEEP timeout`) means dispatch the `<lane>` sweep agent as above. A 429, a 999 or a sign-in page prints `fallback throttle: ...` or `fallback authwall: ...`. The script files no finding and writes no sweep line for it, so the agent files its own if it also fails. After either one on the first lane, the second lane prints `fallback ...: after the other lane's ...` without a request. A network error or an unexpected status also prints `fallback`. The tag `s-<lane>` is already registered except when the reason starts `session started failed`, so run `session started` for it only then. A throttle or sign-in page during the JD reads keeps the rows, the lane stays `ok`, `LH-OFF` follows its `LH-SWEEP` line, and the matcher fetches the missing JD files itself. A security checkpoint during the JD reads also keeps the lane's rows and prints `LH-SWEEP <lane> ok <kept>`, then `LH-OFF <lane> ...`. The script has then run `outreach stop`, so the cooldown has started, and the other lane prints `security`. The script exits 0 on a wall, so read its lines, not its exit code. `stated` 2026-11-26, wall cases `ours` 2026-11-26
 
 ```bash
@@ -343,7 +344,7 @@ While the script runs, the tick loop waits, and agents already dispatched keep r
 
 #### 3c-2: Naukri script first
 
-A `naukri` row is worked by `process/tools/naukri.ts` before any applier is dispatched, on the same terms as 3c-1. `stated` 2026-11-25
+A `naukri` row is worked by `process/tools/naukri.ts` before any applier is dispatched, on the same terms as 3c-1. `stated` 2026-11-25 A `naukri_search` row is worked the same way, with `search` in place of `hunt`. The script presses Apply on the job page only when the row's triage decision is `scored` and its status is `scored` or `ready`, as 3c-3 does for Hirist, and never presses Not interested for it. `NK-OFF` covers both Naukri lanes. `ours` 2026-12-13
 
 1. Dispatch the applier for the row when `NK-OFF` has printed in this run. Otherwise make one Bash call, in
    the foreground, with a timeout of 480000 milliseconds, one row at a time. In a dry run, see R15: use `apply <id> --out`, never `hunt`:
@@ -485,9 +486,9 @@ home-market role or a remote-anywhere role earns 20. Remote stated as global, wo
 through an employer of record counts as remote-anywhere. `stated` 2026-10-03 A home-market role earns
 20 whatever its work mode, and when the JD states no mode. A bare "Remote" whose location field names
 a home-market place is remote within the home market, and earns 20 too. `ours` 2026-10-12 A role in a
-near market earns 14. An unstated location earns `reach.unstated_points`. A `hirist` or `naukri` row that names no
-country is in India, because both sites list roles in India. Such a row is never unstated and never
-abroad. `stated` 2026-11-25 for `hirist`, `ours` 2026-11-26 for `naukri` Remote scoped to another
+near market earns 14. An unstated location earns `reach.unstated_points`. A `hirist`, `naukri` or `naukri_search` row that names no
+country is in India, because these sites list roles in India. Such a row is never unstated and never
+abroad. `stated` 2026-11-25 for `hirist`, `ours` 2026-11-26 for `naukri`, `ours` 2026-12-13 for `naukri_search` Remote scoped to another
 country is a hard filter. A time-zone or working-hours requirement never lowers reach and never drops a role. `stated` 2026-11-10 A Work at a Startup role that is remote abroad is capped at
 `reach.waas_foreign_remote_cap`. Read the JD's wording on "Remote", because the live question is
 whether it means anywhere or one country.
@@ -1000,7 +1001,7 @@ While the LinkedIn security cooldown runs, a hunt works neither `linkedin-ea` no
 cooldown is the one `outreach cooldown` prints, which starts at a logged security stop and lasts
 `prospect.security_cooldown_hours`. Preflight leaves both lanes off its `Lanes:` line and prints a
 `Paused:` line with the end time. The tick claims no row of either lane for matching, tailoring or
-applying, and `session open` and `session new` print the same `Paused:` line. The `naukri`, `hirist`, `remote_boards` and `career_page` lanes carry on. `stated` 2026-11-10 The dashboard refuses a Rerun, Resume or Start now on a LinkedIn row for the same reason.
+applying, and `session open` and `session new` print the same `Paused:` line. The `naukri`, `naukri_search`, `hirist`, `remote_boards` and `career_page` lanes carry on. `stated` 2026-11-10 The dashboard refuses a Rerun, Resume or Start now on a LinkedIn row for the same reason.
 A security check that an agent meets inside a hunt or a dashboard run starts the same cooldown, as
 `### Browser rules` in R6 says, and the tick then claims no further LinkedIn row in that run. `stated` 2026-11-02
 A security stop in the Easy Apply script counts the same way, and the script starts the cooldown itself. `stated` 2026-11-25
@@ -1022,6 +1023,7 @@ later retro can set the speed against the replies. This rule does not touch the 
 | `linkedin` | live, lane `linkedin-ex` | `external_ats`, `unknown` | `linkedin-ex.md` |
 | `waas` | dormant | `waas_message` | `workatastartup.md` |
 | `naukri` | live, lane `naukri`, recruiter invites; also a `/profile` surface | `direct` | `naukri.md` |
+| `naukri_search` | lane `naukri_search`, live when in `live_sources`, search results, Apply on the job page `ours` 2026-12-13 | `direct` | `naukri-search.md` |
 | `hirist` | live, lane `hirist`, search results, one-click Apply with the profile's stored resume `stated` 2026-11-09 | `direct` | `hirist.md` |
 | `remote_boards` | live, lane `remote_boards`, four public remote board feeds harvested by `boards sweep` `stated` 2026-11-10 | `external_ats` | `remote-boards.md` |
 | `simplify` | dormant, sync only | none | `simplify.md` |
@@ -1033,6 +1035,11 @@ The `naukri` lane answers the recruiter invites at the Naukri inbox, so it carri
 runs first: `Lanes:` and every queue put it ahead of the other lanes, and `/hunt --naukri` runs it alone.
 The LinkedIn security cooldown does not touch it. A login page, an OTP or a CAPTCHA ends the lane with a
 `blocked` finding while the other lanes carry on. `stated` 2026-11-02
+
+The `naukri_search` lane searches Naukri's job listings with the `[search]` terms, within the `[naukri_search]` caps, and
+applies with Apply on the job page, which sends the resume stored on the Naukri profile. It shares the Naukri profile with
+the invites and runs straight after them. It has no score exemption, and its money rule is Hirist's. A role that applies on
+the company site is left out of the sweep. The LinkedIn security cooldown does not touch it. `ours` 2026-12-13
 
 The `hirist` lane searches Hirist's job listings with the `[search]` terms and applies with the Apply button. Hirist
 sends the resume stored on its profile and takes no other, so the row's `resume_file` names the default variant for the
@@ -2105,7 +2112,7 @@ live inside the run folder and the name takes no `-dry` suffix. The scratch fold
 3. Every `node process/tools/*.ts` call is prefixed with `JOBHUNT_SESSIONS_ROOT=D`. The scripts read the
    ledger from that variable, and without it they read and write the real one.
 4. Harvest, matching, tailoring, scoring and drafting run as normal, against the copy.
-5. An Easy Apply, Naukri or Hirist row uses the script's `apply` command with no `--submit` or `--press`,
+5. An Easy Apply, Naukri, Naukri search or Hirist row uses the script's `apply` command with no `--submit` or `--press`,
    and never `hunt`, because `hunt` always submits. The parent runs `session started a-<id>` first. It
    then runs `apply <id> --out D/<hunt>/.stage/apply` and `session tick --returned a-<id>`. The copy
    holds the row as `stopped_before_submit`, which is the dry run's "would have submitted".
