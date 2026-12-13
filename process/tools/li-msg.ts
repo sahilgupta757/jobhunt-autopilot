@@ -920,36 +920,55 @@ async function connections(max: number, outPath: string, R: string): Promise<num
     await checkWall(page)
     await page.locator('a[href*="/in/"]').first().waitFor({ timeout: 25_000 }).catch(() => {})
     const got = new Map<string, Record<string, string>>()
-    let idle = 0
+    let idle = 0, timedOut = false
+    const soft = Date.now() + 270_000
     for (let round = 0; round < 400; round++) {
+      if (Date.now() > soft) { timedOut = true; break }
       await checkWall(page)
       const read = await page.evaluate(() => {
-        const res: { href: string; name: string; headline: string; text: string }[] = [], done = new Set<string>()
-        for (const a of Array.from(document.querySelectorAll('a[href*="/in/"]'))) {
+        const res: { href: string; name: string; headline: string; text: string }[] = []
+        const main = document.querySelector('main')
+        if (!main) return res
+        const van = (h: string) => /\/in\/([^/?#]+)/.exec(h)?.[1]?.toLowerCase() ?? ''
+        const best = new Map<string, { href: string; name: string; headline: string; text: string }>()
+        // Only links inside <main> count, and a card is an ancestor that holds exactly one distinct /in/ vanity.
+        for (const a of Array.from(main.querySelectorAll('a[href*="/in/"]'))) {
           const href = (a as HTMLAnchorElement).getAttribute('href') ?? ''
+          const v = van(href)
+          if (!v) continue
           let el: Element | null = a
-          for (let i = 0; i < 8 && el && !/Connected on/.test(el.textContent ?? ''); i++) el = el.parentElement
-          if (!el || done.has(href)) continue
-          done.add(href)
+          for (let i = 0; i < 8 && el && el !== main && !/Connected on/.test(el.textContent ?? ''); i++) el = el.parentElement
+          if (!el || el === main) continue
+          const vs = new Set(Array.from(el.querySelectorAll('a[href*="/in/"]')).map((x) => van(x.getAttribute('href') ?? '')).filter(Boolean))
+          if (vs.size !== 1) continue
           const lines = ((el as HTMLElement).innerText ?? el.textContent ?? '').split('\n').map((x) => x.trim()).filter(Boolean)
-          const occ = el.querySelector('[class*="occupation"]')
-          const nameEl = el.querySelector('[class*="connection-card__name"], [class*="entity-lockup__title"]')
+          const occ = el.querySelector('[class*="occupation"]') // GUESS: not seen live
+          const nameEl = el.querySelector('[class*="connection-card__name"], [class*="entity-lockup__title"]') // GUESS: not seen live
           const linkLine = (a as HTMLElement).innerText?.split('\n').map((x) => x.trim()).filter(Boolean)[0] ?? ''
           const name = (nameEl as HTMLElement | null)?.innerText?.trim().split('\n')[0] || linkLine || ''
           let headline = (occ as HTMLElement | null)?.innerText?.trim() ?? ''
-          if (!headline) {
+          if (!headline && name) {
             const i = lines.findIndex((l) => l === name)
             const next = i >= 0 ? lines[i + 1] : undefined
             headline = next && !/^Connected on/.test(next) && !/^(Message|Remove)/i.test(next) ? next : ''
           }
-          res.push({ href, name, headline, text: el.textContent ?? '' })
+          const cur = best.get(v)
+          if (!cur || (!cur.name && name) || (!cur.headline && headline)) best.set(v, { href, name: name || cur?.name || '', headline: headline || cur?.headline || '', text: el.textContent ?? '' })
         }
-        return res
+        return [...best.values()]
       })
+      if (round === 0 && read.length && !read.some((c) => c.name || c.headline)) throw new Stop('connections cards have no name or headline (selectors)')
       let fresh = 0
       for (const c of read) {
         const v = vanityOf(c.href)
-        if (!v || got.has(v)) continue
+        const old = got.get(v)
+        if (old) {
+          const nm0 = c.name.replace(/\s+/gu, ' ').trim(), hl0 = c.headline.replace(/\s+/gu, ' ').trim()
+          if (!old['First Name'] && nm0) { const i = nm0.indexOf(' '); old['First Name'] = i < 0 ? nm0 : nm0.slice(0, i); old['Last Name'] = i < 0 ? '' : nm0.slice(i + 1) }
+          if (!old['Headline'] && hl0) { const pr = parseHeadline(hl0); old['Headline'] = hl0; old['Position'] = pr.position; old['Company'] = pr.company }
+          continue
+        }
+        if (!v) continue
         const nm = c.name.replace(/\s+/gu, ' ').trim()
         const sp = nm.indexOf(' ')
         const hl = c.headline.replace(/\s+/gu, ' ').trim()
@@ -985,11 +1004,12 @@ async function connections(max: number, outPath: string, R: string): Promise<num
     writeFileSync(tmp, writeDicts(CONN_COLS, [...got.values(), ...[...rows].filter(([v]) => !got.has(v)).map(([, r]) => r)]))
     renameSync(tmp, outPath)
     const withCo = [...got.values()].filter((r) => r['Company']).length
-    line = `LM-RESULT connections ${got.size} read, ${rows.size} in file, ${withCo} with a company`
+    const withHl = [...got.values()].filter((r) => r['Headline']).length
+    line = `LM-RESULT connections ${got.size} read, ${rows.size} in file, ${withCo} with a company, ${withHl} with a headline${timedOut ? ', stopped at the time limit' : ''}`
   } catch (e) {
     const s = e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message))
     if (s.kind === 'security') {
-      const r = engine(...(R ? ['--session', R] : []), 'outreach', 'stop', '--reason', s.message); if (r.code !== 0) console.error('outreach stop failed: ' + first(r.out))
+      const r = engine('--session', R, 'outreach', 'stop', '--reason', s.message); if (r.code !== 0) console.error('outreach stop failed: ' + first(r.out))
       line = 'LM-RESULT security ' + s.message; code = 4
     } else { line = `LM-RESULT fallback ${s.message}`; code = s.kind === 'signedout' ? 5 : 3 }
   } finally { clearTimeout(overall); await close() }
@@ -1007,10 +1027,10 @@ async function main(argv: string[]): Promise<number> {
     const t = (C.load() as Record<string, unknown>)['prospect'] as Record<string, unknown> | undefined
     const dflt = typeof t?.['connections_read_max'] === 'number' && (t['connections_read_max'] as number) >= 1 ? (t['connections_read_max'] as number) : 1000
     const m = argv.includes('--max') ? Number(val('--max')) : dflt
-    if (!Number.isInteger(m) || m < 1) { console.error('usage: li-msg.ts connections [--max N] [--out PATH]'); return 2 }
+    if (!Number.isInteger(m) || m < 1 || !val('--run')) { console.error('usage: li-msg.ts connections --run <run folder> [--max N] [--out PATH]'); return 2 }
     return connections(m, val('--out') || exportPath(), val('--run'))
   }
-  console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder> | accepted --run <run folder> | connections [--max N] [--out PATH] [--run <run folder>, so a security stop is logged there]\n' +
+  console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder> | accepted --run <run folder> | connections --run <run folder> [--max N] [--out PATH]\n' +
     'exit 0 any LM-RESULT or LM-INBOX line, 2 usage, 3 timeout, 4 security stop, 5 signed out (run node process/tools/ea-apply.ts login), ' +
     '6 LM-RESULT limit: LinkedIn showed its invitation limit, so send no more invitations this run')
   return 2

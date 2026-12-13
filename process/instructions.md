@@ -1934,7 +1934,7 @@ send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
 
 0. Run by the parent, before the post-reader. If `my-profile/linkedin/Connections.csv` is missing or older than
    `prospect.connections_refresh_days`, and `outreach cooldown` prints clear, run
-   `node process/tools/li-msg.ts connections --run my-sessions/<run>` in the foreground. It reads the Connections
+   `node process/tools/li-msg.ts connections --run my-sessions/<run>` in the foreground. `--run` is required, so a security wall can start the cooldown. It reads the Connections
    page as `### Reading the connections list` in `process/runners/linkedin.md` says, and writes the list with each
    person's company, position and headline. Exit 0: log its `LM-RESULT` line with `outreach log` and go on.
    Exit 4: handle it as `### When a step stops` says, and skip O1d. Exit 5: log it and skip O1d. Exit 3: log
