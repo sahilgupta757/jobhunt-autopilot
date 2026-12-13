@@ -1073,13 +1073,16 @@ says. R14 names the writers of `R/notes.md`, and no `session` subcommand runs on
 4. Close each `Run left open:` line of `retro` whose `go_ahead` starts `Retro submit ` with `session
    close-abandoned my-sessions/<run> --reason "<why>"` under `--ledger`. It holds each row in flight
    with `STOPPED:`. Any other open run is a Phase 1 item.
-5. Read Gmail through the engine: `mail search 'in:inbox after:<yyyy/mm/dd>' --max 100` for the inbox
-   since the last retro started, and `mail thread <threadId>` for each hit and for each `gmail:` thread
-   on `outreach drafted`. Write each job thread to `R/.stage/mail/<threadId>.md`, which is the output
-   of `mail thread`, unchanged: the messages in order (sender, date, text) and the attachment
-   names. If `mail search` exits 2, tell the candidate what it printed in one line, as
-   `## The engine's sign-in` in `process/runners/gmail.md` says, and carry on without Phase 2.
-   `stated` 2026-11-22 Then run a second `mail search` for Naukri invite mail, with the query
+5. Read Gmail through the Gmail connector. `stated` 2026-12-13 Pick the route once, as `## Which route`
+   in `process/runners/gmail.md` says: the connector, the engine's `mail` command when the connector is
+   absent or signed out, or neither. The read covers the inbox since the last retro started, with the
+   query `in:inbox after:<yyyy/mm/dd>` and at most 100 threads, and each `gmail:` thread on `outreach
+   drafted`. Each thread is written to `R/.stage/mail/<threadId>.md` in the shape `mail thread` prints:
+   the messages in order (sender, date, text) and the attachment names. On the connector route one mail
+   stager writes the files, dispatched in the background as `## Reading through the connector` says, and
+   the parent prepares Phase 1 while it runs. On the engine route the parent runs `mail search` and `mail
+   thread`. When neither route reads, tell the candidate in one line, as that runner says, and carry on
+   without Phase 2. `ours` 2026-12-13 The read also searches the Naukri invite mail, with the query
    `from:naukri.com -from:info@naukri.com -from:jobalert@naukri.com -from:naukrialerts@naukri.com`
    and the same start date. Never search on the subject or on the words resume or e-mail ID, because
    the Naukri footer holds both, so every Naukri mail would match. Stage each hit the same way, and see
@@ -1103,8 +1106,9 @@ says. R14 names the writers of `R/notes.md`, and no `session` subcommand runs on
    Agent(subagent_type: "general-purpose", model: "sonnet", prompt: "Follow Phase 4 of R10, read only except for `suggestion add` and `R/.stage/suggestions.md`. Run folder: <R>. Profile folder: <P>. Never read P/profile.md below ## Private pay.")
    ```
 
-   The parent prepares Phase 1 at once while they run. It sends the one batch of questions when all
-   three have returned. A reader that fails or stops is one line in the batch, and its phase is left out.
+   The `gmail` reader waits for the mail stager's `MAIL-STAGE` line, and is left out when no route
+   read Gmail. `ours` 2026-12-13 The parent prepares Phase 1 at once while they run. It sends the one
+   batch of questions when all three have returned. A reader that fails or stops is one line in the batch, and its phase is left out.
    `stated` 2026-11-25
 
 ### The fold
@@ -1419,25 +1423,29 @@ Exit 5 means the script's Chrome profile is signed out, so treat it as a fallbac
 /retro settles a `stopped` item with the candidate by reading its finding and the thread. If the message went out, run `outreach record --status sent` for it and leave the marker. If it did not, and the candidate says send it again, delete `send/<n>.pressed` and `send/<n>.result.json` in the run folder, run `finding set F-<n> applied`, and send the item by the usual route. A marker is never deleted without the candidate's word.
 The script refuses to press a reply unless the run's log holds the logged `approval:` line, and it refuses any item it has pressed before. A dashboard send keeps the messenger route. `stated` 2026-11-26
 
-Once the candidate says send, Claude sends, and the candidate opens neither Gmail nor LinkedIn. An email
-item with an empty `attach` goes out through the engine's `mail send`, which the parent runs itself as
-`## Sending through the engine` in `process/runners/gmail.md` says. Every other item goes to a
-messenger in the background, one at a time, because the pinned Chrome is shared. It sends a LinkedIn
-item as `## Messaging` in `process/runners/linkedin.md` says, and an email with an `attach` as the
-Chrome sections of `process/runners/gmail.md` say. Both routes run `outreach check` before the send
-and `outreach record` in the same step as the send. The parent asks the next draft meanwhile.
-`stated` 2026-11-02
-A dashboard send is one reply in its own retro folder. Every email from it, with or without an attachment, goes through the Chrome sections of `process/runners/gmail.md`. /retro keeps `mail send` for plain email.
+Once the candidate says send, Claude sends, and the candidate opens neither Gmail nor LinkedIn. On the
+connector route the parent sends every email item itself, with or without an `attach`, as `## Sending
+through the connector` in `process/runners/gmail.md` says. `stated` 2026-12-13 On the engine route an
+email item with an empty `attach` goes out through the engine's `mail send`, which the parent runs itself
+as `## Sending through the engine` says. When neither route works, every email item goes to the
+messenger. `ours` 2026-12-13 Every other item goes to a messenger in the background, one at a time,
+because the pinned Chrome is shared. It sends a LinkedIn item as `## Messaging` in
+`process/runners/linkedin.md` says, and an email as the Chrome sections of `process/runners/gmail.md`
+say. Every route runs `outreach check` before the send and `outreach record` in the same step as the
+send. The parent asks the next draft meanwhile. `stated` 2026-11-02
+A dashboard send is one reply in its own retro folder. Every email from it, with or without an attachment, goes through the Chrome sections of `process/runners/gmail.md`, and never through the connector or `mail send`. `ours` 2026-12-13
 
 ```text
-Agent(subagent_type: "messenger", model: "sonnet", prompt: "Run folder: <R>. Approved items: <R>/.stage/outreach/approved.json. Send only items <n,...>. outreach approve output: <verbatim>. Follow R10.")
+Agent(subagent_type: "messenger", model: "sonnet", prompt: "Run folder: <R>. Approved items: <R>/.stage/outreach/approved.json. Send only items <n,...>. Email route: <connector, engine or neither>. outreach approve output: <verbatim>. Follow R10.")
 ```
 
-Name only the LinkedIn items and the attached email items in `<n,...>`. When it returns, log its lines
-with `outreach log` and run `outreach unsent`, which lists approved items not yet at `sent` or
-`accepted`. Start the next messenger for the ones it can send unless this one reported `STOPPED`. A plain
-email item on that list is the parent's to send through `mail send`, unless its call already failed
-in this sitting, as step 6 of `## Sending through the engine` says.
+Name in `<n,...>` only the LinkedIn items and the email items the route gives the messenger: none on
+the connector route, the attached ones on the engine route, every one when neither works. Add the route
+to the brief, as `connector`, `engine` or `neither`. When it returns, log its lines with `outreach log` and run `outreach unsent`, which lists
+approved items not yet at `sent` or `accepted`. Start the next messenger for the ones it can send unless
+this one reported `STOPPED`. An email item on that list that the route gives the parent is the parent's
+to send, unless its call already failed in this sitting, as the last step of the route's send section in
+`process/runners/gmail.md` says. `ours` 2026-12-13
 An item left unsent after a stop goes out in a later messenger run, which re-reads the thread first. On
 `SENT, NOT RECORDED: <n>` the message went out and the record failed: run `outreach record --status
 sent` for it and never send it again. If approve exits 2, post its reason and ask again.

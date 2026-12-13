@@ -153,7 +153,7 @@ This area sets the ground. "Changing a variant" and "The pipeline" below write t
 
 1. Explain the flow in four lines. `/retro` reads the Gmail and LinkedIn inboxes. The `inbox-reader`
    agent writes one draft for each job thread, following `my-profile/reply-rules.md`. The candidate
-   sees the final text and says send. Claude then sends it, by the engine's `mail send` for a plain email
+   sees the final text and says send. Claude then sends it, through the Gmail connector for an email
    and the messenger for the rest. `/outreach` never touches the inbox, and its first messages follow
    the rules not marked `inbox only` plus R14.
 2. Open `my-profile/reply-rules.md`. Go through the starter rules one at a time. For each, ask whether

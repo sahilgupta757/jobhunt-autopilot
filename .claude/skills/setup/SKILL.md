@@ -166,12 +166,34 @@ read-only check, reported in one plain line.
 
 ### 7. Gmail
 
-`/retro` reads Gmail through the engine's `mail` command, which calls Google's Gmail API with a
-sign-in the candidate gives once. It sends a plain reply the same way, and a reply with a resume
-through the pinned Chrome. `process/runners/gmail.md` has the send mechanics. `stated` 2026-11-22
+`/retro` reads Gmail and sends the approved replies through the Gmail connector, a claude.ai connector
+the candidate adds once. `stated` 2026-12-13 The engine's own `mail` sign-in is only a fallback now, and a
+dashboard send still uses the pinned Chrome. `process/runners/gmail.md` has the routes and the send
+mechanics.
 
-1. Run `node process/engine.ts mail status`. If it prints the candidate's address, go on to step 4.
-2. Otherwise walk the candidate through Google's side, which only they can do. In the Google Cloud
+1. Run ToolSearch with the query `search_threads`. If it returns a Gmail connector tool, go on to step 3.
+2. Otherwise walk the candidate through adding it, which only they can do. In Claude's settings they open
+   Connectors, add Gmail, sign in with their Gmail account and allow the access it asks for. In a terminal
+   session they can also check it with `/mcp`. A new session picks the connector up. If they decline, say
+   that Phase 2 of `/retro` cannot read mail without it, and that the pinned Chrome still sends an
+   approved email. Note it, and go on to area 8.
+3. Confirm the account. Call `search_threads` with the query `in:sent` and `pageSize` 1, then
+   `get_thread` on that thread, and read the sender's address from `get_thread`, because
+   `search_threads` drops the dots before the `@`. Ask the candidate whether it is the address employers
+   write to. Send nothing, draft nothing, and show only the address, never the mail. On their yes, set
+   `mailbox` in `process/local.json` to it, because the dashboard tells sent mail from received mail by
+   it. `ours` 2026-12-13
+4. Ask them to confirm the pinned Chrome is signed in to the same account, because a dashboard send, and
+   a sitting without the connector, send through it. `/profile` records the address under `## Accounts`
+   in `profile.md`.
+
+#### The engine fallback
+
+The engine's `mail` command is the fallback for a sitting without the connector. Set it up only when the
+candidate asks for it. `ours` 2026-12-13 Run `node process/engine.ts mail status` first. If it prints the
+candidate's address, it is set up.
+
+1. Walk the candidate through Google's side, which only they can do. In the Google Cloud
    console they open the Google Auth Platform and, for a personal Gmail address, choose the Personal
    user type. It needs no verification, and its sign-in does not expire after 7 days. Google makes a
    project for it. In that project they turn on the Gmail API, because `mail login` ends in a 403
@@ -183,13 +205,11 @@ through the pinned Chrome. `process/runners/gmail.md` has the send mechanics. `s
    that link's domain under Authorized domains. Then Publish app on the Audience page. The consent page then
    shows an unverified-app warning, passed with Advanced. Adding the candidate under Test users also works,
    but signs out every 7 days. `mail login` waits 5 minutes for the consent, so run it only once the app is
-   published. `artefact` 2026-12-05 If they decline, say
-   that Phase 2 of `/retro` cannot read mail without it, note it, and go on to area 8.
-3. Have them set `mailbox` in `process/local.json` to their Gmail address and run
+   published. `artefact` 2026-12-05 If they decline, note it
+   and go on to area 8.
+2. Have them set `mailbox` in `process/local.json` to their Gmail address and run
    `node process/engine.ts mail login <client.json>` in a terminal themselves. Never run it for them
    and never open the client file. Run `mail status` again to confirm.
-4. Ask them to confirm the pinned Chrome is signed in to the same account, because a reply with a
-   resume is sent through it. `/profile` records the address under `## Accounts` in `profile.md`.
 
 ### 8. Interview source
 
