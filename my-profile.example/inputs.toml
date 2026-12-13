@@ -179,7 +179,7 @@ max_pending_invites = 100
 inmail_per_month = 5
 # Connection note length on Premium. LinkedIn Help a6239760.
 note_max_chars = 300
-# The /outreach lanes that run: roles, posts. A bare /outreach works them in that order.
+# The /outreach lanes that run: roles, posts, connections. A bare /outreach works them in that order. The connections lane drafts messages to existing connections, and /retro sends them.
 live_lanes = ["roles", "posts"]
 # The roles lane writes to someone at each applied or held role with a match at or above this.
 roles_match_min = 70
@@ -191,13 +191,13 @@ people_searches_per_run = 20
 location_order = ["remote"]
 # Words in a headline that mark a recruiter or talent person.
 recruiter_terms = ["recruiter", "talent", "acquisition", "hiring", "hr"]
-# Bare connection requests, with no hiring post or role behind them, one run may send.
+# Bare connection requests, with no note, that one /outreach run may send. Each comes from a hiring post or a role.
 connect_only_per_run = 10
-# Connections-lane requests one run may send.
+# Connections-lane drafts one /outreach run may write. The lane drafts and does not send.
 connections_per_run = 10
-# Connections-lane requests per rolling 7 days.
+# Connections-lane drafts per rolling 7 days.
 connections_per_week = 50
-# Connections-lane requests one /retro sitting may send.
+# Connections-lane messages one /retro sitting may send.
 connections_per_retro = 10
 
 [phone]
