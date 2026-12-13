@@ -232,6 +232,8 @@ function linkErrors(who: string, r: CsvRow, warns?: Warns): [string[], string | 
   if (src === 'linkedin' || src === 'waas') return [[`BAD LINK  ${who} -> ${cut(link, 60)}`], null]
   // A Naukri link without a 12-hex invite key loses its fragment in dedupe, so two such invites would collapse into one.
   if (src === 'naukri' && dedupe.identify(link)[0] !== 'naukri') return [[`BAD LINK  ${who} -> ${cut(link, 60)}`], null]
+  // A Naukri search row links to its job page, whose job id is the dedupe key. `ours` 2026-12-13
+  if (src === 'naukri_search' && !/naukri\.com\/job-listings-/.test(link)) return [[`BAD LINK  ${who} -> ${cut(link, 60)}`], null]
   if (ANY_HTTPS.test(link)) return [[], link]
   return [[`BAD LINK  ${who} -> ${cut(link, 60)}`], null]
 }

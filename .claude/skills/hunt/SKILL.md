@@ -28,13 +28,14 @@ started this run, verbatim>"`, as R7 says. Each applier brief carries that line 
 A lane is live when it is in `search.live_sources` in the profile's `inputs.toml` and has a runner
 file. Preflight prints the live lanes on its `Lanes:` line. While the LinkedIn security cooldown runs,
 it leaves both LinkedIn lanes off that line and names them on a `Paused:` line. The hunt then works
-`naukri`, `hirist`, `remote_boards` and `career_page` only, as R9 says. `naukri` is first on the `Lanes:` line when it is live.
+`naukri`, `naukri_search`, `hirist`, `remote_boards` and `career_page` only, as R9 says. `naukri` is first on the `Lanes:` line when it is live.
 
 ## /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --hirist or /hunt --remote-boards
 
-The flag runs one lane only. `--linkedin-ea` is lane `linkedin-ea`, the Easy Apply roles.
+The flag runs one lane only, except `--naukri`, which runs both Naukri lanes. `--linkedin-ea` is lane `linkedin-ea`, the Easy Apply roles.
 `--linkedin-ex` is lane `linkedin-ex`, the roles that apply through an external link. `--naukri` is
-lane `naukri`, the recruiter invites in the Naukri inbox. `--hirist` is lane `hirist`, the roles found
+lane `naukri`, the recruiter invites in the Naukri inbox, together with lane `naukri_search`, the roles found by search on
+Naukri, when it is live. Pass whichever of the two are live, invites first, as `--lanes naukri naukri_search`. `--hirist` is lane `hirist`, the roles found
 by search on Hirist. `--remote-boards` is lane `remote_boards`, the remote roles read from the public feeds of Remote OK, Himalayas, Remotive and We Work Remotely. Follow the
 same steps as a bare `/hunt`, with two changes. Pass `--lanes <lane>` to `session open` in step 1,
 and dispatch the sweep agent for that lane only in step 2. If the lane is on neither preflight's
@@ -43,7 +44,7 @@ are live. If the lane is on the `Paused:` line, step 1 files a `blocked` finding
 nothing worked. `go` may come with a flag, and changes nothing.
 
 You are the orchestrator. You dispatch the agents each step names and you never do their work. You
-open no browser page, because each browser agent pins Chrome itself. The things you run yourself are the Easy Apply script, as step 3c-1 of `process/instructions.md` says, the Naukri script, as step 2 and step 3c-2 say, and the Hirist script, as step 2 and step 3c-3 say. You never stop to ask the
+open no browser page, because each browser agent pins Chrome itself. The things you run yourself are the Easy Apply script, as step 3c-1 of `process/instructions.md` says, the Naukri script for both Naukri lanes, as step 2 and step 3c-2 say, and the Hirist script, as step 2 and step 3c-3 say. You never stop to ask the
 candidate anything. A row that needs them is held, and `/retro` takes it up when they choose. Name
 the model on every Agent call, as each step says.
 

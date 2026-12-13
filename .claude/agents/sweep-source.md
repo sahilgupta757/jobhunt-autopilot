@@ -34,7 +34,7 @@ Write nothing else. Never edit a CSV, a runner or any file in `<S>` other than y
 
 ## Hard limits
 
-1. A login wall, a `999` or a sign-in page ends this lane. Write no rows, record `status=failed`, and report it. On the `naukri` and `hirist` lanes an OTP prompt or a CAPTCHA does the same, and you also file a `blocked` finding as the runner says. A LinkedIn security check also ends it, and `### Browser rules` says how to log that.
+1. A login wall, a `999` or a sign-in page ends this lane. Write no rows, record `status=failed`, and report it. On the `naukri`, `naukri_search` and `hirist` lanes an OTP prompt or a CAPTCHA does the same, and you also file a `blocked` finding as the runner says. A LinkedIn security check also ends it, and `### Browser rules` says how to log that.
 2. Use Chrome only when the runner's recipe needs it. Pin Chrome and open your own tab as `### Browser rules` in `process/instructions.md` says, and never touch another agent's tab. Close your tab when the sweep is done.
 3. Never carry on in another window and never use the built-in browser pane. If Chrome is not connected or fails, report and stop.
 4. Set `drop_reason` only for a hard filter in R1. Leave out `prelim`, `match`, `semantic` and the five match parts. On the `naukri` lane set no `drop_reason` at all, because the lane answers every invite and the matcher decides which get Not interested.

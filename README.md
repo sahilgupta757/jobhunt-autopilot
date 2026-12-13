@@ -65,7 +65,7 @@ Claude never enters a password. Where a login is needed it stops and asks you to
 | `/retro` | Yes | Settles the held roles with you, then answers your Gmail and LinkedIn inboxes one reply at a time. |
 | `/interview` | Yes | Takes one interview transcript from a connector such as Wispr Flow, a paste or a file. It reviews how you answered and folds the lessons into your preparation. |
 
-`/hunt` works six sources: LinkedIn Easy Apply, LinkedIn roles with an external link, Naukri recruiter invites, Hirist, four remote job boards and company career pages. `/hunt --naukri`, `/hunt --hirist` and the other flags run one source. `/hunt status` and `/outreach status` only report. `/hunt --dry-run` and `/outreach --dry-run` rehearse a run and never submit or send.
+`/hunt` works six sources: LinkedIn Easy Apply, LinkedIn roles with an external link, Naukri recruiter invites, Naukri search, Hirist, four remote job boards and company career pages. `/hunt --naukri` runs both Naukri lanes, and `/hunt --hirist` and the other flags run one source. `/hunt status` and `/outreach status` only report. `/hunt --dry-run` and `/outreach --dry-run` rehearse a run and never submit or send.
 
 ## The dashboard shows the whole search
 

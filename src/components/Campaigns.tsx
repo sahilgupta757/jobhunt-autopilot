@@ -151,7 +151,7 @@ function RunsTable({ runs, openName, people }: { runs: Run[]; openName: string |
   )
 }
 
-const LANE: Record<string, string> = { naukri: 'Naukri', hirist: 'Hirist', remote_boards: 'Remote boards', 'linkedin-ea': 'LinkedIn Easy Apply', 'linkedin-ex': 'LinkedIn external', roles: 'Role contacts', posts: 'Hiring posts', connections: 'Connections' }
+const LANE: Record<string, string> = { naukri: 'Naukri', naukri_search: 'Naukri search', hirist: 'Hirist', remote_boards: 'Remote boards', 'linkedin-ea': 'LinkedIn Easy Apply', 'linkedin-ex': 'LinkedIn external', roles: 'Role contacts', posts: 'Hiring posts', connections: 'Connections' }
 
 // The Retro numbers, cut to the rows this campaign's runs had on their boards. A person is not a role, so Hiring posts gets its own totals.
 function Results({ s, cards, onConversation }: { s: Stat; cards: readonly Card[]; onConversation?: (ref: string) => void }) {

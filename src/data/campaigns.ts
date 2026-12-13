@@ -22,8 +22,8 @@ export interface Campaign {
 }
 
 export const CAMPAIGNS: readonly Campaign[] = [
-  { key: 'full', title: 'Full hunt', blurb: 'Every live lane', lanes: 'Naukri, Hirist, Remote boards, LinkedIn Easy Apply and LinkedIn external', command: '/hunt', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: false, people: false },
-  { key: 'naukri', title: 'Naukri invites', blurb: 'Recruiter invites from the Naukri inbox, answered whatever the score', lanes: 'Naukri', command: '/hunt --naukri', caps: [], linkedin: false, people: false },
+  { key: 'full', title: 'Full hunt', blurb: 'Every live lane', lanes: 'Naukri, Naukri search, Hirist, Remote boards, LinkedIn Easy Apply and LinkedIn external', command: '/hunt', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: false, people: false },
+  { key: 'naukri', title: 'Naukri', blurb: 'Recruiter invites from the Naukri inbox, answered whatever the score, then roles found by Naukri search', lanes: 'Naukri invites and Naukri search', command: '/hunt --naukri', caps: ['max_queries_per_run', 'max_rows_per_run', 'posted_within_days'], linkedin: false, people: false },
   { key: 'hirist', title: 'Hirist', blurb: 'Roles found by search on Hirist, applied with its one-click Apply', lanes: 'Hirist', command: '/hunt --hirist', caps: [], linkedin: false, people: false },
   { key: 'remote_boards', title: 'Remote boards', blurb: 'Remote roles from four public board feeds, any country, any time zone', lanes: 'Remote OK, Himalayas, Remotive and We Work Remotely', command: '/hunt --remote-boards', caps: ['max_rows_per_run', 'posted_within_days'], linkedin: false, people: false },
   { key: 'linkedin-ea', title: 'LinkedIn Easy Apply', blurb: 'Roles that apply inside LinkedIn', lanes: 'LinkedIn Easy Apply', command: '/hunt --linkedin-ea', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: true, people: false },
@@ -34,10 +34,11 @@ export const CAMPAIGNS: readonly Campaign[] = [
 ]
 
 // A run belongs to the campaign its kind and lanes name. A hunt that swept two or more lanes is the Full hunt, and one that swept a
-// single lane is that lane's campaign. A hunt that swept none worked single held roles for /retro or the dashboard, and an
+// single lane is that lane's campaign. The two Naukri lanes are one campaign, so a hunt that swept only those is Naukri. A hunt that swept none worked single held roles for /retro or the dashboard, and an
 // outreach run that worked none of `roles`, `posts` and `connections` only answered the inbox. Neither belongs to a campaign.
 function campaignOf(r: Run): CampaignKey | null {
   if (r.kind === 'outreach') return r.lanes[0] === 'roles' || r.lanes[0] === 'posts' || r.lanes[0] === 'connections' ? r.lanes[0] : null
+  if (r.lanes.length && r.lanes.every((l) => l === 'naukri' || l === 'naukri_search')) return 'naukri'
   if (r.lanes.length >= 2) return 'full'
   const only = r.lanes[0]
   return only === 'naukri' || only === 'hirist' || only === 'remote_boards' || only === 'linkedin-ea' || only === 'linkedin-ex' ? only : null
