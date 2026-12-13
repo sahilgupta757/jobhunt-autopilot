@@ -34,6 +34,15 @@ Each ruling is a decision taken without asking, with what it costs if wrong. In 
 
 ## Open
 
-- The connect-only and connections dry runs (plan Task 10 step 3) have not run. They are waiting on the LinkedIn export and on a yes to add connections to live_lanes.
 - Checked by typecheck only, never against live LinkedIn: the --press first-message path, the dry-run click guards, the empty-page acceptance fallback and the limit check after overlays.
 - Display only: a bare roles item still shows as "location unknown" in outreach list, although its rank uses the location.
+
+## Added 2026-12-13: Connections-page reader and the daily read
+
+- Ruling: sonnet implementer, because opus hit its weekly limit. Cost if wrong: weaker code, so a reviewer checks it.
+- Ruling: the live read runs after the review, once the hunt closes, and the selectors get fixed from what it shows. Cost if wrong: the headline parse is empty until fixed, and only the accepted group works.
+- Ruling: --run is required, so the cooldown always starts. Cost if wrong: a manual refresh needs an outreach run folder.
+- Ruling: folded into round 2 because the live read is the evidence. Cost if wrong: parse heuristics stay imperfect, and the referral group's headline-name match covers the rest.
+- Ruling: when the total is known, complete = rows >= total; I2 (removed connections inflate the count) is accepted and documented. Cost if wrong: the daily read ends a handful short.
+- Parked minors: an email after 'at' parses as a company; a bare 'Ex' word cuts a company; with no page total, a page that does not scroll could print complete early; the old Company is kept when a new headline has none.
+- Dry runs 2026-12-13 on Sonnet: connect-only would send 3 bare requests (one through More, which may fail live); connections drafted 10 for /retro. Real ledger unchanged.
