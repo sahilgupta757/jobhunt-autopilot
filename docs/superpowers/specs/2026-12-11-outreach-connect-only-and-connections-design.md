@@ -194,7 +194,7 @@ for 50.
   These are deliberately not `role_id` or `post_url`, which would make the row a prospect row.
 - The body follows `### Reply rules for prospect drafts` and the R5 register, with `## Claims` from
   `work-portfolio.md` and its caveats. It makes no pay mention and attaches no resume in the draft
-  itself. `/retro` attaches one under R10's rule.
+  itself. The first message to a connection carries no resume, and a follow-up may.
 - It records with `outreach record --vanity <v> --name ... --company ... --channel message --status
   drafted --lane connections`. For an `accepted` row that sets `pending`, and the row keeps channel
   `connect`. The draft file's `channel: message` is what the send uses.

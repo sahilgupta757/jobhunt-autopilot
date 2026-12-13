@@ -1181,6 +1181,10 @@ Open with "Here are the <n> things held for you to unblock." Each of these count
 3. A `Run left open:` line that Start did not close (on yes, `session close-abandoned`), a
    `Reservation left behind:` line, and any other `stuck` line. A `Skipped under a HELD:` line is a
    count for Phase 4.
+4. A first message to a connection that may have gone out: an open `lm-<n>` finding that names a vanity, or a row whose
+   newest note starts `UNCONFIRMED`. The candidate checks LinkedIn. If the message is there, run `outreach record --vanity <vanity> --status sent --by-candidate
+   --lane connections --notes "confirmed on LinkedIn"`. If it is not, run `outreach record --vanity <vanity> --status drafted --lane
+   connections --notes "released after check"`, which clears the mark so the next pickup copies the draft, and then set the finding applied. `ours` 2026-12-11
 
 A held row gets one of three answers. `stated` 2026-10-16
 
@@ -1315,8 +1319,11 @@ node process/engine.ts --session my-sessions/<run> outreach list 2>&1
 1. `pickup` copies at most `prospect.connections_per_retro` drafts into `R/.stage/outreach/`, oldest first, and prints
    `pickup: <n> connections drafts, <m> wait`. The rest wait for the next sitting. A `MISSING <vanity> <path>` line is a draft
    file that is gone: say so in one line, and the row stays `drafted`. It picks a row at `drafted`, or an `accepted` row with a
-   drafted first message pending, and never a `sent` row with a follow-up drafted.
-   A person with an open `lm-<n>` finding from an earlier sitting is settled in Phase 1 before their item is sent.
+   drafted first message pending, and never a `sent` row with a follow-up drafted. A row whose newest note starts
+   `UNCONFIRMED` is printed `HELD <vanity> unconfirmed send` and is not copied: an earlier sitting's send may have gone out.
+   Phase 1 settles it with the candidate. They check LinkedIn, and then either `outreach record --vanity <vanity> --status sent --by-candidate
+   --lane connections --notes "confirmed on LinkedIn"`, or `outreach record --vanity <vanity> --status drafted --lane connections
+   --notes "released after check"` with a clean note, which lets the next pickup copy the draft again. `ours` 2026-12-11
 2. `outreach list` numbers them beside the replies. Each goes in the batch as The reply loop shows a draft: who the person is,
    what the message is about in one line, the final text and "Send this?".
 3. The candidate says send for each one they want sent. Log the reply verbatim with `outreach log "approval: ..."`, then run
@@ -1327,10 +1334,12 @@ node process/engine.ts --session my-sessions/<run> outreach list 2>&1
    opens the gate: approve's own line reads `approved: send ...` and does not. A `fallback` reason that starts `refused:` ends
    the item, and it never goes to the messenger. `refused: a first message to a connection is sent only in a retro run` and
    `refused: no logged approval ...` are process errors, not a decision about the person: log the line with `outreach log`, record
-   nothing, and the row stays `drafted` for the next sitting. Every other refusal, such as `PROFILE MISMATCH`, not a 1st-degree
+   nothing, and the row stays `drafted` for the next sitting. So are `refused: a first message to a connection carries no attachment`
+   and `refused: a connections item on channel ...`, which the draft's shape caused. Every other refusal, such as `PROFILE MISMATCH`, not a 1st-degree
    connection or a contacted row that is not a first message waiting to go, is recorded `outreach record --vanity <vanity>
    --status skipped --lane connections --notes "<the reason>"`. Any other `fallback` is page mechanics, and the messenger takes the item by
-   `### Sending a first message` in `process/runners/linkedin.md`, on the same logged approval. A `stopped` item is never sent again.
+   `### Sending a first message` in `process/runners/linkedin.md`, on the same logged approval. A `stopped` item is never sent again: for a first message, li-msg has filed a `blocked` finding that names the vanity and has
+   recorded the row `drafted` with the note `UNCONFIRMED send <run> item <n>`, so the next pickup holds it. `SENT, NOT RECORDED` is marked the same way.
 5. A connection the candidate declines to message is recorded `node process/engine.ts --session my-sessions/<run> outreach record
    --vanity <vanity> --status skipped --lane connections --notes "<their reason>"`, so selection never lists that person again.
    A draft they leave for later stays `drafted` and comes back in the next sitting.
@@ -1644,9 +1653,9 @@ In a dry run, see R15. Every `my-sessions/ledger` and `my-sessions/<run>` below 
 5. Log the kept lanes with `outreach log "lanes: <lane> <lane>"`, in the order printed. With
    `--connect-only`, log `connect-only: yes` too.
 6. Run `node process/engine.ts --ledger my-sessions/ledger outreach drafted 2>&1` and keep the
-   output. A line with `post <url>` or `role <id>` and no `(follow-up)` mark is a prospect held at
+   output. A line with `post <url>` or `role <id>` and no `(follow-up)` mark, and no `lane connections`, is a prospect held at
    `drafted` by an earlier run. Any other line is a reply waiting for `/retro`, and this run leaves it alone.
-   A line that ends in `lane connections` is a connections draft. It waits for `/retro` too, and this
+   A line that holds `lane connections` is a connections draft. It waits for `/retro` too, and this
    run never sends it and never clears it. `ours` 2026-12-11
 
 ### O0b: acceptances
@@ -1663,7 +1672,7 @@ connection request sent by an earlier run may have been accepted since. The mech
    `connections:` line.
 3. Exit 0: go on. Exit 4: a security wall, or the cooldown. The script has run `outreach stop`, so file
    no second finding. Do no more LinkedIn page work in this run: skip O1a, O1b and the withdraw pass, and
-   go to O1c step 5. O1d reads a file and loads no LinkedIn page, so it still runs. Exit 5: signed out.
+   skip to O1d, then O1c step 5. O1d reads a file and loads no LinkedIn page, so it still runs. Exit 5: signed out.
    Log the line, skip O1a and O1b the same way and file a finding as `### When a step stops` says. Exit 3 or
    any other non-zero exit: log the line and carry on, because the withdraw pass still reads each profile
    badge before it withdraws anyone.
@@ -1801,18 +1810,22 @@ judges people as before. `ours` 2026-12-11
    the reader writes a bare item in place of a draft. Its channel is always `connect`, whatever `###
    Choosing the channel` says. The file is `R/.stage/outreach/role-<id>.md` or `post-<id>.md`, with the
    usual keys and `channel: connect`, `note: none`, `vanity`, `name`, `company`, `asked`, `location` and
-   `work_mode`. It copies `location` and `work_mode` from the `outreach roles` line, or `location` from
-   the post card. It leaves `## Claims` out and `## Reply` empty. It records the row with `outreach record
+   `work_mode`. It copies `location` and `work_mode` from the `location` and `mode` fields of the `outreach roles` line, or `location` from
+   the post card. `outreach list` fills a missing `location` or `work_mode` from `prospects.csv` by `role_id`, so the order holds even if the reader leaves them out. It leaves `## Claims` out and `## Reply` empty. It records the row with `outreach record
    ... --channel connect --status drafted --lane roles` or `--lane posts`. The lint skips a bare item,
    and `outreach list` prints it as `<n>. connect (no note) to <name> at <company>, <location>`. A bare
    item counts against the invite budget as any `connect` item does, and a bare send never needs a
    candidate's approval. `stated` 2026-12-10
 2. **A 1st-degree person.** When the profile shows the person is already a connection, the reader writes
-   no item and records no row. It appends the person to `R/.stage/connections-queue.json`. That file is a
-   JSON array of objects with the string fields `vanity`, `name`, `company`, and `about_role` (the role
-   id) or `about_post` (the post URL). If the file exists the reader reads it, appends and rewrites it.
-   `outreach connections` reads the queue files of the last 7 days. The card is `kept: false` with the
-   reason `already connected`.
+   no item and records no row for them. It runs `outreach queue --vanity V --name N --company C
+   (--about-role ID | --about-post URL)`, which appends to `R/.stage/connections-queue.json` under the
+   run's lock. Neither the reader nor the parent writes that file directly. The file is a JSON array of
+   objects with the string fields `vanity`, `name`, `company`, and `about_role` (the role id) or
+   `about_post` (the post URL). `outreach connections` reads the queue files of the last 7 days. The card
+   is `kept: false` with the reason `already connected`. In roles mode the reader then tries the next
+   person for the role, and when there is none it records the role `skipped` with `--notes "no contact:
+   already a connection, queued"`, so the role is not searched again every run. A row skipped with the
+   note `already a connection` does not block the person in `outreach connections`.
 3. **Sends left.** The reader writes at most Sends left bare items, and Sends left counts the items
    already written in the run. `prospect.connect_only_per_run` is separate from
    `prospect.max_sends_per_run`.
@@ -1833,7 +1846,7 @@ approval, and rule 9 in `CLAUDE.md` records it. A `connections` draft is not a p
 `outreach list` leaves it out of a run that is not a retro run and prints `connections drafts: <k> wait
 for /retro`, and `outreach approve` holds one in any such run. Log that line with `outreach log`.
 `outreach approve` still checks each `connect` and
-`inmail` item against `outreach budget`, and every prospect item against `prospect.max_sends_per_run`. If O1a and O1b were skipped or wrote no prospect draft, go to step 5. It
+`inmail` item against `outreach budget`, and every prospect item against `prospect.max_sends_per_run`, bare items apart, which count against `prospect.connect_only_per_run`. If O1a and O1b were skipped or wrote no prospect draft, go to step 5. It
 sends no email and no reply. `stated` 2026-10-23
 
 1. Run `outreach list` for R. Each item has a `Channel:` line and a `Post:` or `Role:` line under its first line. Note
@@ -1864,9 +1877,9 @@ sends no email and no reply. `stated` 2026-10-23
    signed out (exit 5) send nothing more and go to step 5. A first message and an InMail always come back `fallback`. `stated` 2026-11-26
 
    A bare item (`note: none`, printed by `outreach list` as `connect (no note)`) is sent by this script alone, and never goes to the messenger. `ours` 2026-12-11
-   - On `fallback already a connection` the person is 1st-degree. Append them to
-     `R/.stage/connections-queue.json` as `### Connect-only mode` item 2 says, with `about_role` or
-     `about_post` from the item, and record the row `skipped` with `--notes "already a connection"`.
+   - On `fallback already a connection` the person is 1st-degree. Run `outreach queue --vanity <vanity> --name "<name>" --company
+     "<company>"` with `--about-role <id>` or `--about-post <url>` from the item, as `### Connect-only mode` item 2 says, and
+     record the row `skipped` with exactly `--notes "already a connection"`. Never write the queue file directly.
    - On any other `fallback`, send nothing for the item and leave it for step 5, which records it
      `skipped` with the script's reason.
    - Three results in a row that are `fallback` or `stopped` end the bare sends, as `### When a step
@@ -1892,8 +1905,9 @@ sends no email and no reply. `stated` 2026-10-23
    in place of `--post <url>` for a role item), with
    `--thread <id>` for a `message` or `inmail` item. Never record it `skipped` and never send it
    again. `stated` 2026-11-02
-5. Clear what did not go. Run `outreach drafted`. A line that ends in `lane connections` is left alone,
-   because it waits for `/retro`. A line with `post <url>` or `role <id>` in it and no
+5. Clear what did not go. Run `outreach drafted --lane roles` and `outreach drafted --lane posts`, never the
+   unfiltered list, so a `lane connections` draft is never listed and never cleared. A line from either with
+   `post <url>` or `role <id>` in it and no
    `(follow-up)` mark is a prospect row that was not sent. That covers an item approve held, a `MALFORMED` draft, an
    item the messenger reported as `NOT SENT` or `STOPPED`, and a row an earlier run left at
    `drafted`. A `(follow-up)` line is a reply to a person already sent to. Leave it, because
@@ -1919,8 +1933,8 @@ connection goes out only in a `/retro` sitting, after the candidate has seen its
 send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
 
 1. Run `node process/engine.ts --session my-sessions/<run> outreach connections 2>&1`. On exit 2 log its
-   line with `outreach log`, which says the export is missing and how to download it, log `connections:
-   no export`, and end the lane. On a `WARN:` line log it and go on. If it prints no pick, log
+   own line with `outreach log`, which says what is wrong (a missing export, with its path and how to download it, or a missing `[prospect]` key), log `connections:
+   stopped` and end the lane. On a `WARN:` line log it and go on. If it prints no pick, log
    `connections: 0 picks` and end the lane. The lane loads no LinkedIn page, so a LinkedIn cooldown does not stop it.
 2. Dispatch one `post-reader` on Sonnet and wait for it:
 
@@ -1934,8 +1948,8 @@ send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
    `channel: message`, `vanity`, `name`, `company`, `asked`, `group` (`accepted`, `referral` or
    `recruiter`) and `about_role: <id>` or `about_post: <url>`. The body follows `### Reply rules for
    prospect drafts` and R5. `## Claims` come from `work-portfolio.md` with its caveats. The draft has no
-   pay, and no resume.
-4. Before each pick it runs `outreach check --vanity <vanity>`. A pick in group `accepted` exits 2 with
+   pay, and no resume: a draft with an `attach` key is malformed.
+4. Before each pick it runs `outreach check --vanity <vanity> --name "<name>" --company "<company>"`. A pick in group `accepted` exits 2 with
    the status `accepted`, which is expected, so it drafts that pick, except when the row already has a
    pending draft. For the other groups it skips the pick on exit 2, and it skips any pick whose row has a
    pending draft. `ours` 2026-12-11 It records each draft with `outreach record --vanity "<vanity>" --name "<name>" --company "<company>"
@@ -2091,7 +2105,8 @@ live inside the run folder and the name takes no `-dry` suffix. The scratch fold
    click, records what it would have sent and never reserves or records an opening or a contact.
 7. `li-msg.ts send` runs without `--press` for each `connect` item, a bare one included, and returns
    `dry`. A first message or an InMail comes back `fallback`, and the messenger handles it as rule 6
-   says. A bare item never goes to the messenger. `li-msg.ts accepted` runs as normal with
+   says. A bare item never goes to the messenger. `outreach connections` run in the copy reads the copy's
+   run folders only, so its week count and queue can differ from a live pick list. `li-msg.ts accepted` runs as normal with
    `JOBHUNT_SESSIONS_ROOT=D`. It reads the Connections page and writes only the copy. O1d runs as
    normal against the copy and sends nothing, as it does live. `ours` 2026-12-11
 8. A browser action with no dry mode is skipped and logged as `skipped in dry run`. That covers

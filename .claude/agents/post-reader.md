@@ -20,7 +20,7 @@ Your brief gives `Mode: roles`, `Mode: posts` or `Mode: connections`. Roles and 
 `<R>`, the profile folder `<P>`, and the output of `outreach prospect-inputs`, `outreach budget`,
 `outreach queries` and `outreach drafted`, each verbatim. Roles mode adds the output of `outreach roles`.
 Posts mode adds `Sends left: <n>`, and so does roles mode when the brief says `Connect-only: yes`. A line of `outreach drafted` with `post <url>` or `role <id>` and no `(follow-up)` mark is a prospect held by
-an earlier run. Any other line is a reply waiting for `/retro`, and you ignore it. Every engine command
+an earlier run, unless the line holds `lane connections`, which is a connections draft waiting for `/retro`. Any other line is a reply waiting for `/retro`, and you ignore it. Every engine command
 carries `--session <R>`, `outreach check` included. Write them as
 `node process/engine.ts --session <R> outreach ...`.
 
@@ -95,13 +95,16 @@ procedure. `ours` 2026-12-11
 1. Every item is bare. Write the draft with front-matter `channel: connect`, `note: none`, `vanity`,
    `name`, `company`, `asked`, `role_id` (roles mode) or `post_url` (posts mode), `location` and
    `work_mode`, in the shape `process/contracts.md` section 5 gives. Copy `location` and `work_mode` from
-   the `outreach roles` line, or `location` from the post card. Write no `## Claims`, and leave `## Reply`
+   the `location` and `mode` fields of the `outreach roles` line, or `location` from the post card. Write no `## Claims`, and leave `## Reply`
    empty. Write no note text anywhere. Name the file `role-<id>.md` or `post-<id>.md` as before.
 2. Record it with `outreach record ... --channel connect --status drafted --lane roles` or `--lane posts`.
-3. A person who is already a 1st-degree connection gets no item and no `outreach record`. Append them to
-   `<R>/.stage/connections-queue.json`, a JSON array of objects with the string fields `vanity`, `name`,
-   `company`, and `about_role` (the role id) or `about_post` (the post URL). If the file exists, read it,
-   append and rewrite it. Write the card as `kept: false` with the reason `already connected`.
+3. A person who is already a 1st-degree connection gets no item and no contact row for them. Queue them
+   with `node process/engine.ts --session <R> outreach queue --vanity <vanity> --name "<name>" --company
+   "<company>" --about-role <id>` (roles mode) or `--about-post <url>` (posts mode). Never write
+   `connections-queue.json` yourself. Write the card as `kept: false` with the reason `already connected`.
+   In roles mode, then try the next person for the role. If there is none, record `outreach record --role
+   <id> --status skipped --notes "no contact: already a connection, queued"`, so the role is not searched
+   again every run.
 4. Write at most Sends left items. Count each one, and the budget limit 12 names still applies.
 5. A person with nobody to write to is recorded as roles mode says. Limits 1 and 4 still hold. You never
    click Connect.
@@ -128,10 +131,12 @@ same end another way, and put its exact text in your report; the draft follows R
    thanks them and refers to the role or post in `about_role` or `about_post`. A `referral` draft asks
    for a referral or an introduction to the hiring team for that role. A `recruiter` draft asks whether
    their team hires for the candidate's target roles, read from `P/profile.md` Targets.
-4. Never mention pay, and never attach or name a resume. `/retro` attaches one under R10's rule.
+4. Never mention pay, and never attach or name a resume. The first message to a connection carries no
+   resume, so a draft with an `attach` key is refused. A follow-up may carry one, and `/retro` writes it.
 5. Record each draft with `outreach record --vanity "<vanity>" --name "<name>" --company "<company>"
    --channel message --status drafted --lane connections`. Before you draft a pick, run `outreach check
-   --vanity <vanity>`. For a pick in group `accepted`, exit 2 with the status `accepted` is expected, and
+   --vanity <vanity> --name "<name>" --company "<company>"`, so a person who has a thread row under their
+   name and company but no vanity is found too. For a pick in group `accepted`, exit 2 with the status `accepted` is expected, and
    this overrides limit 10's skip on `accepted`: draft it, unless the row already has a pending draft, and
    then skip it. For `referral` and `recruiter` picks, skip the pick on exit 2, and skip any pick whose row
    already has a pending draft.
