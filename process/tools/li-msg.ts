@@ -932,7 +932,9 @@ async function connections(max: number, outPath: string, R: string): Promise<num
     }
     const known = new Set<string>()
     if (oldCols.includes('Headline')) for (const r of oldRows) { const v = vanityOf(r['URL'] ?? ''); if (v) known.add(v) }
-    let idle = 0, timedOut = false, newN = 0, pageTotal = 0, endReached = false
+    const oldBy = new Map<string, Record<string, string | undefined>>()
+    if (oldCols.includes('Headline')) for (const r of oldRows) { const v = vanityOf(r['URL'] ?? ''); if (v) oldBy.set(v, r) }
+    let idle = 0, timedOut = false, newN = 0, pageTotal = 0, strictEnd = false, idleH = -1
     for (let round = 0; round < 400; round++) {
       if (Date.now() > soft) { timedOut = true; break }
       await checkWall(page)
@@ -968,8 +970,8 @@ async function connections(max: number, outPath: string, R: string): Promise<num
         }
         return [...best.values()]
       })
-      if (round === 0) {
-        // The page heading "<n> connections". artefact 2026-12-13
+      if (pageTotal === 0) {
+        // The page heading, tried every round until it shows "<n> connections". artefact 2026-12-13
         const heads = await page.locator('h1, h2, h3, [role="heading"]').allInnerTexts().catch(() => [] as string[])
         for (const h of heads) { const m = /^([\d,]+)\s+connections?$/iu.exec(h.trim()); if (m) { pageTotal = Number(m[1].replace(/,/gu, '')); break } }
       }
@@ -990,18 +992,27 @@ async function connections(max: number, outPath: string, R: string): Promise<num
         const sp = nm.indexOf(' ')
         const hl = c.headline.replace(/\s+/gu, ' ').trim()
         const { position, company } = parseHeadline(hl)
-        got.set(v, { 'First Name': sp < 0 ? nm : nm.slice(0, sp), 'Last Name': sp < 0 ? '' : nm.slice(sp + 1), URL: `https://www.linkedin.com/in/${v}`,
-                     'Email Address': '', Company: company, Position: position, 'Connected On': connDate(c.text), Headline: hl })
+        const row: Record<string, string> = { 'First Name': sp < 0 ? nm : nm.slice(0, sp), 'Last Name': sp < 0 ? '' : nm.slice(sp + 1), URL: `https://www.linkedin.com/in/${v}`,
+                     'Email Address': '', Company: company, Position: position, 'Connected On': connDate(c.text), Headline: hl }
+        // A fresh read of a known card keeps the old value of any field the fresh read left empty.
+        const was = oldBy.get(v)
+        if (was) for (const k of CONN_COLS) if (!row[k] && was[k]) row[k] = was[k] as string
+        got.set(v, row)
         fresh++
         if (!known.has(v)) { fresher++; newN++ }
         if (newN >= max) break
       }
       if (newN >= max) break
       idle = fresh ? 0 : idle + 1
-      if (idle >= 2) { endReached = true; break }
+      const h = await page.locator('main').first().evaluate((el) => el.scrollHeight)
+      if (idle === 1) idleH = h
+      if (!idle) idleH = -1
+      // With a page total two empty rounds end the read. Without one, the end needs 4 slow empty rounds with no growth of <main>;
+      // a stall that is not the end only ends this read.
+      if (pageTotal > 0 ? idle >= 2 : idle >= 4) { strictEnd = pageTotal === 0 && h <= idleH; break }
       await page.locator('main').first().evaluate((el) => { el.scrollTop = el.scrollHeight })
-      // A round with nothing new to the list is a known-only round and goes fast.
-      await sleep(fresher ? between(2000, 4000) : between(500, 1000))
+      // Only a round that loaded cards, all already known, goes fast. A round that showed no new link keeps the slow pace.
+      await sleep(fresh && !fresher ? between(500, 1000) : between(2000, 4000))
       // The one click this command may make: a button that loads more of the list.
       const more = page.locator('button:visible').filter({ hasText: CONN_MORE }).first()
       if (await more.count().catch(() => 0)) { await more.click().catch(() => {}); await sleep(between(2000, 4000)) }
@@ -1018,7 +1029,7 @@ async function connections(max: number, outPath: string, R: string): Promise<num
     renameSync(tmp, outPath)
     const withCo = [...got.values()].filter((r) => r['Company']).length
     const withHl = [...got.values()].filter((r) => r['Headline']).length
-    const complete = (pageTotal > 0 && rows.size >= pageTotal) || endReached
+    const complete = pageTotal > 0 ? rows.size >= pageTotal : strictEnd
     line = `LM-RESULT connections ${got.size} read, ${newN} new, ${rows.size} in file${pageTotal > 0 ? ` of ${pageTotal} on the page` : ''}, ${withCo} with a company, ${withHl} with a headline${complete ? ', complete' : ''}${timedOut ? ', stopped at the time limit' : ''}`
   } catch (e) {
     const s = e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message))
