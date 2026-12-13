@@ -1,4 +1,4 @@
-// Selection over the LinkedIn Connections.csv export, for the connections lane of /outreach.
+// Selection over the connections list (Connections.csv, read from LinkedIn's Connections page), for the connections lane of /outreach.
 // It imports nothing from outreach.ts at run time: the caller passes the inputs and a rank callback.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -10,7 +10,7 @@ import { sessionStamp } from '../lib/sessionName.ts'
 import { normaliseCompany } from './dedupe.ts'
 import type { LaneInputs, ProspectInputs } from './outreach.ts'
 
-export type Conn = { first: string; last: string; vanity: string; company: string; position: string; connected: string }
+export type Conn = { first: string; last: string; vanity: string; company: string; position: string; connected: string; headline: string }
 export type Pick = {
   group: 'accepted' | 'referral' | 'recruiter'; vanity: string; name: string; company: string; position: string; connected: string
   about_role?: string; about_post?: string; role_title?: string; match?: number; location?: string
@@ -26,7 +26,8 @@ export const ALREADY_NOTE = 'already a connection'
 // record() writes the note as `<date> skipped: <note>`, after any older notes and a ` | `.
 const ALREADY_RE = new RegExp(`(?:^|\\| )\\d{4}-\\d{2}-\\d{2} skipped: ${ALREADY_NOTE}$`, 'u')
 
-// LinkedIn's export lives at my-profile/linkedin/Connections.csv. JOBHUNT_CONNECTIONS_EXPORT overrides the path.
+// The connections list lives at my-profile/linkedin/Connections.csv, written by `li-msg.ts connections` from the Connections page
+// (a LinkedIn export in the same columns still reads). JOBHUNT_CONNECTIONS_EXPORT overrides the path.
 export function exportPath(): string {
   const o = (process.env['JOBHUNT_CONNECTIONS_EXPORT'] ?? '').trim()
   return o || join(C.profileDir(), 'linkedin', 'Connections.csv')
@@ -55,6 +56,7 @@ export function readExport(path: string): Conn[] {
     out.push({
       first: pyStrip(r['First Name'] ?? ''), last: pyStrip(r['Last Name'] ?? ''), vanity,
       company: pyStrip(r['Company'] ?? ''), position: pyStrip(r['Position'] ?? ''), connected: pyStrip(r['Connected On'] ?? ''),
+      headline: pyStrip(r['Headline'] ?? ''),
     })
   }
   return out
@@ -109,7 +111,15 @@ export function readQueues(sessionsRoot: string): Pick[] {
   return out
 }
 
-const dateKey = (s: string): number => { const t = Date.parse(s); return Number.isNaN(t) ? -Infinity : t }
+// Accepts `DD Mon YYYY` (what li-msg.ts writes and the old export used) and anything Date.parse reads. Empty is the oldest.
+const MON = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec']
+export const dateKey = (s: string): number => {
+  const m = /^(\d{1,2}) ([A-Za-z]{3})[a-z]* (\d{4})$/u.exec(pyStrip(s))
+  const i = m ? MON.indexOf(m[2].toLowerCase()) : -1
+  if (m && i >= 0) return Date.UTC(Number(m[3]), i, Number(m[1]))
+  const t = Date.parse(s)
+  return Number.isNaN(t) ? -Infinity : t
+}
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
 const normName = (s: string): string => pyStrip(s).toLowerCase().replace(/\s+/gu, ' ')
 const nameOf = (c: Conn): string => `${c.first} ${c.last}`.trim()
@@ -165,18 +175,27 @@ export function selectConnections(
     const old = best.get(key)
     if (!old || cur.match > old.match || (cur.match === old.match && cur.rank < old.rank)) best.set(key, cur)
   }
+  // A company comes from the Company column, or, when that is empty, from a whole company name found in the headline.
+  const keys = [...best.keys()].sort((a, b) => b.length - a.length)
+  const companyOf = (c: Conn): { key: string; name: string } => {
+    const k = normaliseCompany(c.company)
+    if (k) return { key: k, name: c.company }
+    const h = ` ${normaliseCompany(c.headline)} `
+    const hit = c.headline ? keys.find((key) => h.includes(` ${key} `)) : undefined
+    return hit ? { key: hit, name: pyStrip(best.get(hit)!.row['company'] ?? '') } : { key: '', name: '' }
+  }
   const referrals = conns
-    .map((c) => ({ c, b: best.get(normaliseCompany(c.company)) }))
-    .filter((x): x is { c: Conn; b: { row: CsvRow; match: number; rank: number } } => !!x.b && !!normaliseCompany(x.c.company))
+    .map((c) => { const co = companyOf(c); return { c, co, b: co.key ? best.get(co.key) : undefined } })
+    .filter((x): x is { c: Conn; co: { key: string; name: string }; b: { row: CsvRow; match: number; rank: number } } => !!x.b)
     .sort((a, b) => b.b.match - a.b.match || a.b.rank - b.b.rank || dateKey(b.c.connected) - dateKey(a.c.connected))
-  for (const { c, b } of referrals) {
-    add({ group: 'referral', vanity: c.vanity, name: nameOf(c), company: c.company, position: c.position, connected: c.connected,
+  for (const { c, co, b } of referrals) {
+    add({ group: 'referral', vanity: c.vanity, name: nameOf(c), company: co.name, position: c.position, connected: c.connected,
           about_role: b.row['id'], role_title: b.row['role'], match: b.match, location: b.row['location'] })
   }
 
   // Group 3: recruiters, newest connection first.
   const terms = p.recruiter_terms.map((t) => new RegExp(`(?<![\\p{L}\\p{N}])${esc(t)}(?![\\p{L}\\p{N}])`, 'iu'))
-  const recruiters = conns.filter((c) => terms.some((re) => re.test(c.position))).sort((a, b) => dateKey(b.connected) - dateKey(a.connected))
+  const recruiters = conns.filter((c) => terms.some((re) => re.test(c.position || c.headline))).sort((a, b) => dateKey(b.connected) - dateKey(a.connected))
   for (const c of recruiters) add({ group: 'recruiter', vanity: c.vanity, name: nameOf(c), company: c.company, position: c.position, connected: c.connected })
 
   // Caps.

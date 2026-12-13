@@ -27,8 +27,7 @@ Both are new parameters of the `/outreach` skill. `stated` 2026-12-10
   first LinkedIn limit notice or error. `stated` 2026-12-10
 - Every `/outreach` run starts by checking which sent connection requests were accepted, and records
   them. That covers runs with or without the new flags.
-- `/outreach --connections` runs a new `connections` lane. It reads LinkedIn's data export
-  `Connections.csv`, plus the people who accepted, and drafts at most 50 messages a week for `/retro`.
+- `/outreach --connections` runs a new `connections` lane. It reads `Connections.csv`, a list read from the Connections page (see the note under the connections lane), plus the people who accepted, and drafts at most 50 messages a week for `/retro`.
   `stated` 2026-12-10
 - `/retro` lists those drafts, the candidate says send for each one, and they go out through the
   existing reply loop.
@@ -165,6 +164,12 @@ starts with a few `Notes:` lines before the header. The parser skips lines until
 `First Name,Last Name,URL,Email Address,Company,Position,Connected On`. The vanity is the URL's
 `/in/<vanity>` part. If the file is missing, the lane logs `connections: no export` with the
 download steps and stops. If the file is more than 30 days old, it logs a `WARN:` line and goes on.
+
+**Change, 2026-12-13.** From December 2026 LinkedIn's export carries no company or job title for connections, and
+connections come only in the large archive. The candidate approved reading the Connections page instead
+(`stated` 2026-12-13). `li-msg.ts connections` reads it read-only and writes `Connections.csv` with the same columns plus
+`Headline`, taking Position and Company from the headline. O1d step 0 refreshes it when it is older than
+`[prospect] connections_refresh_days`. The paragraph above describes the earlier export input. `ours` 2026-12-13
 
 **Selection.** A new `outreach connections` command ranks candidates and prints the top
 `[prospect] connections_per_run` (10). `ours`

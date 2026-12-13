@@ -303,6 +303,7 @@ export interface ProspectInputs {
   security_cooldown_hours: number; max_sends_per_run: number
   location_order: string[]; recruiter_terms: string[]
   connect_only_per_run: number; connections_per_run: number; connections_per_week: number; connections_per_retro: number
+  connections_refresh_days: number; connections_read_max: number   // optional in the file: 7 and 1000 when missing
 }
 
 const TAG_LISTS = ['hiring_tags', 'role_tags', 'place_tags', 'ignored_tags'] as const
@@ -333,7 +334,13 @@ export function prospectInputs(): ProspectInputs {
     const v = need(k)
     if (!(Array.isArray(v) && v.every((x) => typeof x === 'string' && x.trim() !== ''))) inputsFail(`key prospect.${k} must be a list of non-empty strings`)
   }
-  return t as unknown as ProspectInputs
+  const opt = (k: 'connections_refresh_days' | 'connections_read_max', dflt: number): number => {
+    const v = t[k]
+    if (v === undefined) return dflt
+    if (!(typeof v === 'number' && Number.isInteger(v) && v >= 1)) inputsFail(`key prospect.${k} must be an integer of 1 or more`)
+    return v as number
+  }
+  return { ...(t as unknown as ProspectInputs), connections_refresh_days: opt('connections_refresh_days', 7), connections_read_max: opt('connections_read_max', 1000) }
 }
 
 export interface LaneInputs { live_lanes: string[]; roles_match_min: number; roles_per_run: number; people_searches_per_run: number }
@@ -1232,7 +1239,7 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
   close: { usage: 'usage: engine.ts --session S outreach close [-h]\n', opts: [], text: 'Count the run in contacted.csv and set phase closed.' },
   lanes: { usage: 'usage: engine.ts outreach lanes [-h]\n', opts: [], text: 'Print the live /outreach lanes from prospect.live_lanes, one per line, in the order a bare /outreach works them. Exit 2 naming the first missing or mistyped key.' },
   roles: { usage: 'usage: engine.ts outreach roles [-h]\n', opts: [], text: 'List the applied or held roles at or above prospect.roles_match_min that no contacted row has worked. Remote and contract roles come first, then by match, then newest. Prints at most prospect.roles_per_run. Reads only.' },
-  connections: { usage: 'usage: engine.ts outreach connections [-h]\n', opts: [], text: 'List the existing LinkedIn connections the connections lane should draft to, from my-profile/linkedin/Connections.csv: accepted people first, then people at a company with an applied or held role, then recruiters. Capped by prospect.connections_per_run and prospect.connections_per_week. Exit 2 when the export is missing. Reads only.' },
+  connections: { usage: 'usage: engine.ts outreach connections [-h]\n', opts: [], text: 'List the existing LinkedIn connections the connections lane should draft to, from my-profile/linkedin/Connections.csv, which li-msg.ts connections writes from the Connections page: accepted people first, then people at a company with an applied or held role, then recruiters. Capped by prospect.connections_per_run and prospect.connections_per_week. Exit 2 when the list is missing. Warns when it is older than prospect.connections_refresh_days. Reads only.' },
 }
 
 const MAIN_USAGE = `usage: engine.ts outreach [-h] {${Object.keys(SUBS).join(',')}} ...\n`
@@ -1365,7 +1372,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   if (cmd === 'connections') {
     const path = exportPath()
     if (!existsSync(path)) {
-      out(`STOP: no export at ${display(path)}. Download it from LinkedIn Settings, Data privacy, Get a copy of your data, Connections, and save it there.\n`)
+      out(`STOP: no connections list at ${display(path)}. Run node process/tools/li-msg.ts connections to read it from the Connections page.\n`)
       return 2
     }
     const p = prospectInputs()
@@ -1377,8 +1384,8 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     const m = statSync(path).mtime
     const age = Math.floor((Date.now() - m.getTime()) / 86_400_000)
     const day = `${m.getFullYear()}-${String(m.getMonth() + 1).padStart(2, '0')}-${String(m.getDate()).padStart(2, '0')}`
-    out(`connections: ${r.picks.length} listed, week ${used}/${p.connections_per_week}, export ${day} (${age} days)${r.reason ? `, ${r.reason}` : ''}\n`)
-    if (age > 30) out(`WARN: export is ${age} days old\n`)
+    out(`connections: ${r.picks.length} listed, week ${used}/${p.connections_per_week}, list ${day} (${age} days)${r.reason ? `, ${r.reason}` : ''}\n`)
+    if (age > p.connections_refresh_days) out(`WARN: the connections list is ${age} days old; li-msg.ts connections refreshes it\n`)
     r.picks.forEach((x, i) => {
       out(`${i + 1}. group ${x.group}  vanity ${x.vanity}  name ${x.name || '-'}  company ${x.company || '-'}  position ${x.position || '-'}  connected ${x.connected || '-'}\n`)
       if (x.about_role) out(`   role ${x.about_role}${x.role_title ? ` ${x.role_title}` : ''}${x.match !== undefined ? ` match ${x.match}` : ''}${x.location ? ` location ${x.location}` : ''}\n`)

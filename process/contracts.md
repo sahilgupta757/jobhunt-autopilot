@@ -298,7 +298,7 @@ roles due <n>, listing <k> (prospect.roles_match_min <m>, prospect.roles_per_run
 id <id>  match <match>  status <applied|held|skipped>  first <marks joined by commas, or ->  company <company>  role <role>  link <link>  contact <contact, or ->
 ```
 
-The `[prospect]` table also holds six keys for the connect-only and connections work. `location_order` is a list of places, best first, where an entry may hold alternatives split by `|` that share one rank. `recruiter_terms` is a list of headline words that mark a recruiter. `connect_only_per_run`, `connections_per_run`, `connections_per_week` and `connections_per_retro` are integers of 1 or more. A missing or mistyped key exits 2 from `prospectInputs`. `ours` 2026-12-11
+The `[prospect]` table also holds six keys for the connect-only and connections work. `location_order` is a list of places, best first, where an entry may hold alternatives split by `|` that share one rank. `recruiter_terms` is a list of headline words that mark a recruiter. `connect_only_per_run`, `connections_per_run`, `connections_per_week` and `connections_per_retro` are integers of 1 or more. A missing or mistyped key exits 2 from `prospectInputs`. `ours` 2026-12-11 Two more keys, `connections_refresh_days` and `connections_read_max`, are integers of 1 or more and may be missing: the code then uses its own default. The first is the age in days after which `outreach connections` warns and O1d reads the Connections page again, and the second is the default of `li-msg.ts connections --max`. `ours` 2026-12-13
 
 ### roles/<id>.md
 

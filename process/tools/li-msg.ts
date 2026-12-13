@@ -4,10 +4,13 @@
 // Other first messages, InMails and email items are not its job: it answers route fallback for them.
 // Every selector the runner does not name is a guess. Each is marked GUESS, so a first live run that fails points at it.
 import { cpus, tmpdir } from 'node:os'
-import { existsSync, mkdirSync, readFileSync, readlinkSync, writeFileSync } from 'node:fs'
-import { basename, join, resolve } from 'node:path'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readlinkSync, renameSync, writeFileSync } from 'node:fs'
+import { basename, dirname, join, resolve } from 'node:path'
 import { chromium, type Locator, type Page } from 'playwright-core'
 import * as C from '../constants.ts'
+import { readDicts, writeDicts } from '../lib/csv.ts'
+import { decodeStrict } from '../lib/py.ts'
+import { exportPath } from './connections.ts'
 import { engine, linkedinClear } from './ea-apply.ts'
 
 const PROFILE = join(C.REPO, '.playwright/linkedin')
@@ -878,13 +881,136 @@ async function accepted(R: string): Promise<number> {
   return code
 }
 
+// The connections read: the same Connections page, read for the connections lane. It writes the profile's Connections.csv in the
+// export's columns plus Headline, so the lane has a company and a position without LinkedIn's export. It clicks nothing but a
+// "Show more results" or "Load more" button, which only loads more of the list, and it opens no profile. artefact 2026-12-13
+const CONN_COLS = ['First Name', 'Last Name', 'URL', 'Email Address', 'Company', 'Position', 'Connected On', 'Headline'] as const
+const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
+const CONN_MORE = /^(show more results|load more|show more)$/iu
+const CONN_OVERALL_MS = 300_000
+// "<role> at <company>" or "<role> @ <company>", the LAST at/@ before any " | ", " · ", " - " or ", ". Only the first segment is read.
+export function parseHeadline(h: string): { position: string; company: string } {
+  const head = h.trim()
+  const cut = head.search(/ \| | · | - |, /u)
+  const seg = (cut < 0 ? head : head.slice(0, cut)).trim()
+  let at = -1, len = 0
+  for (const m of seg.matchAll(/ (?:at|@) /giu)) { at = m.index!; len = m[0].length }
+  if (at < 0) return { position: seg, company: '' }
+  return { position: seg.slice(0, at).trim(), company: seg.slice(at + len).trim() }
+}
+const connDate = (text: string): string => {
+  const m = CONNECTED_RE.exec(text)
+  const i = m ? MONTHS.indexOf(m[1].toLowerCase()) : -1
+  return m && i >= 0 ? `${m[2].padStart(2, '0')} ${MON3[i]} ${m[3]}` : ''
+}
+
+async function connections(max: number, outPath: string, R: string): Promise<number> {
+  const out = (s: string) => console.log(s)
+  if (!linkedinClear()) { out('LM-RESULT fallback security cooldown is running'); return 4 }
+  if (profileBusy()) { out('LM-RESULT fallback profile in use'); return 3 }
+  let ctx: Awaited<ReturnType<typeof launch>>
+  try { ctx = await launch(true) } catch (e) { out(`LM-RESULT fallback ${profileBusy() ? 'profile in use' : 'launch failed: ' + first((e as Error).message)}`); return 3 }
+  let closing = false
+  const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), sleep(15_000)]) }
+  const overall = setTimeout(async () => { await Promise.race([close(), sleep(20_000)]); out('LM-RESULT fallback timeout'); process.exit(3) }, CONN_OVERALL_MS)
+  let code = 0, line = ''
+  try {
+    const page = ctx.pages()[0] ?? (await ctx.newPage())
+    await page.goto(`${BASE}/mynetwork/invite-connect/connections/`, { waitUntil: 'domcontentloaded' })
+    await checkWall(page)
+    await page.locator('a[href*="/in/"]').first().waitFor({ timeout: 25_000 }).catch(() => {})
+    const got = new Map<string, Record<string, string>>()
+    let idle = 0
+    for (let round = 0; round < 400; round++) {
+      await checkWall(page)
+      const read = await page.evaluate(() => {
+        const res: { href: string; name: string; headline: string; text: string }[] = [], done = new Set<string>()
+        for (const a of Array.from(document.querySelectorAll('a[href*="/in/"]'))) {
+          const href = (a as HTMLAnchorElement).getAttribute('href') ?? ''
+          let el: Element | null = a
+          for (let i = 0; i < 8 && el && !/Connected on/.test(el.textContent ?? ''); i++) el = el.parentElement
+          if (!el || done.has(href)) continue
+          done.add(href)
+          const lines = ((el as HTMLElement).innerText ?? el.textContent ?? '').split('\n').map((x) => x.trim()).filter(Boolean)
+          const occ = el.querySelector('[class*="occupation"]')
+          const nameEl = el.querySelector('[class*="connection-card__name"], [class*="entity-lockup__title"]')
+          const linkLine = (a as HTMLElement).innerText?.split('\n').map((x) => x.trim()).filter(Boolean)[0] ?? ''
+          const name = (nameEl as HTMLElement | null)?.innerText?.trim().split('\n')[0] || linkLine || ''
+          let headline = (occ as HTMLElement | null)?.innerText?.trim() ?? ''
+          if (!headline) {
+            const i = lines.findIndex((l) => l === name)
+            const next = i >= 0 ? lines[i + 1] : undefined
+            headline = next && !/^Connected on/.test(next) && !/^(Message|Remove)/i.test(next) ? next : ''
+          }
+          res.push({ href, name, headline, text: el.textContent ?? '' })
+        }
+        return res
+      })
+      let fresh = 0
+      for (const c of read) {
+        const v = vanityOf(c.href)
+        if (!v || got.has(v)) continue
+        const nm = c.name.replace(/\s+/gu, ' ').trim()
+        const sp = nm.indexOf(' ')
+        const hl = c.headline.replace(/\s+/gu, ' ').trim()
+        const { position, company } = parseHeadline(hl)
+        got.set(v, { 'First Name': sp < 0 ? nm : nm.slice(0, sp), 'Last Name': sp < 0 ? '' : nm.slice(sp + 1), URL: `https://www.linkedin.com/in/${v}`,
+                     'Email Address': '', Company: company, Position: position, 'Connected On': connDate(c.text), Headline: hl })
+        fresh++
+        if (got.size >= max) break
+      }
+      if (got.size >= max) break
+      idle = fresh ? 0 : idle + 1
+      if (idle >= 2) break
+      await page.locator('main').first().evaluate((el) => { el.scrollTop = el.scrollHeight })
+      await sleep(between(2000, 4000))
+      // The one click this command may make: a button that loads more of the list.
+      const more = page.locator('button:visible').filter({ hasText: CONN_MORE }).first()
+      if (await more.count().catch(() => 0)) { await more.click().catch(() => {}); await sleep(between(2000, 4000)) }
+    }
+    if (!got.size) throw new Stop('no cards read from the connections page')
+    // Merge: earlier rows this read did not reach stay, so the newest read wins on a shared vanity. A LinkedIn export is replaced.
+    const rows = new Map<string, Record<string, string>>(got)
+    if (existsSync(outPath)) {
+      let text = decodeStrict(readFileSync(outPath))
+      if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
+      const at = text.split(/\r?\n/u).findIndex((l) => l.startsWith('First Name,Last Name,URL'))
+      const old = at < 0 ? { cols: [] as string[], rows: [] } : readDicts(text.split(/\r?\n/u).slice(at).join('\n'))
+      if (old.cols.includes('Headline')) {
+        for (const r of old.rows) { const v = vanityOf(r['URL'] ?? ''); if (v && !rows.has(v)) rows.set(v, Object.fromEntries(CONN_COLS.map((k) => [k, r[k] ?? '']))) }
+      } else if (!existsSync(outPath + '.export.bak')) copyFileSync(outPath, outPath + '.export.bak')
+    }
+    mkdirSync(dirname(outPath), { recursive: true })
+    const tmp = `${outPath}.tmp-${process.pid}`
+    writeFileSync(tmp, writeDicts(CONN_COLS, [...got.values(), ...[...rows].filter(([v]) => !got.has(v)).map(([, r]) => r)]))
+    renameSync(tmp, outPath)
+    const withCo = [...got.values()].filter((r) => r['Company']).length
+    line = `LM-RESULT connections ${got.size} read, ${rows.size} in file, ${withCo} with a company`
+  } catch (e) {
+    const s = e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message))
+    if (s.kind === 'security') {
+      const r = engine(...(R ? ['--session', R] : []), 'outreach', 'stop', '--reason', s.message); if (r.code !== 0) console.error('outreach stop failed: ' + first(r.out))
+      line = 'LM-RESULT security ' + s.message; code = 4
+    } else { line = `LM-RESULT fallback ${s.message}`; code = s.kind === 'signedout' ? 5 : 3 }
+  } finally { clearTimeout(overall); await close() }
+  out(line)
+  return code
+}
+
 async function main(argv: string[]): Promise<number> {
   const [cmd, arg] = argv
   const val = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] ?? '' : '')
   if (cmd === 'send' && arg && !arg.startsWith('--')) return send(arg, val('--run'), argv.includes('--press'))
   if (cmd === 'inbox') return inbox(val('--run'))
   if (cmd === 'accepted') return accepted(val('--run'))
-  console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder> | accepted --run <run folder>\n' +
+  if (cmd === 'connections') {
+    const t = (C.load() as Record<string, unknown>)['prospect'] as Record<string, unknown> | undefined
+    const dflt = typeof t?.['connections_read_max'] === 'number' && (t['connections_read_max'] as number) >= 1 ? (t['connections_read_max'] as number) : 1000
+    const m = argv.includes('--max') ? Number(val('--max')) : dflt
+    if (!Number.isInteger(m) || m < 1) { console.error('usage: li-msg.ts connections [--max N] [--out PATH]'); return 2 }
+    return connections(m, val('--out') || exportPath(), val('--run'))
+  }
+  console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder> | accepted --run <run folder> | connections [--max N] [--out PATH] [--run <run folder>, so a security stop is logged there]\n' +
     'exit 0 any LM-RESULT or LM-INBOX line, 2 usage, 3 timeout, 4 security stop, 5 signed out (run node process/tools/ea-apply.ts login), ' +
     '6 LM-RESULT limit: LinkedIn showed its invitation limit, so send no more invitations this run')
   return 2

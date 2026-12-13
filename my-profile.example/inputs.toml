@@ -199,6 +199,10 @@ connections_per_run = 10
 connections_per_week = 50
 # Connections-lane messages one /retro sitting may send.
 connections_per_retro = 10
+# Days before the connections list counts as old and /outreach --connections reads the Connections page again. ours 2026-12-13
+connections_refresh_days = 7
+# The most connections one read of the Connections page takes. It is the default of li-msg.ts connections --max. ours 2026-12-13
+connections_read_max = 1000
 
 [phone]
 # The GitHub account that phone:publish may publish to. A different gh login is refused.

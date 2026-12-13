@@ -1672,7 +1672,7 @@ connection request sent by an earlier run may have been accepted since. The mech
    `connections:` line.
 3. Exit 0: go on. Exit 4: a security wall, or the cooldown. The script has run `outreach stop`, so file
    no second finding. Do no more LinkedIn page work in this run: skip O1a, O1b and the withdraw pass, and
-   skip to O1d, then O1c step 5. O1d reads a file and loads no LinkedIn page, so it still runs. Exit 5: signed out.
+   skip to O1d, then O1c step 5. O1d drafts from a file and loads no LinkedIn page, so it still runs, unless its step 0 stops it or the cooldown is running. Exit 5: signed out.
    Log the line, skip O1a and O1b the same way and file a finding as `### When a step stops` says. Exit 3 or
    any other non-zero exit: log the line and carry on, because the withdraw pass still reads each profile
    badge before it withdraws anyone.
@@ -1932,10 +1932,18 @@ O1c. It sends nothing, and the run never sends what this step drafts, because a 
 connection goes out only in a `/retro` sitting, after the candidate has seen its final text and said
 send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
 
+0. Run by the parent, before the post-reader. If `my-profile/linkedin/Connections.csv` is missing or older than
+   `prospect.connections_refresh_days`, and `outreach cooldown` prints clear, run
+   `node process/tools/li-msg.ts connections --run my-sessions/<run>` in the foreground. It reads the Connections
+   page as `### Reading the connections list` in `process/runners/linkedin.md` says, and writes the list with each
+   person's company, position and headline. Exit 0: log its `LM-RESULT` line with `outreach log` and go on.
+   Exit 4: handle it as `### When a step stops` says, and skip O1d. Exit 5: log it and skip O1d. Exit 3: log
+   it, then carry on with whatever file exists, and skip O1d if none does. A dry run (R15) runs this step as
+   normal: it only reads, and it writes the profile's list, not the ledger. `ours` 2026-12-13
 1. Run `node process/engine.ts --session my-sessions/<run> outreach connections 2>&1`. On exit 2 log its
-   own line with `outreach log`, which says what is wrong (a missing export, with its path and how to download it, or a missing `[prospect]` key), log `connections:
+   own line with `outreach log`, which says what is wrong (a missing list, with its path and the command that reads it, or a missing `[prospect]` key), log `connections:
    stopped` and end the lane. On a `WARN:` line log it and go on. If it prints no pick, log
-   `connections: 0 picks` and end the lane. The lane loads no LinkedIn page, so a LinkedIn cooldown does not stop it.
+   `connections: 0 picks` and end the lane. The draft step loads no LinkedIn page, so a LinkedIn cooldown does not stop it, though it does stop step 0.
 2. Dispatch one `post-reader` on Sonnet and wait for it:
 
    ```text
@@ -2107,7 +2115,7 @@ live inside the run folder and the name takes no `-dry` suffix. The scratch fold
    `dry`. A first message or an InMail comes back `fallback`, and the messenger handles it as rule 6
    says. A bare item never goes to the messenger. `outreach connections` run in the copy reads the copy's
    run folders only, so its week count and queue can differ from a live pick list. `li-msg.ts accepted` runs as normal with
-   `JOBHUNT_SESSIONS_ROOT=D`. It reads the Connections page and writes only the copy. O1d runs as
+   `JOBHUNT_SESSIONS_ROOT=D`. It reads the Connections page and writes only the copy. O1d step 0, `li-msg.ts connections`, runs as normal too: it reads the page and writes the profile's list, not the ledger. O1d runs as
    normal against the copy and sends nothing, as it does live. `ours` 2026-12-11
 8. A browser action with no dry mode is skipped and logged as `skipped in dry run`. That covers
    withdrawing stale invitations, and any click that sends, submits, accepts or withdraws.
