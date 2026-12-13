@@ -11,6 +11,7 @@ import * as C from '../constants.ts'
 import { readDicts, writeDicts } from '../lib/csv.ts'
 import { decodeStrict } from '../lib/py.ts'
 import { exportPath } from './connections.ts'
+import { normaliseCompany } from './dedupe.ts'
 import { engine, linkedinClear } from './ea-apply.ts'
 
 const PROFILE = join(C.REPO, '.playwright/linkedin')
@@ -590,6 +591,22 @@ async function sendFirst(page: Page, it: Sent, text: string, pressIt: boolean, r
   if (await card.locator(PENDING_SEL).count().catch(() => 0)) throw new Stop('refused: not a 1st-degree connection: the profile shows Pending')
   const conn = await connectFor(card, CONNECT_SEL, it.name)
   if (conn.el || conn.hidden) throw new Stop('refused: not a 1st-degree connection: the profile shows Connect')
+  // The draft names a company: the person must work there now, read from the profile's Experience entries marked Present.
+  // A draft that names none needs no check. Read before Message is found, because the read scrolls the page.
+  if (it.company.trim()) {
+    const cur = await readCurrent(page, it.vanity, it.company)
+    res.notes.push(`current: ${cur.state}${cur.present.length ? ` (${cur.present.join(' | ')})` : ''} via ${cur.how}`)
+    if (cur.state === 'moved') throw new Stop(`refused: current company mismatch: the draft names ${it.company}, the profile's Present entries show ${cur.present.join(' | ').slice(0, 120)}`)
+    if (cur.state === 'none') throw new Stop(`refused: current company mismatch: the draft names ${it.company}, the profile has no Present entry`)
+    if (cur.state === 'unread') { await missSample(page, res.miss_sample, 'current company not read'); throw new Stop(`current company not read (${cur.how})`) }
+    if (cur.navigated) {
+      await page.goto(`${BASE}/in/${encodeURIComponent(it.vanity)}/`, { waitUntil: 'domcontentloaded' })
+      await checkWall(page)
+      await page.locator(`main ${MORE_SEL}:visible, main ${MESSAGE_SEL}:visible, main ${CONNECT_SEL}:visible`).first().waitFor({ timeout: 15_000 }).catch(() => {})
+    }
+    await page.evaluate(() => { window.scrollTo(0, 0); document.querySelector('main')?.scrollTo?.(0, 0) }).catch(() => {})
+    await sleep(between(800, 1600))
+  }
   const message = card.locator(MESSAGE_SEL).or(card.getByRole('link', { name: 'Message', exact: true })).filter({ visible: true }).first()
   if (!(await message.count().catch(() => 0))) { await missSample(page, res.miss_sample, 'no Message link'); throw new Stop('no visible Message link') }
   if (!pressIt) {
@@ -642,6 +659,143 @@ async function sendFirst(page: Page, it: Sent, text: string, pressIt: boolean, r
   if (!id) for (const a of await dialog.locator('a[href*="/messaging/thread/"]').filter({ visible: true }).all()) { id = idOf((await a.getAttribute('href').catch(() => '')) ?? ''); if (id) break }
   if (id) res.thread_id = id
   else res.notes.push('thread id not read')
+}
+
+// ---- the current company ------------------------------------------------------------------------------------------
+// The company a connections draft names comes from the Connections page headline, which is often stale: on 2026-12-13 five of ten
+// drafts named a company the person had left. So the person's current employers are read from the profile's Experience entries whose
+// date range ends in Present, and the draft's company must match one of them. `ours` 2026-12-13
+// An entry is a top-level <li> of the Experience section: its lines up to its first date range. A grouped entry (one company, several
+// positions) starts with the company and its first date range is the newest position. Visually hidden copies repeat lines, so a repeat
+// is dropped. GUESS: the section is the one whose heading reads Experience; the /details/experience/ page is the fallback.
+type Current = { state: 'ok' | 'moved' | 'none' | 'unread'; present: string[]; how: string; navigated: boolean }
+const DATE_RANGE = /\b(?:19|20)\d{2}\b.*?\s[-–]\s.*?(?:\bPresent\b|\b(?:19|20)\d{2}\b)|\bPresent\b/u
+
+async function experienceEntries(page: Page, detail: boolean): Promise<string[][] | null> {
+  return page.evaluate((detail) => {
+    const main = document.querySelector('main')
+    if (!main) return null
+    let root: Element | null = null
+    if (detail) root = main
+    else {
+      const anchor = document.getElementById('experience')
+      root = anchor?.closest('section') ?? null
+      if (!root) for (const sec of main.querySelectorAll('section')) {
+        const h = sec.querySelector('h2, h3, [role=heading]')
+        const t = ((h as HTMLElement | null)?.innerText ?? '').split('\n').map((x) => x.trim()).find(Boolean) ?? ''
+        if (/^experience$/iu.test(t)) { root = sec; break }
+      }
+    }
+    if (!root) return null
+    const lis = [...root.querySelectorAll('li')].filter((li) => { const up = li.parentElement?.closest('li'); return !up || !root!.contains(up) })
+    return lis.map((li) => {
+      const lines: string[] = []
+      for (const l of (li as HTMLElement).innerText.split('\n').map((x) => x.replace(/\s+/gu, ' ').trim()).filter(Boolean)) if (lines[lines.length - 1] !== l) lines.push(l)
+      return lines
+    }).filter((l) => l.length > 0)
+  }, detail).catch(() => null)
+}
+
+// A line names the company when its first part, before any ` · `, normalises to the company or holds it as whole words.
+function namesCompany(line: string, company: string): boolean {
+  const want = normaliseCompany(company), have = normaliseCompany(line.split(' · ')[0] ?? '')
+  if (!want || !have) return false
+  const has = (a: string, b: string) => b.length >= 3 && ` ${a} `.includes(` ${b} `)
+  return have === want || has(have, want) || has(want, have)
+}
+
+function judge(entries: string[][], company: string, how: string, navigated: boolean): Current {
+  const present: string[] = []
+  let current = 0, matched = false
+  for (const e of entries) {
+    const at = e.findIndex((l) => DATE_RANGE.test(l))
+    if (at < 0 || !/\bPresent\b/u.test(e[at])) continue
+    const head = e.slice(0, at)
+    current++
+    present.push(head.slice(0, 2).join(' / ').slice(0, 80))
+    if (head.some((l) => namesCompany(l, company))) matched = true
+  }
+  if (!entries.some((e) => e.some((l) => DATE_RANGE.test(l)))) return { state: 'unread', present, how: how + ': no dated entry', navigated }
+  return { state: matched ? 'ok' : current ? 'moved' : 'none', present, how, navigated }
+}
+
+// Reads on the open profile page first, scrolling to load the section, then on /details/experience/. The top card's
+// "Current company: <name>" button settles a match on its own when the section is not read.
+async function readCurrent(page: Page, vanity: string, company: string): Promise<Current> {
+  const topLabel = async () => ((await page.locator('main button[aria-label^="Current company:" i]').first().getAttribute('aria-label', { timeout: 2000 }).catch(() => '')) ?? '')
+  for (let i = 0; i < 4; i++) {
+    const got = await experienceEntries(page, false)
+    if (got && got.length) { const j = judge(got, company, 'profile Experience', false); if (j.state !== 'unread') return j }
+    await page.evaluate((y) => { window.scrollBy(0, y); const m = document.querySelector('main'); if (m && m.scrollHeight > m.clientHeight) m.scrollBy(0, y) }, 900).catch(() => {})
+    await sleep(between(1200, 2400))
+  }
+  const top = /^current company:\s*(.+?)(?:\.\s*click.*)?$/iu.exec((await topLabel()).trim())?.[1] ?? ''
+  if (top && namesCompany(top, company)) return { state: 'ok', present: [top], how: 'top card', navigated: false }
+  await sleep(between(2000, 4000))
+  await page.goto(`${BASE}/in/${encodeURIComponent(vanity)}/details/experience/`, { waitUntil: 'domcontentloaded' })
+  await checkWall(page)
+  await page.locator('main li').first().waitFor({ timeout: 15_000 }).catch(() => {})
+  await sleep(between(1500, 3000))
+  const got = await experienceEntries(page, true)
+  const j = got && got.length ? judge(got, company, 'details/experience', true) : { state: 'unread' as const, present: [], how: 'details/experience: no entries', navigated: true }
+  // The top card names a company the draft does not: that is a mismatch even when the section could not be read.
+  if (j.state === 'unread' && top) return { state: 'moved', present: [top], how: 'top card', navigated: true }
+  return j
+}
+
+// The check before drafting, for O1d: reads the picks `outreach connections` printed (saved to a file) and visits each pick's profile
+// in the script's headless Chrome, at a human pace. It opens nothing else, clicks nothing and records nothing in contacted.csv. It prints
+// one line per pick, `CURRENT <vanity> ok|moved|none|unread|nocompany <detail>`, writes the same as JSON to the run's
+// .stage/connections-current.json, and ends with `LM-RESULT current <n> read, <ok> ok, <moved> moved, <none> none, <unread> unread`.
+// The post-reader drafts only an `ok` or `nocompany` pick. `ours` 2026-12-13
+async function current(picksPath: string, R: string): Promise<number> {
+  const out = (s: string) => console.log(s)
+  if (!existsSync(picksPath)) { console.error('picks file missing: ' + picksPath); return 2 }
+  const picks: { vanity: string; company: string }[] = []
+  for (const l of readFileSync(picksPath, 'utf8').split('\n')) {
+    const m = /^\d+\.\s+group \S+\s+vanity (\S+)\s+name .*?\s+company (.+?)\s+position /u.exec(l)
+    if (m) picks.push({ vanity: m[1], company: m[2] === '-' ? '' : m[2].trim() })
+  }
+  if (!picks.length) { out('LM-RESULT current 0 read'); return 0 }
+  if (!linkedinClear()) { out('LM-RESULT fallback security cooldown is running'); return 4 }
+  if (profileBusy()) { out('LM-RESULT fallback profile in use'); return 3 }
+  let ctx: Awaited<ReturnType<typeof launch>>
+  try { ctx = await launch(true) } catch (e) { out(`LM-RESULT fallback ${profileBusy() ? 'profile in use' : 'launch failed: ' + first((e as Error).message)}`); return 3 }
+  let closing = false
+  const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), sleep(15_000)]) }
+  const results: Record<string, { company: string; state: string; present: string[]; how: string }> = {}
+  const save = () => {
+    try { const d = join(resolve(C.REPO, R), C.STAGE_DIR); mkdirSync(d, { recursive: true }); writeFileSync(join(d, 'connections-current.json'), JSON.stringify(results, null, 1) + '\n') }
+    catch (e) { console.error('connections-current.json not written: ' + (e as Error).message) }
+  }
+  const overall = setTimeout(async () => { save(); await Promise.race([close(), sleep(20_000)]); out('LM-RESULT fallback timeout'); process.exit(3) }, OVERALL_MS)
+  let code = 0, line = ''
+  try {
+    const page = ctx.pages()[0] ?? (await ctx.newPage())
+    let visited = 0
+    for (const p of picks) {
+      if (!p.company) { results[p.vanity] = { company: '', state: 'nocompany', present: [], how: 'no company named' }; out(`CURRENT ${p.vanity} nocompany`); continue }
+      if (visited++) await sleep(between(4000, 9000))
+      await page.goto(`${BASE}/in/${encodeURIComponent(p.vanity)}/`, { waitUntil: 'domcontentloaded' })
+      await checkWall(page)
+      await page.waitForFunction(() => / \| LinkedIn\s*$/u.test(document.title), undefined, { timeout: 25_000 }).catch(() => {})
+      await sleep(between(1500, 3000))
+      let r: Current
+      try { r = await readCurrent(page, p.vanity, p.company) } catch (e) { if (e instanceof Stop && e.kind !== 'fallback') throw e; r = { state: 'unread', present: [], how: 'ERROR: ' + first((e as Error).message), navigated: false } }
+      results[p.vanity] = { company: p.company, state: r.state, present: r.present, how: r.how }
+      out(`CURRENT ${p.vanity} ${r.state} names ${p.company}${r.present.length ? `; Present: ${r.present.join(' | ')}` : ''}; via ${r.how}`)
+    }
+    const n = (s: string) => Object.values(results).filter((x) => x.state === s).length
+    line = `LM-RESULT current ${visited} read, ${n('ok')} ok, ${n('moved')} moved, ${n('none')} none, ${n('unread')} unread`
+  } catch (e) {
+    const s = e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message))
+    if (s.kind === 'security') {
+      const r = engine('--session', R, 'outreach', 'stop', '--reason', s.message); if (r.code !== 0) console.error('outreach stop failed: ' + first(r.out))
+      line = 'LM-RESULT security ' + s.message; code = 4
+    } else { line = `LM-RESULT fallback ${s.message}`; code = s.kind === 'signedout' ? 5 : 3 }
+  } finally { clearTimeout(overall); save(); await close() }
+  out(line)
+  return code
 }
 
 // ---- the inbox -----------------------------------------------------------------------------------------------------
@@ -1055,7 +1209,11 @@ async function main(argv: string[]): Promise<number> {
     if (!Number.isInteger(m) || m < 1 || !val('--run')) { console.error('usage: li-msg.ts connections --run <run folder> [--max N] [--out PATH]'); return 2 }
     return connections(m, val('--out') || exportPath(), val('--run'))
   }
-  console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder> | accepted --run <run folder> | connections --run <run folder> [--max N] [--out PATH]\n' +
+  if (cmd === 'current') {
+    if (!val('--run') || !val('--picks')) { console.error('usage: li-msg.ts current --run <run folder> --picks <file holding the outreach connections output>'); return 2 }
+    return current(resolve(C.REPO, val('--picks')), val('--run'))
+  }
+  console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder> | accepted --run <run folder> | connections --run <run folder> [--max N] [--out PATH] | current --run <run folder> --picks <file>\n' +
     'exit 0 any LM-RESULT or LM-INBOX line, 2 usage, 3 timeout, 4 security stop, 5 signed out (run node process/tools/ea-apply.ts login), ' +
     '6 LM-RESULT limit: LinkedIn showed its invitation limit, so send no more invitations this run')
   return 2

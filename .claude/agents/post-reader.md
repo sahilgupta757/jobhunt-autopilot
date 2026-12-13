@@ -120,8 +120,14 @@ claim work the portfolio caveats; put no pay figure anywhere; write or name no r
 goes with one application; a hook or classifier denial is an answer, so never repeat the call or reach the
 same end another way, and put its exact text in your report; the draft follows R5's register. `ours` 2026-12-11
 
-1. The brief gives `<R>`, `<P>` and the output of `outreach connections`, which lists the picks with
-   each one's `vanity`, `name`, `company`, `group` and context, `about_role` or `about_post`.
+1. The brief gives `<R>`, `<P>`, the output of `outreach connections`, which lists the picks with
+   each one's `vanity`, `name`, `company`, `group` and context, `about_role` or `about_post`, and the `CURRENT` lines from
+   `li-msg.ts current`, one per pick, which say whether the person still works at the company the pick names.
+1b. Draft only a pick whose `CURRENT` line reads `ok` or `nocompany`. A `referral` or `recruiter` pick that reads `moved` or `none`
+   has left that company: record it `outreach record --vanity "<vanity>" --name "<name>" --company "<company>" --status skipped
+   --lane connections --notes "current company mismatch: <the Present entries>"` and report `skipped: current company mismatch`.
+   An `accepted` pick that reads `moved` or `none`, an `unread` pick and a pick with no `CURRENT` line are skipped with no record,
+   and reported `skipped: current company <state>`. Never name a company in a draft other than the one the pick names. `ours` 2026-12-13
 2. Write one draft per pick to `<R>/.stage/outreach/conn-<vanity>.md`. The front-matter is `lane:
    connections`, `channel: message`, `vanity`, `name`, `company`, `asked`, `group` (`accepted`, `referral`
    or `recruiter`) and `about_role: <id>` or `about_post: <url>`. Never write `role_id` or `post_url`,

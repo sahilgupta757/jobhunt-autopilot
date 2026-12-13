@@ -128,7 +128,9 @@ are recorded `skipped`. Send it by `###
 Sending a first message` only when the run's `## Log` holds the candidate's logged `approval:` line, which approve's own `approved:`
 line is not, and the profile shows `· 1st`, and otherwise report `NOT SENT: <reason>`. Run `outreach check --vanity <vanity>`. Send
 only on exit 0 with `status drafted`, or on exit 2 with `status accepted` and `follow-up pending drafted`. Report any other result
-as `NOT SENT: <the check line>`, and never send it. Record it with `outreach record --vanity "<vanity>" --name "<name>" --company
+as `NOT SENT: <the check line>`, and never send it. When the item names a company, read the profile's Experience entries whose
+dates end in Present before you click Message. Send only when one of them names that company. Otherwise report `NOT SENT: current
+company mismatch: <the Present entries>`, or `NOT SENT: current company not read`, and click nothing. `ours` 2026-12-13 Record it with `outreach record --vanity "<vanity>" --name "<name>" --company
 "<company>" --thread <id> --status sent --lane connections --notes "first message sent"`. `ours` 2026-12-11
 
 ## Dry run

@@ -410,6 +410,9 @@ connection. The candidate has seen its final text and said send, and the run's `
 2. The person must be a connection. The main text shows `· 1st`, the top card shows a visible Message link, and neither copy of the
    top card shows Connect or Pending for the person. Anything else is `fallback`, and nothing has been clicked. A name that differs,
    or a person who is not a 1st-degree connection, gives a reason that starts `refused:`, which ends the item.
+2b. When the item names a company, the person must work there now, as `### Checking the current company` says. A Present entry
+   that names another company, or no Present entry, gives `refused: current company mismatch: ...`, which ends the item. A section
+   it cannot read gives the fallback `current company not read (...)`, and the messenger reads the entry by eye. `ours` 2026-12-13
 3. Without `--press` the script stops here and returns `LM-RESULT dry <n> would message <chars> chars`. It never clicks Message, never
    types and never clicks Send.
 4. With `--press` the script clicks Message, which sends nothing. A `role=dialog` opens over the profile and the path stays
@@ -426,6 +429,24 @@ connection. The candidate has seen its final text and said send, and the run's `
    finds the thread.
 
 The dialog and its controls come from the 2026-12-11 quirk lines. No live send has confirmed steps 4 to 6. `ours` 2026-12-11
+
+### Checking the current company
+
+A connections draft names the company the Connections page headline gave, and that headline is often stale: on 2026-12-13 five of
+ten drafts named a company the person had left. So the company is checked on the profile twice, by `li-msg.ts current` before
+O1d drafts and by `li-msg.ts send` before /retro sends. `ours` 2026-12-13
+
+1. On `https://www.linkedin.com/in/<vanity>/` the script finds the Experience section, the `section` holding `#experience` or the
+   one whose heading reads `Experience`, scrolling up to four times to load it. Each top-level `li` is one entry: its lines up to
+   its first date range. A grouped entry starts with the company, and its first range is the newest position. GUESS: not yet seen live.
+2. An entry is current when that range ends in `Present`. The draft's company matches when a line of a current entry, before
+   any ` · `, normalises to it, or holds it as whole words, by the dedupe company rule. `Amex` and `American Express` do not match,
+   so a short form refuses a real match, which is the safe side.
+3. With the section unread, the top card's `Current company: <name>` button settles a match. Without a match it opens
+   `/in/<vanity>/details/experience/` once and reads `main` the same way, then returns to the profile.
+4. The states: `ok` matches. `moved` has current entries, none of which match. `none` has dated entries and none current.
+   `unread` read no dated entry. `current` prints them, and `send` refuses `moved` and `none` and falls back on `unread`.
+   `current` writes the states to `R/.stage/connections-current.json` too.
 
 ### Sending an InMail
 
