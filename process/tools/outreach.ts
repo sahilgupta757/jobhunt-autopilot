@@ -186,6 +186,10 @@ export function record(who: Who, status: string, date: string, notes: string, ch
     const line = notes ? `${date} ${status}: ${oneLine(notes)}`
       : ANSWERED.has(status) || (hit?.['status'] === 'accepted' && status === 'sent') || (hit && unconfirmed(hit)) ? `${date} ${status}` : ''
     if (hit) {
+      // A connections draft that is recorded drafted again (the UNCONFIRMED mark, or its release) keeps the session whose
+      // folder holds the draft file. Judged on the row as it stood, before this call changes its status, pending or lane,
+      // so a first draft on an accepted row still takes this run's session.
+      const again = status === 'drafted' && (hit['status'] === 'drafted' || hit['pending'] === 'drafted') && laneOf(hit) === 'connections'
       const t = pyStrip(who.thread)
       if (t && hit['thread_id'] && hit['thread_id'] !== t) hit['notes'] = addNote(hit['notes'], `${date} thread was ${hit['thread_id']}`)
       if (t) hit['thread_id'] = t
@@ -207,8 +211,6 @@ export function record(who: Who, status: string, date: string, notes: string, ch
         if (!repeat) hit['last_date'] = date
         hit['pending'] = ''
       }
-      // A connections draft that is recorded drafted again (the UNCONFIRMED mark, or its release) keeps the session whose folder holds the draft file.
-      const again = status === 'drafted' && (hit['status'] === 'drafted' || hit['pending'] === 'drafted') && laneOf(hit) === 'connections'
       if (session && !(keeps && status === 'skipped') && !again) hit['session'] = session
       if (line) hit['notes'] = addNote(hit['notes'], line)
       save(rows)
