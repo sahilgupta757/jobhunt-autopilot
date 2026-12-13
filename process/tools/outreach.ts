@@ -38,6 +38,8 @@
 //     outreach list                       number the drafts for approval            (needs --session)
 //     outreach approve --body-file F      read an approval reply                    (needs --session)
 //     outreach pickup                     copy the connections lane's drafts into a retro run (needs --session, retro only)
+//     outreach queue --vanity V --name N --company C (--about-role ID | --about-post URL)
+//                                         add a 1st-degree person to the run's connections queue (needs --session, outreach only)
 //     outreach log <text>                 one line under ## Log                     (needs --session)
 //     outreach tag --tag T --post P       note an unknown tag on a kept post        (needs --session)
 //     outreach jobs                       ingest the run's .stage/jobs.json as sweep rows, each under its own source (needs --session)
@@ -49,7 +51,7 @@ import * as C from '../constants.ts'
 import { readDicts, writeDicts, type CsvRow } from '../lib/csv.ts'
 import { decodeStrict, isoSeconds, pyStrip, strftime } from '../lib/py.ts'
 import { laneOf } from '../lib/lane.ts'
-import { exportPath, readExport, readQueues, selectConnections, weekUsed } from './connections.ts'
+import { exportPath, QUEUE_JSON, readExport, readQueues, selectConnections, weekUsed, type QueueEntry } from './connections.ts'
 import { Help, UsageError, locked, normaliseCompany, parseSub } from './dedupe.ts'
 import { ingest, IngestError } from './ingest.ts'
 import { Exit, withLock, writeAtomic, type Out } from './io.ts'
@@ -89,6 +91,10 @@ const TAG = /^#[^\s#]+$/u
 
 const oneLine = (s: string): string => pyStrip(s.replace(/\s+/gu, ' '))
 const addNote = (old: string | undefined, line: string): string => (old ? `${old} | ${line}` : line)
+// The newest note on a row without its `<date> <status>: ` prefix. li-msg writes `UNCONFIRMED send <run> item <n>` there when a first
+// message to a connection may have gone out, and any later note on the row replaces it as the newest.
+const newestNote = (notes: string | undefined): string => (notes ?? '').split(' | ').pop()!.replace(/^\d{4}-\d{2}-\d{2} \S+: ?/u, '').replace(/^\d{4}-\d{2}-\d{2} \S+$/u, '')
+const unconfirmed = (r: CsvRow): boolean => newestNote(r['notes']).startsWith('UNCONFIRMED')
 
 export function hasKey(who: Who): boolean {
   return !!(pyStrip(who.thread) || normalisePost(who.post) || normaliseVanity(who.vanity) ||
@@ -176,8 +182,9 @@ export function record(who: Who, status: string, date: string, notes: string, ch
     }
     // A reply to a row that stays as it is: a follow-up to a sent row, or any reply to an accepted one.
     const keeps = !!hit && (hit['status'] === 'sent' ? status !== 'sent' : hit['status'] === 'accepted' && status !== 'accepted')
+    // A row marked UNCONFIRMED takes a plain note even when none is given, so the mark is no longer the newest.
     const line = notes ? `${date} ${status}: ${oneLine(notes)}`
-      : ANSWERED.has(status) || (hit?.['status'] === 'accepted' && status === 'sent') ? `${date} ${status}` : ''
+      : ANSWERED.has(status) || (hit?.['status'] === 'accepted' && status === 'sent') || (hit && unconfirmed(hit)) ? `${date} ${status}` : ''
     if (hit) {
       const t = pyStrip(who.thread)
       if (t && hit['thread_id'] && hit['thread_id'] !== t) hit['notes'] = addNote(hit['notes'], `${date} thread was ${hit['thread_id']}`)
@@ -200,7 +207,9 @@ export function record(who: Who, status: string, date: string, notes: string, ch
         if (!repeat) hit['last_date'] = date
         hit['pending'] = ''
       }
-      if (session && !(keeps && status === 'skipped')) hit['session'] = session
+      // A connections draft that is recorded drafted again (the UNCONFIRMED mark, or its release) keeps the session whose folder holds the draft file.
+      const again = status === 'drafted' && (hit['status'] === 'drafted' || hit['pending'] === 'drafted') && laneOf(hit) === 'connections'
+      if (session && !(keeps && status === 'skipped') && !again) hit['session'] = session
       if (line) hit['notes'] = addNote(hit['notes'], line)
       save(rows)
       return { row: hit, created: false, via }
@@ -649,7 +658,8 @@ export function readDraft(path: string): Draft {
     if (!/^(?:gmail|email):\S/u.test(d.front['thread_id'] ?? '')) d.errors.push('an email draft needs thread_id as gmail:<threadId> or email:<address>')
   }
   const attach = d.front['attach']
-  if (attach) {
+  if (attach && conn) d.errors.push('a connections draft carries no attach: the first message to a connection has no resume')
+  if (attach && !conn) {
     const dir = join(C.profileDir(), 'resume')
     const file = resolve(dir, attach)
     if (relative(dir, file).startsWith('..') || !existsSync(file)) d.errors.push(`attach ${attach} is not a file under resume/`)
@@ -773,7 +783,7 @@ export function listRun(run: string): string {
                    subject: d.front['subject'] ?? '', name: d.front['name'], company: d.front['company'],
                    to: d.front['to'] ?? '', attach: d.front['attach'] ?? '', questions: [...d.questions.keys()],
                    note: bare ? 'none' : '', lane,
-                   rank: bare ? locationRank(d.front['location'] ?? '', d.front['work_mode'] ?? '', prospectInputs().location_order) : 0 }, itemText(n, d)])
+                   rank: bare ? rankOfDraft(d) : 0 }, itemText(n, d)])
   }
   listed.sort((a, b) => a[0].n - b[0].n)
   const items = listed.map(([i]) => i)
@@ -784,6 +794,18 @@ export function listRun(run: string): string {
   if (over) text += `\n${over} more drafted past outreach.max_replies_per_run. They stay drafted for the next run.\n`
   if (connOver) text += `\n${connOver} more connections drafts past prospect.connections_per_retro. They stay drafted for the next /retro.\n`
   return text + (wait ? '\n' + wait : '') + '\n' + FOOTER
+}
+
+// The rank of a bare draft: its own location and work_mode, with any it lacks filled from the prospects.csv row of its role_id.
+function rankOfDraft(d: Draft): number {
+  let location = d.front['location'] ?? ''
+  let mode = d.front['work_mode'] ?? ''
+  const id = d.front['role_id'] ?? ''
+  if (id && (!location || !mode) && existsSync(C.PROSPECTS)) {
+    const row = readDicts(decodeStrict(readFileSync(C.PROSPECTS))).rows.find((r) => r['id'] === id)
+    if (row) { location = location || (row['location'] ?? ''); mode = mode || (row['work_mode'] ?? '') }
+  }
+  return locationRank(location, mode, prospectInputs().location_order)
 }
 
 // ------------------------------------------------------------------ the approval reply
@@ -990,7 +1012,7 @@ export function approveRun(run: string, reply: string): string {
     send.push({ n: it.n, thread_id: it.thread_id, vanity: it.vanity, post_url: it.post_url ?? '', role_id: it.role_id ?? '', channel,
                 subject: it.subject ?? '', name: it.name, company: it.company, to: it.to ?? '',
                 attach: it.attach ? display(join(C.profileDir(), 'resume', it.attach)) : '', text_file: display(file),
-                note: it.note ?? '', lane: it.lane ?? '', rank: isBare({ channel, note: it.note ?? '' }) ? it.rank ?? 0 : 0 })
+                note: it.note ?? '', lane: it.lane ?? '', rank: isBare({ channel, note: it.note ?? '' }) ? rankOfDraft(d) : 0 })
   }
   send.sort((x, y) => x.rank - y.rank || x.n - y.n)   // best location first; earlier entries keep their place
   writeAtomic(join(dir, APPROVED_JSON), JSON.stringify({ session: basename(run), send: [...prior, ...send], held, answers }, null, 2) + '\n')
@@ -1067,7 +1089,8 @@ export function unsentOf(run: string): Sent[] {
 // A row counts when its lane is connections and it stands at drafted, or is an accepted row with a drafted first message pending.
 // A sent row with a drafted follow-up is a reply to a thread, never a first message, so it is left out.
 // The draft is <row.session>/.stage/outreach/conn-<vanity>.md. A draft already in the run counts against the cap and is not copied again.
-// A row with no vanity, no session or no draft file is printed MISSING and skipped. Returns the printed text.
+// A row with no vanity, no session or no draft file is printed MISSING and skipped. A row whose newest note starts UNCONFIRMED is
+// printed HELD <vanity> unconfirmed send and skipped, until /retro records it sent, or drafted with a clean note. Returns the printed text.
 export function pickupRun(run: string): string {
   const cap = prospectInputs().connections_per_retro
   const dir = stageDir(run)
@@ -1081,6 +1104,8 @@ export function pickupRun(run: string): string {
   for (const r of rows) {
     const vanity = normaliseVanity(r['vanity'])
     const file = `conn-${vanity}.md`
+    // A first message that may have gone out stays held until the candidate settles it in /retro.
+    if (unconfirmed(r)) { missing += `HELD ${vanity || '-'} unconfirmed send\n`; continue }
     if (vanity && here.has(file)) { if (picked < cap) picked++; else wait++; continue }
     // a session is a run folder's name, so anything else (a path, a dot) is refused and printed MISSING
     const session = r['session'] ?? ''
@@ -1190,6 +1215,11 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
   pickup: {
     usage: 'usage: engine.ts --session S outreach pickup [-h]\n', opts: [],
     text: 'In a retro run S only: copy each connections draft whose row stands at drafted, or is accepted with a drafted first message pending, from <row session>/.stage/outreach/conn-<vanity>.md into S/.stage/outreach/, oldest last_date first, up to prospect.connections_per_retro. A draft already in S counts and is not copied again. Prints "pickup: <n> connections drafts, <m> wait", then "MISSING <vanity> <path>" for each draft file not found, which is skipped.',
+  },
+  queue: {
+    usage: 'usage: engine.ts --session R outreach queue [-h] --vanity VANITY --name NAME --company COMPANY (--about-role ID | --about-post URL)\n',
+    opts: ['--vanity', '--name', '--company', '--about-role', '--about-post'],
+    text: `In an outreach run R only: add one person who is already a 1st-degree connection to R/.stage/${QUEUE_JSON}, which outreach connections reads as its accepted group for 7 days. Every field must be a non-empty string, and exactly one of --about-role and --about-post is given. A vanity already in the file is not added again. Writes nothing to contacted.csv.`,
   },
   log: { usage: 'usage: engine.ts --session S outreach log [-h] text [text ...]\n', opts: [], text: 'Add one timestamped line under ## Log.' },
   tag: {
@@ -1326,14 +1356,14 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     const shown = due.slice(0, li.roles_per_run)
     out(`roles due ${due.length}, listing ${shown.length} (prospect.roles_match_min ${li.roles_match_min}, prospect.roles_per_run ${li.roles_per_run})\n`)
     for (const { row: r, first } of shown) {
-      out(`id ${r['id']}  match ${r['match']}  status ${r['status'] === 'applied' ? 'applied' : r['status'] === 'skipped' ? 'skipped' : 'held'}  first ${first.join(',') || '-'}  company ${r['company']}  role ${r['role']}  link ${r['link']}  contact ${r['contact'] || '-'}\n`)
+      out(`id ${r['id']}  match ${r['match']}  status ${r['status'] === 'applied' ? 'applied' : r['status'] === 'skipped' ? 'skipped' : 'held'}  first ${first.join(',') || '-'}  location ${r['location'] || '-'}  mode ${r['work_mode'] || '-'}  company ${r['company']}  role ${r['role']}  link ${r['link']}  contact ${r['contact'] || '-'}\n`)
     }
     return 0
   }
   if (cmd === 'connections') {
     const path = exportPath()
     if (!existsSync(path)) {
-      out('STOP: no export at my-profile/linkedin/Connections.csv. Download it from LinkedIn Settings, Data privacy, Get a copy of your data, Connections, and save it there.\n')
+      out(`STOP: no export at ${display(path)}. Download it from LinkedIn Settings, Data privacy, Get a copy of your data, Connections, and save it there.\n`)
       return 2
     }
     const p = prospectInputs()
@@ -1452,7 +1482,8 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     return 0
   }
 
-  const run = runFolder(cmd === 'stop' ? STOP_KINDS : cmd === 'limit' ? [C.OUTREACH_SUFFIX, C.RETRO_SUFFIX] : RUN_KINDS)
+  const run = runFolder(cmd === 'stop' ? STOP_KINDS : cmd === 'limit' ? [C.OUTREACH_SUFFIX, C.RETRO_SUFFIX] : cmd === 'queue' ? [C.OUTREACH_SUFFIX] : RUN_KINDS)
+  if (run === null && cmd === 'queue') return fail('queue runs only in an outreach run: give the global --session flag naming it, as in engine.ts --session my-sessions/<run> outreach queue')
   if (run === null) return fail('needs the global --session flag naming an outreach, retro or profile run, or a hunt for stop, as in engine.ts --session my-sessions/<run> outreach ' + cmd)
   if (cmd === 'stop') {
     const reason = oneLine(v('--reason'))
@@ -1476,6 +1507,38 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   if (cmd === 'pickup') {
     if (kindOf(run) !== C.RETRO_SUFFIX) return fail('pickup runs only in a retro run, because only /retro sends the connections drafts')
     out(pickupRun(run))
+    return 0
+  }
+  if (cmd === 'queue') {
+    const e: QueueEntry = { vanity: normaliseVanity(v('--vanity')), name: oneLine(v('--name')), company: oneLine(v('--company')) }
+    for (const k of ['vanity', 'name', 'company'] as const) if (!e[k]) return fail(`argument --${k}: a non-empty value is required`)
+    const role = pyStrip(v('--about-role'))
+    const post = pyStrip(v('--about-post'))
+    if (!role === !post) return fail('give exactly one of --about-role and --about-post, each a non-empty value')
+    if (post && !POST_URL.test(post)) return fail(`argument --about-post: '${post}' is not a LinkedIn URL`)
+    if (role) e.about_role = role
+    else e.about_post = normalisePost(post)
+    const f = join(run, C.STAGE_DIR, QUEUE_JSON)
+    let added: boolean
+    try {
+      added = withLock(join(run, '.lock'), (): boolean => {
+        let all: unknown = []
+        if (existsSync(f)) {
+          try { all = JSON.parse(readFileSync(f, 'utf8')) } catch { all = null }
+          if (!Array.isArray(all)) throw new UsageError(`${display(f)} is not a JSON array; fix or remove it before queueing`)
+        }
+        const list = all as QueueEntry[]
+        if (list.some((x) => typeof x === 'object' && x !== null && normaliseVanity(x.vanity) === e.vanity)) return false
+        list.push(e)
+        mkdirSync(join(run, C.STAGE_DIR), { recursive: true })
+        writeAtomic(f, JSON.stringify(list, null, 1) + '\n')
+        return true
+      })
+    } catch (er) {
+      if (er instanceof UsageError) return fail(er.message)
+      throw er
+    }
+    out(`${added ? 'queued' : 'already queued'} ${e.vanity} in ${display(f)}\n`)
     return 0
   }
   if (cmd === 'list') { out(listRun(run)); return 0 }

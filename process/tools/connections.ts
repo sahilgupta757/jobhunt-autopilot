@@ -18,6 +18,14 @@ export type Pick = {
 
 const WEEK_MS = 7 * 24 * 3600 * 1000
 
+// The queue file in a run's .stage/, written only by `outreach queue`.
+export const QUEUE_JSON = 'connections-queue.json'
+export type QueueEntry = { vanity: string; name: string; company: string; about_role?: string; about_post?: string }
+// The note a bare already-connected row carries. selectConnections lets such a row through.
+export const ALREADY_NOTE = 'already a connection'
+// record() writes the note as `<date> skipped: <note>`, after any older notes and a ` | `.
+const ALREADY_RE = new RegExp(`(?:^|\\| )\\d{4}-\\d{2}-\\d{2} skipped: ${ALREADY_NOTE}$`, 'u')
+
 // LinkedIn's export lives at my-profile/linkedin/Connections.csv. JOBHUNT_CONNECTIONS_EXPORT overrides the path.
 export function exportPath(): string {
   const o = (process.env['JOBHUNT_CONNECTIONS_EXPORT'] ?? '').trim()
@@ -82,14 +90,20 @@ export function weekUsed(sessionsRoot: string): number {
 export function readQueues(sessionsRoot: string): Pick[] {
   const out: Pick[] = []
   for (const run of recentRuns(sessionsRoot)) {
-    const f = join(run, C.STAGE_DIR, 'connections-queue.json')
+    const f = join(run, C.STAGE_DIR, QUEUE_JSON)
     if (!existsSync(f)) continue
     let data: unknown
     try { data = JSON.parse(readFileSync(f, 'utf8')) } catch { continue }
     if (!Array.isArray(data)) continue
     for (const x of data as Record<string, unknown>[]) {
-      if (typeof x !== 'object' || x === null || typeof x['vanity'] !== 'string' || !x['vanity']) continue
-      out.push({ ...(x as unknown as Pick), group: 'accepted' })
+      if (typeof x !== 'object' || x === null) continue
+      const str = (k: string): string => (typeof x[k] === 'string' ? (x[k] as string).trim() : '')
+      const vanity = vanityOf(str('vanity'))
+      if (!vanity) continue
+      const e: Pick = { group: 'accepted', vanity, name: str('name'), company: str('company'), position: '', connected: '' }
+      if (str('about_role')) e.about_role = str('about_role')
+      if (str('about_post')) e.about_post = str('about_post')
+      out.push(e)
     }
   }
   return out
@@ -97,6 +111,7 @@ export function readQueues(sessionsRoot: string): Pick[] {
 
 const dateKey = (s: string): number => { const t = Date.parse(s); return Number.isNaN(t) ? -Infinity : t }
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+const normName = (s: string): string => pyStrip(s).toLowerCase().replace(/\s+/gu, ' ')
 const nameOf = (c: Conn): string => `${c.first} ${c.last}`.trim()
 
 export function selectConnections(
@@ -106,14 +121,25 @@ export function selectConnections(
 ): { picks: Pick[]; reason: string } {
   const byVanity = new Map<string, CsvRow>()
   for (const r of contacted) { const v = vanityOf(r['vanity']); if (v) byVanity.set(v, r) }
-  const blocked = (v: string): boolean => {
+  const nameCo = new Set<string>()
+  for (const r of contacted) {
+    const n = normName(r['name'] ?? ''), k = normaliseCompany(r['company'] ?? '')
+    if (n && k && !vanityOf(r['vanity'])) nameCo.add(`${n}|${k}`)
+  }
+  const blocked = (v: string, name: string, company: string): boolean => {
     const r = byVanity.get(v)
-    return !!r && !(r['status'] === 'accepted' && laneOf(r) !== 'connections')
+    if (r) {
+      if (r['status'] === 'accepted' && laneOf(r) !== 'connections') return false
+      if (r['status'] === 'skipped' && ALREADY_RE.test(pyStrip(r['notes'] ?? ''))) return false
+      return true
+    }
+    const n = normName(name), k = normaliseCompany(company)
+    return !!n && !!k && nameCo.has(`${n}|${k}`)
   }
   const seen = new Set<string>()
   const ordered: Pick[] = []
   const add = (x: Pick): void => {
-    if (!x.vanity || seen.has(x.vanity) || blocked(x.vanity)) return
+    if (!x.vanity || seen.has(x.vanity) || blocked(x.vanity, x.name, x.company)) return
     seen.add(x.vanity); ordered.push(x)
   }
 
