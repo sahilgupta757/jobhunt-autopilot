@@ -178,14 +178,11 @@ These override convenience, and every agent follows them.
 10. /hunt and /outreach never read the mailbox or the LinkedIn inbox, and never send email. A step that
     needs an email writes an `email` finding with full context. /retro raises it, refines it with the
     candidate and sends it, only after they have seen the final text and said send. Once they have, Claude
-    sends and the candidate never opens Gmail. /retro reads Gmail and sends every email, with or without an
-    attachment, through the Gmail connector. `stated` 2026-12-13 When the sitting has no connector, it falls
-    back to the engine's `mail` command, which sends a plain email, and the messenger in the pinned Chrome
-    sends an email with an attachment. With neither, the messenger sends every email, as
-    `process/runners/gmail.md` says. `ours` 2026-12-13 Every route runs the ledger check before the send and
-    the record after it. A dashboard send is a run the candidate starts with one click. Every email from it,
-    with or without an attachment, goes through the messenger procedure in the pinned Chrome.
-    `stated` 2026-11-02, route `stated` 2026-11-22, connector `stated` 2026-12-13
+    sends and the candidate never opens Gmail. A plain email goes through the engine's `mail send`. An email with
+    an attachment goes through the messenger in the pinned Chrome, which clicks Send, as R10 says. Both
+    routes run the ledger check before the send and the record after it. A dashboard send is a run the
+    candidate starts with one click. Every email from it, with or without an attachment, goes through the
+    messenger procedure in the pinned Chrome. /retro keeps `mail send` for plain email. `stated` 2026-11-02, route `stated` 2026-11-22
 
 ## How every run works
 
