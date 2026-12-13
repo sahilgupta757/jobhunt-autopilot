@@ -21,7 +21,7 @@ The matcher reads the staged JD and opens no browser. A board's "Worldwide" or "
 
 ## Money rule
 
-Compare a band only after turning it into US dollars. Convert another currency at a rate you name in the Score breakdown, with its date. `ours` 2026-11-10
+Compare a band only after turning it into US dollars. Convert another currency at a rate you name in the Score breakdown, with its date.
 
 1. An hourly band goes to `pay below hourly <top>`. A day rate is divided by 8 and a weekly rate by 40 first.
 2. A monthly band is multiplied by 12, and a yearly band goes to `pay below abroad <top>`.
@@ -34,7 +34,7 @@ Compare a band only after turning it into US dollars. Convert another currency a
 
 ## Apply
 
-The applier follows `external-ats.md`. It opens the row's link, the board's job page, and follows the board's Apply link to the employer. The employer's host is the apply route. A Remote OK Apply link passes through `remoteok.com/l/<id>`. Never apply on the board itself unless the board's page is the only form. `ours` 2026-11-10
+The applier follows `external-ats.md`, which opens the row's link, the board's job page, and reads the host of its Apply link. The employer's host is the apply route. Never apply on the board itself unless the board's page is the only form. `ours` 2026-11-10
 
 On Remote OK the feed's `apply_url` equals `url`, so the feed gives no employer link. The applier opens `url` and clicks its Apply button. `artefact` 2026-11-10
 
@@ -42,7 +42,7 @@ On Remote OK the feed's `apply_url` equals `url`, so the feed gives no employer 
 
 ## Email asks
 
-A job whose only route is an email address writes an `email` finding with the address, the role and the JD path, under standing rule 10. `ours` 2026-11-10
+A job whose only route is an email address is held with an `email` finding, as R6 says. The finding carries the address, the role and the JD path. `ours` 2026-11-10
 
 ## Known quirks
 

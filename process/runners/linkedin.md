@@ -168,7 +168,7 @@ Click `more`, then walk up from the `About the job` heading until the ancestor e
 - The apply button label is the channel. `Easy Apply` is `easy_apply`, `Apply` is `external_ats`, and `Applied` means skip. Read it with `document.querySelector('.jobs-apply-button, [class*="jobs-apply-button"]')`. Never infer it.
 - An external `Apply` link is wrapped as `linkedin.com/safety/go/?url=<encoded destination>`. Decode the `url` parameter and return the host only.
 - The page names the hiring contact, the applicant count, the repost age, and whether responses are managed off LinkedIn. Capture them while it is open.
-- The matcher writes the hiring contact and the poster into the extract's `hiring_contact` and `poster` keys, each with the name and the `/in/` URL. `ours` 2026-11-10
+- The matcher writes the hiring contact and the poster into the extract's `hiring_contact` and `poster` keys, each with the name and the `/in/` URL. `li-score.ts` writes both as `null`, because the staged JD does not carry them, and `### Finding the person for a role` step 2 reads the poster later. `ours` 2026-11-10
 
 ## Money rule
 
@@ -247,7 +247,7 @@ node process/engine.ts dedupe record --source linkedin --company "<company>" --r
 
 ## Post search
 
-This section serves the post-reader of `/outreach`. R14 step O1b of `process/instructions.md` decides which posts to keep and whom to write to. Everything here runs in the pinned Chrome, pinned and used as `### Browser rules` in R6 of `process/instructions.md` says, which also covers the agent's own tab. A sign-in wall, a challenge page, a restriction notice or the same read failing twice stops the run and gets reported, never worked around. Nothing in this section sends a message or an invitation. The unrun mechanics carry `ours` 2026-10-23, and the first live run confirms each one.
+This section serves the post-reader of `/outreach`. R14 step O1b of `process/instructions.md` decides which posts to keep and whom to write to. Everything here runs in the pinned Chrome, pinned and used as `### Browser rules` in R6 of `process/instructions.md` says, which also covers the agent's own tab. A sign-in wall, a challenge page, a restriction notice or the same read failing twice stops the run and gets reported, never worked around. Nothing in this section sends a message or an invitation. A step with no tag of its own carries `ours` 2026-10-23. Live runs from 27 Oct 2026 on have worked the search and the card reads, and `## Known quirks` records what they found.
 
 ### The search URL
 
@@ -310,7 +310,7 @@ This section serves the post-reader in roles mode. R14 step O1a and `### Finding
 
 This section serves `/retro`, where R10 of `process/instructions.md` decides what a reply says, and
 `/outreach`, where R14 decides what a prospect message says. The hunt never opens messaging.
-Everything here runs in the pinned Chrome, in a tab of the agent's own, as the Browser rules in R6
+Everything the agents do here runs in the pinned Chrome, in a tab of the agent's own, as the Browser rules in R6
 of `process/instructions.md` say. A sign-in wall, a challenge page or the same read failing twice
 stops the run and gets reported, never worked around. `ours` 2026-10-18, readers `ours` 2026-11-02
 
@@ -322,8 +322,7 @@ The one first message the script sends is a connections-lane item in `/retro`, a
 
 ### Finding unread threads
 
-1. Open `https://www.linkedin.com/messaging/`. If the page shows a sign-in form, a challenge page,
-   or the same read fails twice, stop and report it. `ours` 2026-10-18
+1. Open `https://www.linkedin.com/messaging/`. `ours` 2026-10-18
 2. Use the conversation list's filter to show Unread. Message requests and InMails count as threads.
    Check the Focused and Other tabs both, when the account shows them. `ours` 2026-10-18
 3. If the Unread filter is missing, scan the list for the unread marker instead. The marker is the
@@ -331,6 +330,7 @@ The one first message the script sends is a connections-lane item in `/retro`, a
    fails twice, stop and report it. `ours` 2026-10-18
 4. The list is virtualised. Scroll it and read it with `get_page_text` until no new names appear.
    Write down every unread sender before you open any thread, because opening one marks it read.
+   A run that stops part-way lists the unread threads it opened, so the candidate can find them.
    `ours` 2026-10-18
 5. A sponsored message is never job-related. Record it `skipped` with the reason `sponsored`.
    `ours` 2026-10-18
@@ -355,12 +355,11 @@ The one first message the script sends is a connections-lane item in `/retro`, a
    `ours` 2026-10-18
 6. Read the full thread text with `get_page_text`, and clean any text you return through
    `javascript_tool` as `### Sanitising tool output` shows. `ours` 2026-10-18
-7. Reading a thread never types into the message box, and it never clicks Accept or Decline on a
-   message request. Every read pass leaves those controls alone. `ours` 2026-10-18
+7. Reading a thread never types into a message box or an invitation note, and it never clicks Accept
+   or Decline on a message request. Every read pass leaves those controls alone. Only a send step
+   types there, in `li-msg.ts send` or in the steps below. `ours` 2026-10-18
 
 ### Sending in a thread
-
-Only the messenger's send steps type in a message box or an invitation note. No read pass does. `ours` 2026-10-18
 
 1. Read the thread header's name first. If it differs from the item's name, stop that item and
    report `THREAD MISMATCH`. Never type under a different name. `ours` 2026-10-18
@@ -371,9 +370,11 @@ Only the messenger's send steps type in a message box or an invitation note. No 
    `document.execCommand('insertText', false, <line>)` for each line of the text file, with
    `document.execCommand('insertParagraph')` between lines. `ours` 2026-10-18
 4. Never press Enter in the box. The account may send on Enter. `ours` 2026-10-18
-5. If `javascript_tool` blocks any line part-way, the box holds partial text. Select all in the box,
-   delete it, and take a screenshot to confirm the box is empty. Then report `NOT SENT` for this
-   item. Never record it as sent, and never send the rest. `ours` 2026-10-18
+5. `javascript_tool` judges the code it is sent, so a line that holds a URL or an email address can
+   trip it. Pass the text in from the file and expect a block on such a line. If `javascript_tool`
+   blocks any line part-way, the box holds partial text. Select all in the box, delete it, and take a
+   screenshot to confirm the box is empty. Then report `NOT SENT` for this item. Never retype a
+   blocked line by hand, never record it as sent, and never send the rest. `ours` 2026-10-18
 6. Attach the resume, only for an item with an `attach`. Send from the full-page thread view,
    `https://www.linkedin.com/messaging/thread/<id>/`. Use `find` with the query `file input` and pick
    the input that accepts `.pdf`, not the one that accepts `image/*`. Run `file_upload` on it with the
@@ -467,12 +468,6 @@ The phrases are unseen live. `ours` 2026-12-11
 A run that learns a messaging fact files an `instruction_drift` finding against this file, as
 `## Known quirks` says, and `/retro` writes it here.
 
-- Opening a thread marks it read on LinkedIn. A run that stops part-way has to list the unread
-  threads it opened, so the candidate can find them. `ours` 2026-10-18
-- `javascript_tool` judges the code it is sent. A reply that contains a URL or an email address can
-  trip it, so pass the text in from the file and expect a block on such a line. A blocked line is
-  `NOT SENT`, never retyped by hand, and the box is cleared as `### Sending in a thread` step 5
-  says. `ours` 2026-10-18
 - The message box drops markdown list formatting, so numbered or bulleted items paste as plain
   run-on lines. Mark list items with a leading hyphen and a space instead, one per line. `stated` 2026-10-21
 

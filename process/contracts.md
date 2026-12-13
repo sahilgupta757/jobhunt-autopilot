@@ -74,8 +74,8 @@ ingest writes these note fragments, so a reader can search for them:
 - `triage <decision>: <reason>` on a row triage did not score, and `triage: <reason>` on one it did.
 - `resume: <file>` when triage or the tailor names a file.
 - `apply failed attempts=<n>` after each failed apply.
-- `held: <reasons>` when an apply file holds a row, or `ingest hold` does.
-- `unblocked <YYYY-MM-DD>` when `ingest release` moves a held row back to `ready`.
+- `held: <reasons>` when an apply file holds a row, or `ingest hold` does. `ingest hold` also adds `held_on <YYYY-MM-DD>`, with no colon so the hold parsers skip it, and `ingest age` reads it.
+- `released <YYYY-MM-DD>` when `ingest release` moves a held row back to `ready`, and `released <YYYY-MM-DD>, retailor` when `--retailor` moves it to `scored`.
 - `candidate skip: <reason>` when `ingest skip` closes a row.
 - `sent by hand <YYYY-MM-DD>: <reason>` when `ingest sent` marks a row the candidate sent themselves as `applied`.
 - `reopened <YYYY-MM-DD>: <reason>` when `ingest reopen` sends a skipped row back to triage.
@@ -230,7 +230,7 @@ old id is kept in `notes` as `thread was <id>`. `record` refuses a row that has 
 Both commands normalise a post URL before they compare or store it. A URL with an activity id becomes
 `https://www.linkedin.com/feed/update/urn:li:activity:<id>/`, and any other URL loses its query and
 fragment. A `--post` that is not a LinkedIn URL exits 2. `record` takes `--thread`, `--post`, `--vanity`, `--name`,
-`--company`, `--role`, `--status`, and optionally `--channel`, `--date`, `--notes` and `--by-candidate`. `ours` 2026-10-23
+`--company`, `--role`, `--status`, and optionally `--channel`, `--lane`, `--date`, `--notes` and `--by-candidate`. `ours` 2026-10-23
 
 `record --status sent` is the one record an approval gates. It needs the global `--session` flag naming
 an outreach, retro or profile run whose `approved.json` has a send item for this person, and it exits 2
@@ -277,6 +277,7 @@ invites today      <sent>/<invites_per_day>
 invites this week  <sent>/<invites_per_week>
 pending            <n>/<max_pending_invites>
 inmail this month  <sent>/<inmail_per_month>
+invite limit       <iso>, or none
 withdraw due       <vanity> <post_url> <sent date>   (one line per row)
 withdraw due       none                              (when no row is due)
 ```
@@ -295,7 +296,7 @@ the lines cannot cover is held at `drafted`, and approve prints `over budget: <l
 
 ```text
 roles due <n>, listing <k> (prospect.roles_match_min <m>, prospect.roles_per_run <cap>)
-id <id>  match <match>  status <applied|held|skipped>  first <marks joined by commas, or ->  company <company>  role <role>  link <link>  contact <contact, or ->
+id <id>  match <match>  status <applied|held|skipped>  first <marks joined by commas, or ->  location <location, or ->  mode <work_mode, or ->  company <company>  role <role>  link <link>  contact <contact, or ->
 ```
 
 The `[prospect]` table also holds six keys for the connect-only and connections work. `location_order` is a list of places, best first, where an entry may hold alternatives split by `|` that share one rank. `recruiter_terms` is a list of headline words that mark a recruiter. `connect_only_per_run`, `connections_per_run`, `connections_per_week` and `connections_per_retro` are integers of 1 or more. A missing or mistyped key exits 2 from `prospectInputs`. `ours` 2026-12-11 Two more keys, `connections_refresh_days` and `connections_read_max`, are integers of 1 or more and may be missing: the code then uses its own default. The first is the age in days after which `outreach connections` warns and O1d reads the Connections page again, and the second is the default of `li-msg.ts connections --max`. `ours` 2026-12-13
@@ -318,11 +319,11 @@ prospects.csv is the record of status. Its sections, in order:
 | `## Artifacts` | resume-tailor | The founder message it wrote, by path |
 | `## History` | any agent | Dated events, one per row |
 
-No command creates the file. The matcher writes it from this skeleton and fills what it knows.
-`ours` 2026-10-12
+No engine command creates the file. The matcher, or `li-score.ts` for a LinkedIn row (section 5), writes it from this
+skeleton and fills what it knows. `ours` 2026-10-12
 
 The role file quotes the JD and never holds all of it. The full text lives beside it in
-`L/roles/<id>.jd.md` (`constants.JD_SUFFIX`), which the matcher writes. The text is verbatim, and
+`L/roles/<id>.jd.md` (`constants.JD_SUFFIX`), which the matcher or `li-score.ts` writes. The text is verbatim, and
 its first line is `<!-- source: <url>, read <date> -->`. The application filer reads it from there.
 `ours` 2026-10-13
 
@@ -426,7 +427,7 @@ The statuses mean these things.
 | `dropped` | Failed a hard filter, at sweep or in the JD |
 
 An owner tag is `<letter>-<row id>`, such as `m-2026-09-17-LI-002`. Background agents that own no
-single row carry their own tags. A sweeper is `s-<source>`. It never sets `owner` on its provisional
+single row carry their own tags. A sweeper is `s-<lane>`. It never sets `owner` on its provisional
 board rows, so the tick can claim them once ingest gives them an id. `ours` 2026-10-12 `AGENT` maps
 each claiming lane to its agent and model: matcher, resume-tailor and applier all run on Sonnet.
 
@@ -469,12 +470,12 @@ The ingest commands outside the stage files are these.
 
 1. `node process/engine.ts ingest hold <id> ... --reason R`, `ingest release <id> ...
    [--retailor]` and `ingest skip <id> ... --reason R` change held rows, as instructions.md R8 says.
-   `release` sets each `held` or `blocked_info` row to `ready` and appends `unblocked <YYYY-MM-DD>`,
-   or with `--retailor` sets it to `scored` with `PENDING_TAILOR`, so a tailor picks the variant
-   again. Each exits 1 and writes nothing if
+   `release` sets each `held` or `blocked_info` row to `ready` and appends `released <YYYY-MM-DD>`,
+   or with `--retailor` sets it to `scored` with `PENDING_TAILOR` and appends `released <YYYY-MM-DD>, retailor`,
+   so a tailor picks the variant again. Each exits 1 and writes nothing if
    an id is missing or at the wrong status. None needs an open session, and each moves the open
    session's board rows to match. `unblock` is the older name for `release`. `ours` 2026-10-16
-   `node process/engine.ts ingest reopen <id> ... --reason R` takes `skipped` rows only. It sets each
+   `node process/engine.ts ingest reopen <id> ... --reason R` takes `skipped` rows. It sets each
    to `extracted`, empties `match`, `semantic` and the five `TRIAGE_COMPONENTS`, and appends
    `reopened <YYYY-MM-DD>: <reason>`. `queue triage` then returns the row, so the next hunt's matcher
    scores it again. It keeps `evidence` until triage overwrites it. Same exit code, lock and board
@@ -486,8 +487,12 @@ The ingest commands outside the stage files are these.
    the row to `applied` with today's `applied_date`, and appends `sent by hand <YYYY-MM-DD>: <reason>`.
    It has the same exit code, lock and board sync as `skip`. `ours` 2026-10-23
 2. `node process/engine.ts ingest age [--dry-run]` sets every `new` row older than
-   `budgets.stale_days` to `skipped` and appends `aged out, never reached`. It leaves `override=yes`
-   rows alone and prints the count. The hunt runs it in step 1 after the session opens.
+   `budgets.stale_days` to `skipped` and appends `aged out, never reached`. A Naukri invite row never ages out.
+   It also sets every `held` or `blocked_info` row to `skipped` when its newest `held_on` date, else its
+   `date_found`, is more than `budgets.held_max_age_days` days old, with the note `held too long, <n> days:
+   <last reason>` (`HELD_AGED`), led by `HELD:` when the row has none. A held row whose last hold reason holds
+   `STOPPED:` stays, because its form may have gone out. It leaves `override=yes` rows alone and prints the
+   two counts. `--dry-run` lists the ids and writes nothing. The hunt runs it in step 1 after the session opens.
    `engine.ts status` lists stale `new` rows in their own section. `ours` 2026-10-12
 
 A wrong-channel re-route is not a failure. An apply file with `outcome: failed` whose `notes`
@@ -527,7 +532,7 @@ my-sessions/
 
 The folder name comes from `SESSION_NAME_FORMAT` in constants.ts, with a zero-padded day and a
 three-letter English month. It does not sort by date as text, so a tool orders sessions with
-`constants.session_folders()`, which parses the date from the name. The older
+`constants.sessionFolders()`, which parses the date from the name. The older
 `YYYY-MM-DD-HHMM-hunt` form and a name without a time, such as `12Oct2026-restructure`, still parse.
 A folder that is not a session name, such as `ledger/`, is skipped. `ours` 2026-10-13
 
