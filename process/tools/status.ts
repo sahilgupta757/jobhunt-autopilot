@@ -17,6 +17,7 @@ import { Exit, type Out } from './io.ts'
 import * as profiles from './profiles.ts'
 import * as session_ from './session.ts'
 import * as findings from './findings.ts'
+import { identify } from './dedupe.ts'
 
 type Row = Record<string, string>
 
@@ -302,23 +303,56 @@ function bump(tally: Map<string, [number, number]>, key: string, replied: boolea
   tally.set(key, [n + 1, r + (replied ? 1 : 0)])
 }
 
-// Reply rate over the applied ledger, joined to prospects.csv by link for the match and the response, and over contacted.csv
-// for outreach. A reply is a non-empty `response` on the prospect row, or a `replied_date` on the contact row.
+// An opening's identity from its link: the dedupe tool's source and job id, plus Hirist, whose links come both as
+// /j/<id> and as /j/<slug>-<id>. A Hirist row can carry either form in the applied ledger and the other in prospects.csv.
+function openingKey(link: string): string {
+  const [source, jid] = identify(link)
+  if (source && jid) return `${source}:${jid}`
+  const h = /hirist\.com\/j\/(?:[^/?#]*-)?(\d+)(?=[/?#]|$)/u.exec(link)
+  return h ? `hirist:${h[1]}` : ''
+}
+
+// Finds the prospects row of an applied row, so its match and response can be read. Tries the exact link, then the id of
+// the role file the row names (my-sessions/ledger/roles/<id>.md), then the opening's identity from the link.
+function prospectOf(a: Row, byLink: Map<string, Row>, byId: Map<string, Row>, byOpening: Map<string, Row>): Row | undefined {
+  const link = a['link'] ?? ''
+  const hit = byLink.get(link)
+  if (hit) return hit
+  const file = (a['role_file'] ?? '').split(/[\\/]/u).pop() ?? ''
+  const viaFile = byId.get(file.replace(/\.md$/u, ''))
+  if (viaFile) return viaFile
+  const key = openingKey(link)
+  return key ? byOpening.get(key) : undefined
+}
+
+// Reply rate over the applied ledger, joined to prospects.csv for the match and the response (see prospectOf), and over
+// contacted.csv for outreach. A reply is a non-empty `response` on the prospect row, or a `replied_date` on the contact row.
+// An application with no match on its prospects row, or no prospects row, counts in the `unscored` band.
 export function yieldReport(out: Out): number {
   const [applied, aNote] = readCsv(C.APPLIED)
   const [prospects, pNote] = readCsv(C.PROSPECTS)
   const [contacted, cNote] = readCsv(C.CONTACTED)
   for (const note of [aNote, pNote, cNote]) if (note) out(note + '\n')
   const byLink = new Map<string, Row>()
-  for (const r of prospects ?? []) if (r['link'] && !byLink.has(r['link'])) byLink.set(r['link'], r)
+  const byId = new Map<string, Row>()
+  const byOpening = new Map<string, Row>()
+  for (const r of prospects ?? []) {
+    if (r['link'] && !byLink.has(r['link'])) byLink.set(r['link'], r)
+    if (r['id'] && !byId.has(r['id'])) byId.set(r['id'], r)
+    const k = openingKey(r['link'] ?? '')
+    if (k && !byOpening.has(k)) byOpening.set(k, r)
+  }
+  let noProspect = 0
   const band = new Map<string, [number, number]>()
   const lane = new Map<string, [number, number]>()
   const ageT = new Map<string, [number, number]>()
   for (const a of applied ?? []) {
-    const p = byLink.get(a['link'] ?? '') ?? {}
+    const found = prospectOf(a, byLink, byId, byOpening)
+    if (!found) noProspect++
+    const p = found ?? {}
     const replied = !!(p['response'] ?? '')
     const match = toInt(p['match'])
-    bump(band, match < 0 ? 'unknown' : `${Math.floor(match / 10) * 10}-${Math.floor(match / 10) * 10 + 9}`, replied)
+    bump(band, match < 0 ? 'unscored' : `${Math.floor(match / 10) * 10}-${Math.floor(match / 10) * 10 + 9}`, replied)
     bump(lane, C.laneOf(a['source'] ?? '', a['channel'] ?? ''), replied)
     const age = a['age_minutes'] ? toInt(a['age_minutes']) : -1
     bump(ageT, age < 0 ? 'unknown' : AGE_BUCKETS.find(([, lo, hi]) => age >= lo && age < hi)![0], replied)
@@ -326,7 +360,8 @@ export function yieldReport(out: Out): number {
   const channel = new Map<string, [number, number]>()
   for (const c of contacted ?? []) if (c['status'] === 'sent' || c['status'] === 'accepted') bump(channel, c['channel'] || 'unknown', !!c['replied_date'])
   out(`Reply rate. ${applied?.length ?? 0} application(s) in the applied ledger, ${contacted?.length ?? 0} contact row(s).\n`)
-  yieldTable(out, 'Applications by match band', band, [...band.keys()].filter((k) => k !== 'unknown').sort().reverse().concat('unknown'))
+  if (noProspect) out(`${noProspect} application(s) have no prospects row at all and count as unscored.\n`)
+  yieldTable(out, 'Applications by match band', band, [...band.keys()].filter((k) => k !== 'unscored').sort().reverse().concat('unscored'))
   yieldTable(out, 'Applications by lane', lane, [])
   yieldTable(out, 'Applications by age at apply, minutes', ageT, [...AGE_BUCKETS.map((b) => b[0]), 'unknown'])
   yieldTable(out, 'Outreach by channel, rows sent or accepted', channel, C.CONTACT_CHANNELS)
