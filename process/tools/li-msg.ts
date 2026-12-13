@@ -77,7 +77,8 @@ let wallWhy = ''
 // LinkedIn's invitation limit notice. Not in wall(): a limit is no security check and starts no cooldown.
 const LIMIT_RE = /weekly invitation limit|reached the weekly limit|too many invitations|invitation limit/i // GUESS: not seen live
 async function limitWall(p: Page): Promise<boolean> {
-  const dialogs = (await p.locator('[role="dialog"]:visible, [role="alertdialog"]:visible').allInnerTexts().catch(() => [])).join(' ').slice(0, 3000)
+  // A chat overlay is no notice: a conversation that mentions an invitation limit must not read as LinkedIn's own.
+  const dialogs = (await p.locator('[role="dialog"]:visible:not([class*="msg-"]):not(:has([class*="msg-overlay"])), [role="alertdialog"]:visible').allInnerTexts().catch(() => [])).join(' ').slice(0, 3000)
   const head = (await p.title().catch(() => '')) + ' ' + (await p.locator('h1').allInnerTexts().catch(() => [])).join(' ')
   const hit = LIMIT_RE.exec(dialogs + ' ' + head)
   if (hit) wallWhy = `the words "${hit[0]}" in a dialog or heading`
@@ -177,6 +178,7 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   const res: Result = { item: String(n), n, run: R, channel: '', outcome: 'fallback', route: 'fallback', reason: '', dry_run: !pressIt, thread_id: '', chars: 0, attach: '',
     pressed: false, confirmed: false, recorded: false, seconds: 0, at: '', notes: [], miss_sample: [] }
   let exit = 0, secReason = ''
+  let cur: Sent | undefined   // the approved item once it is read
   let overall: ReturnType<typeof setTimeout> | undefined
   const fin = (): number => {
     clearTimeout(overall)
@@ -205,8 +207,15 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
     if (res.outcome === 'limit') { const l = engine('--session', R, 'outreach', 'limit', '--reason', res.reason); if (l.code !== 0) console.error('outreach limit failed: ' + first(l.out)); return }
     if (secReason) { const s = engine('--session', R, 'outreach', 'stop', '--reason', secReason); if (s.code !== 0) console.error('outreach stop failed: ' + first(s.out)) }
     if (res.outcome !== 'stopped' && !res.reason.startsWith('SENT, NOT RECORDED')) return
+    // A first message to a connection that may have gone out: put the vanity in the finding and mark the row, so the next pickup holds it.
+    const who = cur && cur.lane === 'connections' && cur.vanity ? cur : undefined
+    if (who) {
+      const m = engine('--session', R, 'outreach', 'record', '--vanity', who.vanity, '--name', who.name, '--company', who.company, '--status', 'drafted', '--lane', 'connections',
+                       '--notes', `UNCONFIRMED send ${basename(R)} item ${n}`)
+      if (m.code !== 0) console.error('unconfirmed mark failed: ' + first(m.out))
+    }
     const f = engine('--session', R, 'finding', 'add', '--json', JSON.stringify({ kind: 'blocked', stage: /-(\w+)$/u.exec(basename(R))?.[1] ?? 'retro', id: `lm-${n}`,
-      summary: `LinkedIn item ${n} (${res.channel}) is ${res.outcome === 'stopped' ? 'stopped' : 'sent and not recorded'}: ${res.reason}`.slice(0, 200), evidence: res.reason,
+      summary: `LinkedIn item ${n} (${who ? `${res.channel} to ${who.vanity}` : res.channel}) is ${res.outcome === 'stopped' ? 'stopped' : 'sent and not recorded'}: ${res.reason}`.slice(0, 200), evidence: res.reason,
       proposed: { reason: res.reason, action_for_candidate: 'Check the thread or the profile in LinkedIn. Never send this item again until it is settled.' } }))
     if (f.code !== 0) console.error('finding add failed: ' + first(f.out))
   }
@@ -223,7 +232,7 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   if (!existsSync(approved)) return fb('no approved.json in the run')
   const it = (JSON.parse(readFileSync(approved, 'utf8')) as { send: Sent[] }).send.find((s) => s.n === n)
   if (!it) return fb(`item ${n} is not in approved.json`)
-  res.channel = it.channel; res.thread_id = it.thread_id
+  res.channel = it.channel; res.thread_id = it.thread_id; cur = it
   // a sent item needs no second send, and an item that was ever pressed is never pressed again
   const old = existsSync(resPath) ? JSON.parse(readFileSync(resPath, 'utf8')) as Result : null
   if (old?.outcome === 'sent') { res.outcome = 'sent'; res.reason = 'an earlier call: ' + old.reason; res.pressed = old.pressed; res.confirmed = old.confirmed; res.recorded = old.recorded; return fin() }
@@ -415,8 +424,8 @@ async function connectFor(scope: Page | Locator, sel: string, name: string): Pro
   return { el: null, hidden }
 }
 
-// A connect item, noted or bare (note: none). Without pressIt nothing that can send is clicked: the page is read, the profile's own More
-// menu may be opened to look for Connect and is closed with Escape, and the result is dry.
+// A connect item, noted or bare (note: none). Without pressIt nothing is clicked: the page is read, and the result is dry. A dry run
+// does not close chat overlays or open the More menu; it says it would.
 async function sendConnect(page: Page, it: Sent, text: string, max: number, bare: boolean, pressIt: boolean, res: Result, mark: () => void) {
   await page.goto(`${BASE}/in/${encodeURIComponent(it.vanity)}/`, { waitUntil: 'domcontentloaded' })
   await checkWall(page)
@@ -428,7 +437,11 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
   await checkWall(page)
   await checkLimit(page)
   // earlier threads reopen as overlays and cover the top card, so close each (runner quirk 2026-10-28). These close a chat overlay and send nothing.
-  for (const b of await page.locator('button[aria-label^="Close your conversation"]').all()) await b.click({ timeout: 3000 }).catch(() => {})
+  // A dry run clicks nothing, so it leaves them open.
+  if (pressIt) {
+    for (const b of await page.locator('button[aria-label^="Close your conversation"]').all()) await b.click({ timeout: 3000 }).catch(() => {})
+    await checkLimit(page)
+  }
   const { name, tried } = await profileName(page)
   if (!name) { await missSample(page, res.miss_sample, 'profile name not found'); throw new Stop(`profile name not found (tried: ${tried})`) }
   if (!nameMatches(name, it.name)) throw new Stop(`PROFILE MISMATCH: the page names ${name.replace(/\s+/gu, ' ').slice(0, 40)}`)
@@ -445,6 +458,7 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
   if (!connect) {
     const more = card.locator(`${MORE_SEL}:visible`).first()
     if (await more.count().catch(() => 0)) {
+      if (!pressIt) { res.reason = `the page names ${name.replace(/\s+/gu, ' ').slice(0, 40)}, ${degree}; no Connect in the top card, would open More to look`; return }
       await press(page, more) // opens the profile's own More menu, which sends nothing
       menuOpen = true
       await page.locator('[role="menuitem"]:visible').first().waitFor({ timeout: 5000 }).catch(() => {})
@@ -846,6 +860,7 @@ async function accepted(R: string): Promise<number> {
       await page.locator('main').first().evaluate((el) => { el.scrollTop = el.scrollHeight })
       await sleep(between(3500, 5000))
     }
+    if (!cards) throw new Stop('no cards read from the connections page')
     let n = 0
     for (const v of hits) {
       const r = engine('--session', R, 'outreach', 'record', '--vanity', v, '--status', 'accepted', '--notes', 'accepted (connections page)')
