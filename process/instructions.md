@@ -48,9 +48,6 @@ The output shows the profile, the Chrome deviceId and the queue. It also shows a
 this month's top-choice spend and any uncommitted paths. A line starting `STOP:` means exit code 2.
 Stop the hunt there and report the line to the candidate in chat.
 
-The `Lanes:` line names the lanes the sweep covers. They are the live lanes as R9 defines them.
-`ours` 2026-10-16
-
 A `/hunt` source flag narrows the run to one live lane: `--linkedin-ea` is lane `linkedin-ea`,
 `--linkedin-ex` is lane `linkedin-ex`, `--naukri` is lane `naukri`, `--hirist` is lane `hirist` and `--remote-boards` is lane `remote_boards`. `stated` 2026-11-10 A bare `/hunt` runs every live
 lane. The `Lanes:` line lists `naukri` first when it is live, and R9 says why. `stated` 2026-11-02 If the flag names a lane
@@ -79,8 +76,8 @@ node process/engine.ts --ledger my-sessions/ledger dedupe record --company "<com
   --role "<role>" --link "<link>" --channel <channel> --source <source> 2>&1
 ```
 
-The parent opens no page and pins no browser. Each browser agent pins Chrome itself, as R6 says.
-`ours` 2026-10-16
+The parent opens no page, and makes no Chrome call before step 4 closes the keeper tabs. Each browser
+agent pins Chrome itself, as R6 says. `ours` 2026-10-16
 
 The dashboard may be open during a hunt, and its server refuses its own writes while a run is live, as
 `CLAUDE.md` says under The dashboard. Never start or stop it from a hunt. `ours` 2026-10-16
@@ -110,9 +107,6 @@ wanted on purpose. `session log` prints `logged: <text>`. `ours` 2026-10-23
 
 The go-ahead line sets `go_ahead` in the front-matter, as R7 says. Log it once per run, on a resume
 too, because a resume clears it. Without it the tick dispatches no applier.
-
-`ingest age` runs straight after the session is opened or resumed. It sets every `new` row older
-than `budgets.stale_days` days to `skipped`, as R1 says, and prints the count. `ours` 2026-10-12
 
 If step 0 printed a `STOP-APPLY:` line, the parent files it once the session is open, so the hunt
 leaves a question for `/retro` and the candidate does not have to read the chat. `ours` 2026-11-02
@@ -194,9 +188,6 @@ tailoring before matching. It stops at the `concurrency.*` caps. It lists `dispa
 with a `tag`, `agent`, `model`, `lane` and `row`. It also prints `go_ahead`, `drained`, `in_flight`,
 `background`, `held` and `held_back`.
 
-Seeding and claiming take only rows in a lane this run works, as R9 defines it. Rows from any other
-lane stay in the ledger untouched. `ours` 2026-10-16
-
 A `matcher` item for a `linkedin-ea` or `linkedin-ex` row goes to `process/tools/li-score.ts` first, as 3a says,
 and to the agent only when the script hands the row back. `stated` 2026-11-26
 
@@ -253,9 +244,6 @@ into `S/.stage/triage/` and writes or updates the role file `L/roles/<id>.md`.
 The brief is the tick's `row`. It carries `role_file`, the path to write, and `role_file_exists`. No
 command creates the role file. When it does not exist, the matcher writes it from the skeleton in
 `process/contracts.md` section 1. `ours` 2026-10-12
-
-The matcher also saves the full JD text, verbatim, at `L/roles/<id>.jd.md`. The role file only quotes
-the JD, and the application folder that the tick files needs the whole text. `ours` 2026-10-13
 
 #### 3a-1: LinkedIn rows, script first
 
@@ -426,8 +414,8 @@ because `/retro` runs later.
 If validate fails, fix the file it names. Never hand-edit a ledger to make it pass. `stated`
 2026-10-04
 
-The hunt never runs the retro. Findings and held rows wait in `S` for `/retro`. Commit only engine
-and profile changes. `S` and `L` are gitignored and never committed. Finish with one line in chat:
+Findings and held rows wait in `S` for `/retro`. Commit only engine changes. `S`, `L` and `P` are
+gitignored and never committed. Finish with one line in chat:
 how many forms were submitted, how many rows were held, the `held_back` count and what is under
 Flags. `ours` 2026-10-16
 
@@ -530,7 +518,7 @@ band and the Easy Apply floor. Each is switched off by its `[scores]` key, and t
 says so. Ingest refuses a `scored` decision that row 6 should have held, and a `skipped` decision
 whose reason does not start `HELD:`. `ours` 2026-11-26
 
-Rows 2 and 5 apply to any row whose runner has a `### Money rule` section. A band whose currency
+Rows 2 and 5 apply to any row whose runner has a `Money rule` section. A band whose currency
 cannot be read with confidence is ambiguous, so it falls to row 5, and the reason names the reading
 assumed. `ours` 2026-10-12
 
@@ -568,9 +556,11 @@ on it. The matcher drops it at triage under decision row 2, because the candidat
 not pay. `stated` 2026-12-09
 
 A row still `new` after `budgets.stale_days` days is stale, because the posting is usually closed.
-Step 1 runs `engine.ts ingest age`, which sets each such row to `skipped` with the note `aged out,
-never reached`. A row with `override=yes` is left alone. `engine.ts status` lists stale `new` rows in
-their own section, so the candidate sees them. A sweep never ages rows out. `ours` 2026-10-12
+Step 1 runs `engine.ts ingest age` straight after the session is opened or resumed. It sets each such
+row to `skipped` with the note `aged out, never reached`, and prints the counts. It also skips a held
+row once its hold is older than `budgets.held_max_age_days`, as section 3 of `process/contracts.md` says. A row with
+`override=yes` is left alone. `engine.ts status` lists stale `new` rows in their own section, so the
+candidate sees them. A sweep never ages rows out. `ours` 2026-10-12
 
 `override` belongs to the candidate, and no run ever writes to it. A row with `override=yes` skips
 decision rows 2 to 6 and goes to the front of the apply order. If it still cannot go through, its
@@ -710,6 +700,7 @@ rewritten for each JD get filtered out by ATS systems. `stated` 2026-10-21
 4. Never pick by file date, and never send a file that the table does not name.
 
 The JD text goes in `L/roles/<id>.jd.md`, exactly as read, with `<!-- source: <url>, read <date> -->` on its first line.
+The role file only quotes the JD, and the application folder that the tick files needs the whole text. `ours` 2026-10-13
 The role file `L/roles/<id>.md` follows the skeleton in `process/contracts.md` section 1. The
 matcher writes five sections in this order: The JD in their words, Score breakdown, What they
 clearly care about, Matching proof points and Missing keywords. Mark each missing keyword
@@ -817,10 +808,9 @@ tab no longer exists, run `node .claude/hooks/chrome-tabs.ts gone <tabId>`. When
 parent runs `node .claude/hooks/chrome-tabs.ts keepers` and closes each tab it prints with
 `tabs_close_mcp`. `stated` 2026-12-07
 
-Use
-top-level `await` in the JavaScript tool, and strip URLs from page text as R3 shows. Take a
+Use top-level `await` in the JavaScript tool, and strip URLs from page text as R3 shows. Take a
 screenshot, then click real coordinates. When Easy Apply does not list the row's resume, follow the
-upload sequence in `process/runners/linkedin.md`. `stated` 2026-10-24, tab rule `ours` 2026-11-02
+upload sequence in `process/runners/linkedin.md`. `stated` 2026-10-24
 
 A page may open a native alert, such as Phenom's "Resume uploaded successfully" on some employer career sites.
 The box blocks every browser tool until it is dismissed, so the page looks frozen.
@@ -848,8 +838,7 @@ The Easy Apply script, called with `hunt`, runs the `outreach stop` command itse
 
 ### Answers
 
-Take every answer from `P/faq.md` or `P/profile.md`. A free-text question about the work, such as a
-case or project, is answered from `P/work-portfolio.md` in the R5 register. A pre-filled answer that
+A free-text question about the work, such as a case or project, is answered from `P/work-portfolio.md` in the R5 register. A pre-filled answer that
 conflicts with `P/faq.md` is changed to the bank's answer, and the Send list body names the change.
 When the board's title and the ATS title differ for the same JD, go on if the company and the JD
 match, and name both titles in the Send list body. `ours` 2026-10-12
@@ -1053,7 +1042,8 @@ shortlisted, must justify the effort.
 Adding a source takes four edits. Write a runner in `process/runners/`, add a row to the table
 above, add the name to `SOURCES` and its runner to `RUNNER_FILE` in `process/constants.ts`, and add
 it to `search.live_sources`. A source with a public feed adds a fifth edit, an engine command that writes its sweep file, as `boards sweep` does. If any other edit seems needed, the engine is not source-agnostic, and
-that is the bug. That command writes only the sweep file and staged JDs. `ours` 2026-11-10
+that is the bug. That command writes only the sweep file, the staged JDs, the `## Sweeps` lines and its
+own fetch record, and never a ledger row. `ours` 2026-11-10
 
 ## R10: retro
 
@@ -1196,10 +1186,9 @@ A held row gets one of three answers. `stated` 2026-10-16
 Tick a question once its answer is acted on: `--session my-sessions/<hunt> findings question-tick Q-<n>
 --note "<what was done>"`.
 
-Agents never create accounts or sign in. Rows with an `ACCOUNT:` reason are listed by site, and the
-candidate creates the account or signs in, as the account wall rule in R6 says. A `DOMAIN:` hold is grouped by domain and answered "granted" or
-"drop", after the candidate grants the domain in Chrome's site permissions. On "granted" each row goes
-by the submit path. `ours` 2026-10-16
+A `DOMAIN:` hold is sent first, as Sitting rule 10 says. A domain that truly refused is answered
+"granted" or "drop", after the candidate grants it in Chrome's site permissions. On "granted" each of its
+rows goes by the submit path. `ours` 2026-10-16
 
 Pair applications go one row at a time. A Pair application is a held row that waits on the candidate
 doing something themselves: making an account, signing in, typing a field no agent types, or solving a
@@ -1612,9 +1601,8 @@ The parameters, in full. `stated` 2026-12-10
   `connections`.
 - `--dry-run` is as R15 says. `status` is read-only.
 
-A new lane is a name in `constants.OUTREACH_LANES`, one O1 step here and one runner section. A lane
-that finds email addresses would file `email` findings for `/retro`, as O1b does for a post that gives
-an address, because standing rule 10 bars email from `/outreach`. `ours` 2026-11-10
+A new lane is a name in `constants.OUTREACH_LANES`, one O1 step here and one runner section.
+`ours` 2026-11-10
 
 Invoking `/outreach` is the go-ahead to work its lanes. That means finding a person for each due role,
 searching the posts, and drafting and sending the prospect drafts. A prospect is the author of a kept
