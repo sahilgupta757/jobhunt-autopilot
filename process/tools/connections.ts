@@ -195,7 +195,7 @@ export function selectConnections(
 
   // Group 3: recruiters, newest connection first.
   const terms = p.recruiter_terms.map((t) => new RegExp(`(?<![\\p{L}\\p{N}])${esc(t)}(?![\\p{L}\\p{N}])`, 'iu'))
-  const recruiters = conns.filter((c) => terms.some((re) => re.test(c.position || c.headline))).sort((a, b) => dateKey(b.connected) - dateKey(a.connected))
+  const recruiters = conns.filter((c) => terms.some((re) => re.test(`${c.position} ${c.headline}`))).sort((a, b) => dateKey(b.connected) - dateKey(a.connected))
   for (const c of recruiters) add({ group: 'recruiter', vanity: c.vanity, name: nameOf(c), company: c.company, position: c.position, connected: c.connected })
 
   // Caps.

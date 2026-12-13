@@ -888,15 +888,16 @@ const CONN_COLS = ['First Name', 'Last Name', 'URL', 'Email Address', 'Company',
 const MON3 = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const CONN_MORE = /^(show more results|load more|show more)$/iu
 const CONN_OVERALL_MS = 300_000
-// "<role> at <company>" or "<role> @ <company>", the LAST at/@ before any " | ", " · ", " - " or ", ". Only the first segment is read.
+// "<role> at <company>", "<role> @ <company>" or "<role> @<company>". Only the first segment is read, a segment ends at "|", "||", "·" or "•",
+// and the LAST at/@ in it splits role from company. The company stops at an "Ex-" note, as in "Brevo ( Formerly X) l Ex- Y".
 export function parseHeadline(h: string): { position: string; company: string } {
-  const head = h.trim()
-  const cut = head.search(/ \| | · | - |, /u)
-  const seg = (cut < 0 ? head : head.slice(0, cut)).trim()
+  const seg = (h.trim().split(/\s*(?:\|+|·|•)\s*/u)[0] ?? '').trim()
   let at = -1, len = 0
-  for (const m of seg.matchAll(/ (?:at|@) /giu)) { at = m.index!; len = m[0].length }
+  for (const m of seg.matchAll(/\s+at\s+|\s+@\s*/giu)) { at = m.index!; len = m[0].length }
   if (at < 0) return { position: seg, company: '' }
-  return { position: seg.slice(0, at).trim(), company: seg.slice(at + len).trim() }
+  const co = seg.slice(at + len)
+  const ex = /\s(?:l|\||,)?\s*ex[-\s]/iu.exec(co)
+  return { position: seg.slice(0, at).trim(), company: (ex ? co.slice(0, ex.index) : co).trim() }
 }
 const connDate = (text: string): string => {
   const m = CONNECTED_RE.exec(text)
@@ -912,6 +913,7 @@ async function connections(max: number, outPath: string, R: string): Promise<num
   try { ctx = await launch(true) } catch (e) { out(`LM-RESULT fallback ${profileBusy() ? 'profile in use' : 'launch failed: ' + first((e as Error).message)}`); return 3 }
   let closing = false
   const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), sleep(15_000)]) }
+  const soft = Date.now() + CONN_OVERALL_MS - 30_000 // the same start as the hard exit below
   const overall = setTimeout(async () => { await Promise.race([close(), sleep(20_000)]); out('LM-RESULT fallback timeout'); process.exit(3) }, CONN_OVERALL_MS)
   let code = 0, line = ''
   try {
@@ -921,7 +923,6 @@ async function connections(max: number, outPath: string, R: string): Promise<num
     await page.locator('a[href*="/in/"]').first().waitFor({ timeout: 25_000 }).catch(() => {})
     const got = new Map<string, Record<string, string>>()
     let idle = 0, timedOut = false
-    const soft = Date.now() + 270_000
     for (let round = 0; round < 400; round++) {
       if (Date.now() > soft) { timedOut = true; break }
       await checkWall(page)
@@ -965,6 +966,7 @@ async function connections(max: number, outPath: string, R: string): Promise<num
         if (old) {
           const nm0 = c.name.replace(/\s+/gu, ' ').trim(), hl0 = c.headline.replace(/\s+/gu, ' ').trim()
           if (!old['First Name'] && nm0) { const i = nm0.indexOf(' '); old['First Name'] = i < 0 ? nm0 : nm0.slice(0, i); old['Last Name'] = i < 0 ? '' : nm0.slice(i + 1) }
+          if (!old['Connected On'] && connDate(c.text)) old['Connected On'] = connDate(c.text)
           if (!old['Headline'] && hl0) { const pr = parseHeadline(hl0); old['Headline'] = hl0; old['Position'] = pr.position; old['Company'] = pr.company }
           continue
         }
