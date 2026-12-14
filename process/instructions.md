@@ -582,6 +582,7 @@ These are the only grounds on which a sweep may drop a row. Each is a fact no JD
   drops a row on years. `stated` 2026-11-26 "Early-career" or "entry-level" wording with no year
   count is intern level and drops. A bare "Associate" title is not a level mismatch. `ours`
   2026-10-12 for the wording
+- The JD body states a minimum of years of experience above `scores.candidate_total_years` plus `scores.senior_gap_years`. Skip the role in triage with `hard_fail` "stated minimum of N years is above the candidate's years plus the senior gap", and never score and hold it. Only a stated minimum counts: a range's lower end, or "N+ years". The JD body decides, and a sweep never drops a row on years. Naukri invites are exempt, as for the other hard filters. `0` in `scores.senior_gap_years` turns it off. `stated` 2026-12-14
 - The JD makes another language a hard requirement.
 - The advert is a staffing-agency pipeline advert: it collects resumes and describes no real role. A
   recruiting marketplace, staffing firm or consultancy that posts a real role is an aggregator
@@ -826,7 +827,9 @@ optional cover letter field stays empty. The founder message shape is in
 
 ### Order and budget
 
-Work rows in this order: `override=yes`, then `ready`, then `scored`. Skip a row whose semantic is
+Work rows in this order: `override=yes`, then `ready`, then `scored`. Within each tier, newest
+posting first, by `posted_at`. A row with no readable `posted_at` goes after the dated ones, newest
+`date_found` first. `stated` 2026-12-14 Skip a row whose semantic is
 empty, whose variant is still `PENDING_TAILOR`, or whose founder message is not saved. The tick
 keeps the mix within `budgets.easy_apply_share` and gives external ATS rows at least
 `budgets.external_min` slots. For an external ATS row, resolve the domain first, as

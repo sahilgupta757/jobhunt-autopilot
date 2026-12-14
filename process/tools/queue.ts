@@ -1,5 +1,6 @@
 // Print the rows a stage should work, in order, as a JSON list. Writes nothing.
-// Order: override=yes with `reviewed` empty first, then Naukri invites, then `ready` rows (apply only), then `prelim` descending.
+// Order: override=yes with `reviewed` empty first, then Naukri invites, then `ready` rows (apply only), then newest `posted_at` first within each tier
+// (undated rows after, by `date_found`), then `prelim` descending.
 // `prelim` orders the queue and never drops a row. The default limit is `budgets.<stage>` in inputs.toml.
 //
 //     node process/engine.ts queue <extract|triage|apply> [--id ID] [--limit N] [--channel C]
@@ -18,8 +19,9 @@ Print the rows a stage should work, in order, as a JSON list. Writes nothing.
 
     node process/engine.ts queue <extract|triage|apply> [--id ID] [--limit N] [--channel C]
 
-Order: override=yes with \`reviewed\` empty first, then Naukri invites, then \`ready\` rows (apply only),
-then \`prelim\` descending. \`prelim\` orders the queue and never drops a row.
+Order: override=yes with \`reviewed\` empty first, then Naukri invites, then \`ready\` rows (apply only).
+Within each tier the newest \`posted_at\` goes first. A row with no readable \`posted_at\` goes after the dated ones,
+newest \`date_found\` first. Then \`prelim\` descending. \`prelim\` orders the queue and never drops a row.
 
   extract  status=new, minus channel=outreach (a legacy channel no step works)
   triage   status=extracted
@@ -45,6 +47,21 @@ export function budget(stage: string): number {
 
 function prelimOf(r: CsvRow): number {
   try { return pyInt(r['prelim'] || '') } catch { return -1 }
+}
+
+// Newest posting first. A row with no readable `posted_at` goes after the dated ones, newest `date_found` first.
+// Date-only and date-time values both parse, as UTC, so they compare on one scale.
+function stamp(v: string | undefined): number | null {
+  const t = pyStrip(v || '')
+  if (!/^\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)?(?:Z|[+-]\d{2}:?\d{2})?$/u.test(t)) return null
+  const ms = Date.parse(/[T ]/u.test(t) ? t.replace(' ', 'T') + (/(?:Z|[+-]\d{2}:?\d{2})$/u.test(t) ? '' : 'Z') : t + 'T00:00:00Z')
+  return Number.isNaN(ms) ? null : ms
+}
+
+function freshKey(r: CsvRow): number[] {
+  const posted = stamp(r['posted_at'])
+  if (posted !== null) return [0, -posted, 0]
+  return [1, 0, -(stamp(r['date_found']) ?? 0)]
 }
 
 export function isOverride(r: CsvRow): boolean {
@@ -106,6 +123,7 @@ export function select(stage: string, limit: number | null = null, ids: string |
   pool.sort(byKey((r: CsvRow) => [!isOverride(r),
                                   pyStrip(r['source'] || '') !== constants.INVITE_SOURCE,   // the invite lane goes first
                                   !(stage === 'apply' && pyStrip(r['status'] || '') === 'ready'),
+                                  ...freshKey(r),   // newest posting first within each tier
                                   -prelimOf(r), r['id'] as string]))
   return stage === 'apply' ? pickApply(pool, lim) : pool.slice(0, lim)
 }

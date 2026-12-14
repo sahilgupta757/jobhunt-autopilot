@@ -133,6 +133,10 @@ collapse_stack = 0
 junior_max_years = 3  # set me
 # A bare minimum of this many years or fewer, with no maximum, is junior too. 0 turns it off.
 junior_bare_min_years = 0  # set me
+# Senior gap. A JD body whose stated minimum years of experience is above candidate_total_years plus this many is skipped in triage, a hard filter in R1. 0 turns it off. stated 2026-12-14
+senior_gap_years = 3  # stated 2026-12-14
+# The candidate's total years of experience, read by the senior gap filter. 
+candidate_total_years = 0  # set me
 
 [concurrency]
 # Agents at once. LinkedIn throttles readers above linkedin_readers.
