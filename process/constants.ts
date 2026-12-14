@@ -239,6 +239,8 @@ export const SCHEMA: readonly (readonly [string, string, Kind])[] = [
   ['scores', 'collapse_stack', 'int'],
   ['scores', 'junior_max_years', 'int'],
   ['scores', 'junior_bare_min_years', 'int'],
+  ['scores', 'senior_gap_years', 'int'],
+  ['scores', 'candidate_total_years', 'int'],
   ['deal_breakers', 'primary_skills', 'strs'],
   ['deal_breakers', 'stacks_lacked', 'strs'],
   ['deal_breakers', 'work_not_wanted', 'strs'],
@@ -327,6 +329,7 @@ export function load(): Data {
     if (!Object.hasOwn(table, key) && section === 'deal_breakers') table[key] = []   // optional, an empty list means no deal-breaker of that kind
     if (!Object.hasOwn(table, key) && section === 'scores' && key === 'junior_max_years') table[key] = 3   // optional, so an older profile loads
     if (!Object.hasOwn(table, key) && section === 'scores' && key === 'junior_bare_min_years') table[key] = 0
+    if (!Object.hasOwn(table, key) && section === 'scores' && (key === 'senior_gap_years' || key === 'candidate_total_years')) table[key] = 0   // optional; 0 turns the senior gap filter off
     if (!Object.hasOwn(table, key) && section === 'budgets' && key === 'find') table[key] = 80   // optional, so an older profile loads
     if (!Object.hasOwn(table, key) && section === 'budgets' && key === 'apply_posted_within_days') table[key] = 7
     if (!Object.hasOwn(table, key)) fail(`missing key ${section}.${key}`)
@@ -334,8 +337,43 @@ export function load(): Data {
       fail(`key ${section}.${key} must be ${KIND_NAME[kind]}, found ${reprv(table[key])}`)
     }
   }
+  checkMatch(data['match'])
   loadMemo = data as Data
   return loadMemo
+}
+
+// [match] is optional: the two role-specific parts of the match, named, and the card-title tiers prelim scores
+// them by. A missing table gives the plain labels and no tiers, so prelim scores both parts 0. stated 2026-12-14
+export interface TitleTier { readonly re: string; readonly points: number }
+export interface MatchParts {
+  readonly part1_label: string
+  readonly part2_label: string
+  readonly part1_title_tiers: readonly TitleTier[]
+  readonly part2_title_tiers: readonly TitleTier[]
+}
+function checkMatch(m: unknown): void {
+  if (m === undefined) return
+  if (!isDict(m)) fail('[match] must be a table')
+  for (const k of ['part1_label', 'part2_label']) {
+    if (Object.hasOwn(m, k) && typeof m[k] !== 'string') fail(`key match.${k} must be a string, found ${reprv(m[k])}`)
+  }
+  for (const k of ['part1_title_tiers', 'part2_title_tiers']) {
+    if (!Object.hasOwn(m, k)) continue
+    const v = m[k]
+    const ok = Array.isArray(v) && v.every((t) => isDict(t) && typeof t['re'] === 'string' &&
+      (typeof t['points'] === 'number' || typeof t['points'] === 'bigint') && Number.isInteger(Number(t['points'])) && Number(t['points']) >= 0)
+    if (!ok) fail(`key match.${k} must be a list of { re = "<regex>", points = <whole number> }`)
+  }
+}
+function matchParts(m: Record<string, unknown> | undefined): MatchParts {
+  const tiers = (v: unknown): readonly TitleTier[] =>
+    Object.freeze(((v as Record<string, unknown>[] | undefined) ?? []).map((t) => Object.freeze({ re: t['re'] as string, points: Number(t['points']) })))
+  return Object.freeze({
+    part1_label: (m?.['part1_label'] as string | undefined) ?? 'Part 1',
+    part2_label: (m?.['part2_label'] as string | undefined) ?? 'Part 2',
+    part1_title_tiers: tiers(m?.['part1_title_tiers']),
+    part2_title_tiers: tiers(m?.['part2_title_tiers']),
+  })
 }
 
 export interface Config {
@@ -388,6 +426,9 @@ export interface Config {
   readonly collapse: Record<string, number>
   readonly junior_max_years: number
   readonly junior_bare_min_years: number
+  readonly senior_gap_years: number
+  readonly candidate_total_years: number
+  readonly match: MatchParts
   readonly deal_breakers: Record<string, readonly string[]>
   readonly caps: Record<string, number>
   readonly linkedin_readers: number
@@ -454,6 +495,9 @@ export function cfg(): Config {
     collapse: { fd: sc.collapse_fd, ai: sc.collapse_ai, level: sc.collapse_level, stack: sc.collapse_stack },
     junior_max_years: sc.junior_max_years,
     junior_bare_min_years: sc.junior_bare_min_years,
+    senior_gap_years: sc.senior_gap_years,
+    candidate_total_years: sc.candidate_total_years,
+    match: matchParts(d['match'] as Record<string, unknown> | undefined),
     deal_breakers: { primary_skills: strs(db.primary_skills), stacks_lacked: strs(db.stacks_lacked), work_not_wanted: strs(db.work_not_wanted) },
     caps: { matching: c.matching, tailoring: c.tailoring, applying: c.applying },
     linkedin_readers: c.linkedin_readers,

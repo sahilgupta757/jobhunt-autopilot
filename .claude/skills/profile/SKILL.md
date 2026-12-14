@@ -113,6 +113,13 @@ key has a comment above it. Go table by table and find them with `grep -n '^\[' 
    `process/instructions.md` and let the candidate choose. A lane whose site the candidate skipped in
    `/setup` stays off. `engine.ts preflight` prints the result on its `Lanes:` line.
 4. Keep the pay figures private. `engine.ts config` never prints the `[pay]` values, and the runners compare a band through `engine.ts pay below`, which prints only `below` or `not below`.
+5. The match rubric. Parts 1 and 2 of the match score belong to the target role, and the example leaves
+   them as `set me`. From the targets the candidate gave, write `my-profile/match-rubric.md`: what earns
+   part 1 (30 points) and part 2 (25 points), any hard filter of their own, and what still passes the
+   `not building` deal-breaker. Read each part back in plain words and let them correct it. Then set
+   `[match]` in `inputs.toml`: the two labels the dashboard shows, and the card-title tiers that prelim
+   uses to order the queue, each a regex and its points, strongest first. A candidate in any field, such
+   as finance, gets a rubric of their own here, and the engine stays as it is. `stated` 2026-12-14
 
 Three assumptions sit in the engine. Name each to the candidate and do not generalise any of them.
 

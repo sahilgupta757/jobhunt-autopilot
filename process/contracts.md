@@ -51,7 +51,7 @@ its only writer, and it writes under a lock on `L/.ingest.lock`. An agent never 
 | `prelim` | Integer from `engine.ts prelim`. It orders the queue and never drops a row | ingest sweep |
 | `match` | Sum of the five components, 0 to 100 | ingest triage |
 | `semantic` | 0 to 100: how much of the described work the portfolio shows | ingest triage |
-| `fd_30`, `ai_25`, `reach_20`, `level_15`, `stack_10` | The match components (`TRIAGE_COMPONENTS`). Each caps at its `MATCH_WEIGHTS` value | ingest triage |
+| `fd_30`, `ai_25`, `reach_20`, `level_15`, `stack_10` | The match components (`TRIAGE_COMPONENTS`). Each caps at its `MATCH_WEIGHTS` value. `fd_30` and `ai_25` hold parts 1 and 2 of `P/match-rubric.md`, whatever the role, and `[match]` in `inputs.toml` names them. `stated` 2026-12-14 | ingest triage |
 | `evidence` | The JD's own words behind the score | ingest triage |
 | `link` | The posting link. LinkedIn and Work at a Startup links are stored in canonical form | ingest sweep |
 | `apply_route` | The external ATS host, taken from extract's `apply_url` | ingest extract |

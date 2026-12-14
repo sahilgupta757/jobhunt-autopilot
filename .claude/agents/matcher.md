@@ -19,7 +19,9 @@ and the deal-breaker lists are the `[deal_breakers]` keys. `node process/engine.
 Run `node process/engine.ts profile digest` and read its output before you score. It holds the
 profile and portfolio sections you need and leaves out the private pay figures. Its caveats list
 work that is not the candidate's, and you never count it. The resume variants are the rows of
-`## Resume variants` in the digest. You pick one per scored role and never build or edit one. You
+`## Resume variants` in the digest. You pick one per scored role and never build or edit one. The digest
+ends with the profile's `match-rubric.md`, which defines parts 1 and 2 of the match (`fd_30` and `ai_25`),
+the candidate's own hard filters and what passes `not building`. Score those parts from it. You
 may Grep the profile's `work-portfolio.md` for a specific claim. Never Grep `profile.md`.
 
 ## What you write

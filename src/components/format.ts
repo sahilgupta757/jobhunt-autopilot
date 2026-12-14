@@ -35,8 +35,9 @@ export const LABELS: Readonly<Record<string, string>> = {
   no: 'No', partial: 'Partial', yes: 'Yes',
 }
 // The five match components, in plain words. The maximum is shown beside each bar, so the key's suffix is dropped.
+// Parts 1 and 2 take their names from [match] in inputs.toml (src/data/matchLabels.ts); these are the fallbacks.
 export const SCORE_LABELS: Readonly<Record<string, string>> = {
-  fd_30: 'Forward deployed fit', ai_25: 'AI work', reach_20: 'Customer reach', level_15: 'Seniority', stack_10: 'Stack',
+  fd_30: 'Part 1', ai_25: 'Part 2', reach_20: 'Customer reach', level_15: 'Seniority', stack_10: 'Stack',
 }
 // A word missing from the map falls back to human().
 export const label = (key: string): string => LABELS[key] ?? human(key)

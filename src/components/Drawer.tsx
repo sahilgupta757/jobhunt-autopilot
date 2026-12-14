@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Card } from '../data/types.ts'
 import { Chip, FitBar, StateLabel } from './Chip.tsx'
-import { SCORE_LABELS, human, label, longDate, shortDate } from './format.ts'
+import { human, label, longDate, shortDate } from './format.ts'
+import { scoreLabel } from '../data/matchLabels.ts'
 import { isSafeUrl } from './markdown.ts'
 import { Blocks, Narr, lex, words, type RenderCtx } from '../reading/render.tsx'
 import type { Target } from '../reading/router.ts'
@@ -170,7 +171,7 @@ function Overview({ card: c, session, setLeadHost }: { card: Card; session: bool
             const ratio = (k.value ?? 0) / k.max
             return (
               <div className="bar-row" key={k.key}>
-                <span className="bar-key">{SCORE_LABELS[k.key] ?? human(k.key)}</span>
+                <span className="bar-key">{scoreLabel(k.key)}</span>
                 <span className="bar-track"><span className={`bar-fill${ratio >= 0.75 ? ' hi' : ratio >= 0.5 ? ' mid' : ''}`} style={{ width: `${Math.min(1, ratio) * 100}%` }} /></span>
                 <span className="bar-val num">{k.value ?? '–'}<span className="muted">/{k.max}</span></span>
               </div>

@@ -299,3 +299,15 @@ dormant_after_days = 10
 # Gmail searches whose mail /retro counts by sender once a month, to find senders that do not belong.
 # An empty list skips the count. Example: ["label:jobs", "in:inbox category:primary"]. `stated` 2026-12-01
 audit_queries = []
+
+[match]
+# The two role-specific parts of the match score. The ledger keeps the columns fd_30 (part 1) and ai_25 (part 2)
+# for them, whatever the role; what earns each is in match-rubric.md. The labels are what the dashboard shows.
+part1_label = "Part 1"  # set me, such as "Financial reporting"
+part2_label = "Part 2"  # set me, such as "Audit and tax"
+# Prelim reads only the card title, to order the queue; it never drops a role. Each tier is a regex
+# (case-insensitive; <b> is a word boundary, <w> a word character) and its points, and the first tier that
+# matches wins. Part 1 tops at 40 and part 2 at 30. Strongest first. For example:
+#   part1_title_tiers = [ { re = '<b>(chartered accountant|ca)<b>', points = 40 }, { re = '<b>accountant<b>', points = 16 } ]
+part1_title_tiers = []  # set me
+part2_title_tiers = []  # set me

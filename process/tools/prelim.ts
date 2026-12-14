@@ -12,7 +12,7 @@
 import * as C from '../constants.ts'
 import { PY_WS, PYFLOAT, pyJson, type PyFloat } from '../lib/py.ts'
 import { jsonLoads } from '../lib/pyjson.ts'
-import type { Out } from './io.ts'
+import { Exit, type Out } from './io.ts'
 
 // Python's \w and \b are Unicode-aware. JS's are ASCII, so spell them out.
 const W = '[\\p{L}\\p{N}_]'
@@ -48,15 +48,25 @@ function tiers(): [RegExp, RegExp, RegExp] {
   return [matcher(c.home_tokens), matcher(c.anywhere_tokens), matcher(c.near_tokens)]
 }
 
-const FD_STRONG = rx('forward.?deploy(ed|ment)')
-const FD_MEDIUM = rx('<b>(customer|solutions?|delivery|implementation|deployment|field|' +
-                     'professional services)<b>[\\s\\-]*<w>*\\s*<b>(engineer|architect|lead|manager)<b>')
-const FD_MTS = rx('member of technical staff')
-const FD_WEAK = rx('<b>architect<b>')
-
-const AI_HEAD = rx('<b>(ai|gen[\\s\\-]?ai|llm|generative|agentic|applied ai|machine learning|ml)<b>' +
-                   '[\\s\\-/&,]*<w>*[\\s\\-/&,]*<b>(engineer|architect|lead|scientist|solutions?|platform)<b>')
-const AI_ANY = rx('<b>(ai|gen[\\s\\-]?ai|llm|generative|agentic|machine learning|ml|rag|nlp)<b>')
+// Parts 1 and 2 belong to the target role, so their title tiers come from [match] in inputs.toml: each a regex in
+// this file's dialect (<b> a word boundary, <w> a word character) and its points, the first match winning. A tier's
+// points are capped at the part's PRELIM_WEIGHTS value. stated 2026-12-14
+type Tiers = readonly (readonly [RegExp, number])[]
+let tierMemo: [Tiers, Tiers] | undefined
+function titleTiers(): [Tiers, Tiers] {
+  if (tierMemo) return tierMemo
+  const m = C.cfg().match
+  const w = C.PRELIM_WEIGHTS
+  const build = (key: string, list: readonly C.TitleTier[], cap: number): Tiers => list.map((t) => {
+    try { return [rx(t.re), Math.min(t.points, cap)] as const } catch (e) {
+      process.stderr.write(`inputs.toml: match.${key} has a bad regex ${JSON.stringify(t.re)}: ${(e as Error).message}\n`)
+      throw new Exit(2)
+    }
+  })
+  tierMemo = [build('part1_title_tiers', m.part1_title_tiers, w['fd']), build('part2_title_tiers', m.part2_title_tiers, w['ai'])]
+  return tierMemo
+}
+const tierPoints = (tiers: Tiers, t: string): number => tiers.find(([re]) => re.test(t))?.[1] ?? 0
 
 const SENIOR = rx('<b>(senior|sr\\.?|staff|principal|lead|head|distinguished|chief)<b>')
 const MANAGER = rx('<b>(manager|director)<b>')
@@ -93,17 +103,9 @@ export function prelim(title: unknown, company: unknown = '', location: unknown 
   const w = C.PRELIM_WEIGHTS
   const pen = C.PRELIM_PENALTIES
 
-  let fd: number
-  if (FD_STRONG.test(t)) fd = w['fd']
-  else if (FD_MEDIUM.test(t)) fd = 16
-  else if (FD_MTS.test(t)) fd = 10
-  else if (FD_WEAK.test(t)) fd = 6
-  else fd = 0
-
-  let ai: number
-  if (AI_HEAD.test(t)) ai = w['ai']
-  else if (AI_ANY.test(t)) ai = 18
-  else ai = 0
+  const [part1, part2] = titleTiers()
+  const fd = tierPoints(part1, t)
+  const ai = tierPoints(part2, t)
 
   const tier = reachTier((truthy(location) ? location : '') as string)
   const reach = Object.hasOwn(C.REACH_POINTS, tier) ? C.REACH_POINTS[tier] : C.cfg().unstated_points

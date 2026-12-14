@@ -19,8 +19,9 @@ because it creates the profile. `stated` 2026-11-02
 - `process/contracts.md` holds the machine contracts: columns, vocabularies, stage JSON and notes.md.
 - `process/runners/` holds one file per site with its access, harvest and apply mechanics.
 - `process/tools/ea-apply.ts` applies to one Easy Apply row in its own Chrome profile at `.playwright/linkedin`, through Playwright. `/hunt` runs it first for each `linkedin-ea` row, and the applier agent takes the row only when the script hands it back. `node process/tools/ea-apply.ts login` signs the candidate in once, by hand. `stated` 2026-11-25
-- `my-profile/` holds six required items: `profile.md`, `work-portfolio.md`, `faq.md`,
-  `inputs.toml`, `reply-rules.md` and `resume/`. It may also hold `interview-prep/`, which the
+- `my-profile/` holds seven required items: `profile.md`, `work-portfolio.md`, `faq.md`,
+  `inputs.toml`, `reply-rules.md`, `match-rubric.md` and `resume/`. `match-rubric.md` defines parts 1 and 2 of
+  the match score for the target role, so a candidate in any field uses the same engine. `stated` 2026-12-14 It may also hold `interview-prep/`, which the
   dashboard's Prep tab reads.
 - `my-profile/inputs.toml` holds every number. Markdown names the key and never the value.
 - `my-applications/` holds one folder per application sent, with the JD, the resume that went and notes

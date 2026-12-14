@@ -480,30 +480,27 @@ table names. A low `match` is not such a ground. `stated` 2026-11-26
 
 | Part | Points |
 |---|---|
-| FD signal | forward deployed 40; customer, solutions, delivery or implementation engineer or architect 16; member of technical staff 10; bare architect 6 |
-| AI signal | AI is the subject 30; AI is subordinate 18; none 0 |
+| Part 1 signal | the first tier of `match.part1_title_tiers` in `inputs.toml` that the title matches, up to 40; none 0 |
+| Part 2 signal | the first tier of `match.part2_title_tiers` that the title matches, up to 30; none 0 |
 | Reach | the reach points below |
 | Seniority | senior, staff, principal, lead or head 10; manager 8; unstated 5 |
 | Penalties | aggregator -8; pre-sales -10 |
 
 ### Match
 
-The matcher scores five parts from the JD and adds them up.
+The matcher scores five parts from the JD and adds them up. Parts 1 and 2 depend on the target role,
+so `P/match-rubric.md` defines them, and `engine.ts profile digest` prints that file. Their ledger
+columns stay `fd_30` and `ai_25` whatever the role. `stated` 2026-12-14
 
 | Part | Max | What earns it |
 |---|---|---|
-| fd | 30 | Hands-on building of AI systems and ownership of the outcome, for a customer or for the employer's own product. Support and pre-sales do not count |
-| ai | 25 | Agents, RAG, evals and orchestration |
+| part 1 (`fd_30`) | 30 | `## Part 1` in `P/match-rubric.md` |
+| part 2 (`ai_25`) | 25 | `## Part 2` in `P/match-rubric.md` |
 | reach | 20 | The reach points below |
 | level | 15 | Senior and above, at the pay floor |
 | stack | 10 | Overlap with the stack in `P/work-portfolio.md` |
 
-AI work is AI work, whether it is done for a customer or for the employer's own product. Score fd
-the same for both. `stated` 2026-11-26 Discovery with the users, designing the AI system with them
-and owning it through deployment and adoption earn fd, at an external client or inside the employer.
-Pre-sales, RFx responses, deal assurance and support still earn nothing. A role that only sets
-standards, strategy or governance and hands the build to others earns little. The title earns
-nothing, so score what the JD says the role does. `ours` 2026-10-16
+The title earns nothing, so score what the JD says the role does. `ours` 2026-10-16
 
 Score level from the years the JD body asks for when the title and the body disagree. A Senior title
 over an entry-level body scores as entry level. `ours` 2026-10-12 Years asked above the candidate's
@@ -523,7 +520,7 @@ whether it means anywhere or one country.
 
 The matcher also gives a semantic score: how much of the work the JD describes the portfolio shows,
 read against `P/work-portfolio.md`. It is a judgement about the work itself, not keyword overlap.
-Closeness to forward deployed work belongs to `fd_30`, not to semantic. `ours` 2026-10-12 The matcher
+Closeness to the work part 1 names belongs to part 1, not to semantic. `ours` 2026-10-12 The matcher
 quotes the JD lines it rests on. Under `scores.semantic_floor` the role is a wrong job. No other
 semantic band decides a role. `stated` 2026-11-26
 
@@ -593,7 +590,7 @@ These are the only grounds on which a sweep may drop a row. Each is a fact no JD
 - The role is gig work: paid interviewing, data gathering or labelling, screen recording, or coding tasks that train a model. `stated` 2026-11-25
 - The role or its form asks the candidate to join a hiring drive, walk-in drive or mass-hiring event. `stated` 2026-12-03
 - The role needs a move outside India. `stated` 2026-12-03
-- The JD turns on SOC 2, ISO 27001 or threat modelling, is an audit-type security architect role, or requires fine-tuning, open-source LLMs or small language models. `stated` 2026-12-03
+- Each line under `## Hard filters` in `P/match-rubric.md`, which holds the candidate's own. `stated` 2026-12-14
 - The stated maximum budget is below the candidate's ask by more than `pay_tolerance.below_pct` per cent. `stated` 2026-12-03
 
 An aggregator listing is not a drop. It takes the prelim penalty and is otherwise scored.
@@ -632,9 +629,9 @@ A role whose JD or apply chat asks the candidate to attend a walk-in or in-perso
 
 | Kind | When it fires |
 |---|---|
-| `primary skill` | The main work of the job is a skill in `deal_breakers.primary_skills`. The skill is the job itself or a core demanded requirement. One mention in a long list is not enough. An employer's name is not a skill, so an AI job at a company that sells such a platform is not that platform's job |
+| `primary skill` | The main work of the job is a skill in `deal_breakers.primary_skills`. The skill is the job itself or a core demanded requirement. One mention in a long list is not enough. An employer's name is not a skill. `P/match-rubric.md` under `## Not building` may say more |
 | `strict stack` | The JD demands a stack in `deal_breakers.stacks_lacked` in strict wording, with no alternative, and that stack is the job's main stack |
-| `not building` | The job is a kind of work in `deal_breakers.work_not_wanted`. A role that still designs and builds AI systems passes, whatever its title |
+| `not building` | The job is a kind of work in `deal_breakers.work_not_wanted`. A role whose main work is still what `## Not building` in `P/match-rubric.md` names passes, whatever its title |
 | `domain years` | The JD demands, in strict wording, years inside a domain that `P/work-portfolio.md` does not show |
 
 Strict wording demands the thing as a core requirement: "must have", "mandatory", "strong
@@ -1897,6 +1894,10 @@ Gmail and ends with `engine.ts preflight`. `/profile` then builds the profile, i
 `.claude/skills/profile/SKILL.md`: `inputs.toml`, the profile files, the resumes, the FAQ, interview
 preparation and the reply rules. The engine names nobody. Everything personal lives in `my-profile/`, which is
 gitignored. `stated` 2026-11-02
+
+The target role decides parts 1 and 2 of the match score, so `/profile` also writes `match-rubric.md` and
+the `[match]` table in `inputs.toml` for it. A candidate in any field, such as finance, uses the same engine
+with a rubric of their own. `stated` 2026-12-14
 
 ## R13: interview prep
 

@@ -37,7 +37,7 @@ export function local(key: string, dflt: string | null = null): string | null {
 }
 
 // The five files every profile folder holds, beside resume/. validate.ts checks the example folder against the same list.
-export const PROFILE_FILES = ['profile.md', 'work-portfolio.md', 'faq.md', 'inputs.toml', 'reply-rules.md'] as const
+export const PROFILE_FILES = ['profile.md', 'work-portfolio.md', 'faq.md', 'inputs.toml', 'reply-rules.md', 'match-rubric.md'] as const
 
 // Throws ProfileError when my-profile/ does not exist, or lacks one of PROFILE_FILES.
 function check(): void {
@@ -114,6 +114,14 @@ function digest(out: Out): number {
     }
     parts.push(`# ${name}, digest\n\n${blocks.join('\n\n')}`)
   }
+  // Parts 1 and 2 of the match belong to the target role, so the profile defines them. stated 2026-12-14
+  let rubric: string
+  try { rubric = readFileSync(rootOrExit('match-rubric.md'), 'utf8').trim() } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e
+    process.stderr.write('profile digest: match-rubric.md is missing; copy it from my-profile.example/ and fill it in with /profile\n')
+    return 2
+  }
+  parts.push(`# match-rubric.md\n\n${rubric.replace(/^# .*\n+/u, '')}`)
   out(parts.join('\n\n') + '\n')
   return 0
 }
@@ -123,7 +131,8 @@ const HELP = USAGE + `
 Print the profile folder, my-profile. Exits 2 when it is missing.
 
 digest prints the sections of profile.md and work-portfolio.md that the matcher reads, which leaves out Private pay and
-Pay and notice. It exits 2 when the portfolio has no Caveats section.
+Pay and notice, then the whole of match-rubric.md. It exits 2 when the portfolio has no Caveats section or the rubric
+is missing.
 
 options:
   -h, --help  show this help message and exit
