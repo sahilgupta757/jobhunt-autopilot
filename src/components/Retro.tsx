@@ -317,6 +317,7 @@ function Detail({ item, done, jobs, opened, onOpen, onDone }: {
 function ended(c: Card): string {
   if (c.column === 'applied') return c.appliedDate ? `Applied ${shortDate(c.appliedDate.slice(0, 10))}` : 'Applied'
   if (c.column === 'dropped') return c.dropReason ? `${c.dropReason.type}${c.dropReason.text ? `: ${c.dropReason.text}` : ''}` : 'Dropped'
+  if (c.ledgerStatus === 'account') return 'Needs an account'
   return c.column === 'new' ? 'Back in New' : 'Back in Processing'
 }
 

@@ -4,7 +4,7 @@ This is the design for the whole dashboard. Every screen follows it, including L
 
 ## Rules
 
-1. The rail holds two groups. Jobs holds Today, Campaigns, Hunt, Retro and Outreach. Prepare holds Interviews, Interview prep, Profile, Learn and Notebook. The app opens on Today unless the link names another place.
+1. The rail holds two groups. Jobs holds Today, Campaigns, Hunt, Retro, Outreach and Prospects. Prepare holds Interviews, Interview prep, Profile, Projects, Learn and Notebook. Projects reads the private my-projects/ folder with Learn's chapter reader. The app opens on Today unless the link names another place.
 2. A screen never shows two rows of tabs. A second level is either one segmented control in the page bar or one row of tabs under the stat strip.
 3. Each page opens with a title that states what is true now, such as "6 roles need you". A title that only names the page has failed. Interview prep keeps its question, "What do you want to prep for today?".
 4. A screen has one primary action, at most. Everything occasional goes in a menu.
@@ -111,7 +111,7 @@ Space and shape:
 
 ## Navigation state
 
-- `TabKey` is `today | campaigns | jobs | interviews | prep | profile | learn | notebook`. A new `JobsView` is `hunt | retro | outreach`.
+- `TabKey` is `today | campaigns | jobs | interviews | prep | profile | learn | notebook`. A new `JobsView` is `hunt | retro | outreach | prospects`.
 - Prefs move to `hunt-board:prefs:v3`, migrating from v2: `hunt` and `retro` become `jobs` with that view. A link with no hash opens Today.
 - Every saved link keeps working. `#hunt/...` and `#retro/...` open Jobs with that view. `#prep`, `#profile`, `#notebook` and `/learn/...` are unchanged. `#interviews/<folder>` is new, so interview bookmarks stop being dead links. Notebook's link pattern accepts all of them, including `#retro`.
 - `/learn/interview` opens the Interview prep tab on the question bank.
@@ -135,7 +135,7 @@ Hunt:
 
 - Title is the count of held and Pair applications roles together, as in "6 roles need you", or "Nothing needs you" at zero. The sub line is one sentence about the last hunt. This replaces `StatRow`.
 - The page bar holds the List and Board control and a `Display` menu holding grouping, dropped roles and sort. Under it the filter row shows the Roles cap and count, then four dashed filter chips: the hunt, sources, statuses and match. Each chip is a menu, and an active one turns accent. Clear appears while any filter is set. Search sits on the right, and `/` focuses it.
-- A board card holds a company tile, the title, the company, the lane tag and the fit bar. A held or Pair applications card adds its one reason. Nothing else. The board's columns are lanes on `--sub` with a state label and a count at the top, and its cards are ringed panels. A selected card has a 2px accent ring.
+- A board card holds a company tile, the title, the company, the lane tag and the fit bar. A held or Pair applications card adds its one reason. A Dropped card adds a muted pin on its own line under the lane row, one to three words naming the cause, with the full reason on hover. Nothing else. The board's columns are lanes on `--sub` with a state label and a count at the top, and its cards are ringed panels. A selected card has a 2px accent ring.
 - The drawer is 640px wide. It covers the list below 1360px and pushes it aside above. Its head is three rows: the title with bookmark and close, then company, status, score and the posting link, then the fix buttons with the Overview, JD and Resume control. Overview opens with the status and reason. Score bars, evidence, keywords and history are collapsed sections below.
 - The list is the shared table, flush on the work area. Its columns are Role, Location, Match, Status, Applied and Found. The role cell holds a company tile, the title, the lane as a segment tag and any warning dot, over the company and work mode. Status is a state label with the held reason beside it. Sort by company stays in the Display menu. As the list narrows, Applied goes first, then Location, then Found and Match.
 - A selected row has `--selected` and a 2px accent bar on its left. There is no checkbox column, because no bulk action exists.
@@ -146,9 +146,11 @@ Retro:
 - Title is the unresolved count, as in "4 questions need you". The screen is a list and a detail desk. The list holds the unresolved items first, and the detail shows the selected item with its actions. A row's actions show only while it is selected.
 - Resolved items sit in the list below the open ones. A switch in the page bar picks Questions or Numbers. The hunt numbers are behind Numbers, under a sentence heading that states the main finding.
 
-Outreach is the Outbox. It reads `my-sessions/ledger/contacted.csv` and `outreach.csv`, and sends one approved reply per click. The title is, for example, "34 of 54 people on the list contacted, 4 replied". A switch in the page bar picks Outbox or Closed. Outbox groups people by whether they wait on the candidate or on the other person, and Closed holds the finished conversations. A list row has four lines: the name with its age, the company or the channel, the latest note, and the status. The detail is the thread, with an About card under it for the company, the channel with its last touch, and the week's invitations against the cap.
+Outreach is the Outbox. It reads `my-sessions/ledger/contacted.csv` and `outreach.csv`, and sends one approved reply per click. The title is, for example, "34 of 54 people on the list contacted, 4 replied". A switch in the page bar picks Outbox or Closed. Outbox groups people by whether they wait on the candidate or on the other person, and Closed holds the finished conversations. A list row has four lines: the name with its age, the company or the channel, the latest note, and the status. The detail is a chat, with the oldest message at the top. The other person's messages sit on the left and the candidate's on the right. Each message shows who sent it, a channel tag and its time. The tag is LinkedIn, Gmail or Naukri. A quiet centred date line separates the days. A long message shows its first lines with a Show all button. A Where it stands block sits under the last message. It says who is waiting on whom and the next step, and it holds the drafted reply with Edit, Skip and Send. Send and Skip behave as before. A person who belongs to a prospect gets an Open the prospect link. An About card holds the company, the channel with its last touch, and the week's invitations against the cap.
 
-Outbox has two groups, Waiting for you and Sent, and a Closed view. Each outcome keeps one status, and a queued, running, failed or unknown send shows as one reason line in the pane, never as a new status. The conversation is plain text: mail they sent is never linked or rendered as markup. A conversation with saved copies missing says so in a plain note above the timeline.
+Outbox has two groups, Waiting for you and Sent, and a Closed view. Each outcome keeps one status, and a queued, running, failed or unknown send shows as one reason line in the pane, never as a new status. The conversation is plain text: mail they sent is never linked or rendered as markup. Summary notes with no saved text show as centred summary cards.
+
+Prospects lists employer conversations, grouped Active, Dormant and Closed. The detail pane opens with a header holding a status chip and tags, then the brief, one chip per person with the email on hover, where it stands, the questions for /retro and a timeline. Consecutive messages in one thread are one card. The screen only reads `my-prospects/`.
 
 ## Interviews
 

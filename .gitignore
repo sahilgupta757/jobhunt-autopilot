@@ -4,6 +4,7 @@ my-sessions/
 # Application folders and the candidate profile
 my-applications/
 my-interviews/
+my-prospects/
 my-notebook/
 my-learn/
 my-phone/
@@ -37,3 +38,6 @@ scratchpad/
 
 # The private data backup, see process/tools/my-data.sh
 .my-data.git/
+
+# Past projects, read in the Projects area. Private: never in the phone copy
+my-projects/

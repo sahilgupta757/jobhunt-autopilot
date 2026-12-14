@@ -1,12 +1,13 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { CircleMinus, Clock, Inbox, PenLine, Reply, Send, SkipForward, UserCheck, type LucideIcon } from 'lucide-react'
 import { PageHeader } from './PageHeader.tsx'
 import { Avatar, Fraction, StateLabel, Tile } from './Chip.tsx'
 import { EmptyState, ListDetail, ListRow } from './ui.tsx'
-import { loadContacts, inviteWeek, groupByWait, parse, timeline, type Contact } from '../data/outreach.ts'
+import { loadContacts, inviteWeek, groupByWait, parse, timeline, type Contact, type TimelineEntry } from '../data/outreach.ts'
 import { conversation, resolveSend, sendDraft, skipDraft, type Conversation as Conv } from '../data/heldApi.ts'
 import { isActive } from '../data/retro.ts'
 import { maskPay } from '../data/holds.ts'
+import { addr, go } from './nav.ts'
 import { age, label, longDate, shortDate, type Tone } from './format.ts'
 
 // The status keeps its words from outreach.ts. Its tone says whose move it is: amber for the candidate's,
@@ -146,25 +147,8 @@ function Conversation({ c }: { c: Contact }) {
       </div>
       <dl className="ob-rows">{rows.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
       {data.gap && <p className="ctx-note">{data.gap}</p>}
-      {entries.length === 0 ? <p className="ctx-note">Nothing was saved for this person.</p> : (
-        <ol className="th-list">
-          {entries.map((e, i) => (
-            <li key={i}>
-              {e.dir === 'in' ? <Avatar name={e.who || c.name} small /> : <span className="th-me" aria-hidden="true"><Send size={12} /></span>}
-              <div className={`th-msg${e.dir === 'out' ? ' out' : ''}`}>
-                <div className="th-msg-head">
-                  <b>{e.head ?? (e.dir === 'out' ? 'Sent' : 'Received')}</b>
-                  <span className="who-sub"><span>{label(e.channel)}</span>{e.subject && <span>{e.subject}</span>}</span>
-                  {e.at && <time>{when(e.at)}</time>}
-                </div>
-                <p className="ob-pre">{e.text}</p>
-                {e.attachments && <div className="th-msg-foot">Attachment: {e.attachments}</div>}
-                {e.note && <div className="th-msg-foot">{e.note}</div>}
-              </div>
-            </li>
-          ))}
-        </ol>
-      )}
+      {entries.length === 0 ? <p className="ctx-note">Nothing was saved for this person.</p> : <Chat entries={entries} c={c} />}
+      <Stands c={c} prospect={data.prospect ?? null} hasDraft={!!draft}>
       {draft && (
         <div className="ob-draft">
           <div className="ob-draft-head"><span className="cap">Draft waiting for you</span></div>
@@ -188,7 +172,80 @@ function Conversation({ c }: { c: Contact }) {
           <button className="btn" disabled={busy} onClick={() => void act(() => resolveSend(c.ref, false))}>It did not go out</button>
         </div>
       )}
+      </Stands>
     </>
+  )
+}
+
+// The channel a message travelled on, as the candidate names it.
+const SOURCE = (ch: string): string => (ch === 'email' || ch === 'gmail' ? 'Gmail' : ch === 'naukri' ? 'Naukri' : 'LinkedIn')
+const sender = (e: TimelineEntry, c: Contact): string => (e.dir === 'out' ? 'You' : (e.who ?? '').split(' (to ')[0].replace(/\s*<[^>]*>/gu, '').trim() || c.name)
+const CLAMP = 6
+
+// A long message shows its first lines and opens the rest in place.
+function Text({ text }: { text: string }) {
+  const [open, setOpen] = useState(false)
+  const lines = text.split('\n')
+  const long = lines.length > CLAMP || text.length > 600
+  const shown = long && !open ? (lines.length > CLAMP ? lines.slice(0, CLAMP).join('\n') : text.slice(0, 600).trimEnd()) + '…' : text
+  return (
+    <>
+      <p className="ob-pre">{shown}</p>
+      {long && <button type="button" className="cv-more" aria-expanded={open} onClick={() => setOpen((v) => !v)}>{open ? 'Show less' : 'Show all'}</button>}
+    </>
+  )
+}
+
+// The saved messages and the ledger's summaries, oldest at the top. Theirs sit on the left and the candidate's on the right.
+function Chat({ entries, c }: { entries: TimelineEntry[]; c: Contact }) {
+  let day = ''
+  return (
+    <ol className="cv" aria-label="Conversation">
+      {entries.map((e, i) => {
+        const d = e.at.slice(0, 10)
+        const sep = d && d !== day
+        if (d) day = d
+        const text = maskPay(e.text)
+        return (
+          <Fragment key={i}>
+            {sep && <li className="cv-day"><time dateTime={d}>{longDate(d)}</time></li>}
+            <li className={`cv-row ${e.dir || 'none'}`}>
+              <div className="cv-msg">
+                <div className="cv-head">
+                  <b>{e.dir === '' ? e.head ?? 'Note' : sender(e, c)}</b>
+                  <span className="tag small">{SOURCE(e.channel)}</span>
+                  {e.at.length > 10 && <time className="num">{e.at.slice(11, 16)}</time>}
+                </div>
+                {e.subject && <p className="cv-sub">{e.subject}</p>}
+                <Text text={text} />
+                {e.attachments && <div className="th-msg-foot">Attachment: {e.attachments}</div>}
+                {e.note && <div className="th-msg-foot">{e.note}</div>}
+              </div>
+            </li>
+          </Fragment>
+        )
+      })}
+    </ol>
+  )
+}
+
+// The foot of the chat: whose move it is and the next step, from the row's own fields. The draft and its buttons are its children.
+function Stands({ c, prospect, hasDraft, children }: { c: Contact; prospect: string | null; hasDraft: boolean; children: ReactNode }) {
+  const first = c.name.split(' ')[0]
+  const move = c.replied || c.wait === 'you' ? 'Waiting on you.' : c.wait === 'them' ? `Waiting on ${first}.` : `Closed. ${c.status}.`
+  const next = hasDraft ? 'Read the draft below, then send or skip it.'
+    : c.wait === 'you' ? 'Run /retro to draft the reply.'
+    : c.wait === 'them' ? (c.channel === 'connect' ? 'Nothing to do until they accept the invitation.' : 'Nothing to do until they answer.')
+    : 'No next step.'
+  const last = c.notes.length > 0 ? maskPay(parse(c.notes[c.notes.length - 1]).text) : ''
+  return (
+    <section className="cv-stands" aria-label="Where it stands">
+      <h2 className="pr-h">Where it stands</h2>
+      <p><b>{move}</b> {next}</p>
+      <p className="muted">{c.status}{c.date ? `. Last touch ${shortDate(c.date)}, ${age(c.date)}` : ''}.{last && ` Latest note: ${last}`}</p>
+      {prospect && <p className="pr-link"><a href={addr('prospects', prospect)} onClick={(e) => { e.preventDefault(); go(addr('prospects', prospect)) }}>Open the prospect</a></p>}
+      {children}
+    </section>
   )
 }
 

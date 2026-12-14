@@ -28,8 +28,14 @@ export const EMPTY_CHAPTER: ChapterProgress = {
   lastAt: 0,
 };
 
-const chapterKey = (id: string) => `fde:chapter:${id}`;
+// A chapter id that starts with "proj-" belongs to the private Projects area. Its progress stays under the proj: prefix,
+// which is neither mirrored nor synced to the phone copy, and it never enters Learn's review deck or last position.
+export const PROJ = "proj-";
+const isProj = (id: string) => id.startsWith(PROJ);
+const chapterKey = (id: string) => (isProj(id) ? `proj:chapter:${id.slice(PROJ.length)}` : `fde:chapter:${id}`);
 const LAST_KEY = "fde:last";
+const PROJ_LAST_KEY = "proj:last";
+const lastKey = (chapterId: string) => (isProj(chapterId) ? PROJ_LAST_KEY : LAST_KEY);
 
 export function getChapterProgress(id: string): ChapterProgress {
   return readKey<ChapterProgress>(chapterKey(id), EMPTY_CHAPTER);
@@ -59,13 +65,13 @@ export const getLastPosition = () => readKey<LastPosition | null>(LAST_KEY, null
 
 /** Opening a chapter passes no section, and that must not wipe the saved one. */
 export function setLastPosition(chapterId: string, sectionId?: string, blockId?: string): void {
-  const cur = getLastPosition();
+  const cur = readKey<LastPosition | null>(lastKey(chapterId), null);
   if (cur && cur.chapterId === chapterId && (sectionId === undefined || (cur.sectionId === sectionId && cur.blockId === blockId))) return;
-  writeKey<LastPosition>(LAST_KEY, { chapterId, sectionId, blockId, at: Date.now() });
+  writeKey<LastPosition>(lastKey(chapterId), { chapterId, sectionId, blockId, at: Date.now() });
 }
 
-export function useLastPosition(): LastPosition | null {
-  return useStored<LastPosition | null>(LAST_KEY, null);
+export function useLastPosition(projects = false): LastPosition | null {
+  return useStored<LastPosition | null>(projects ? PROJ_LAST_KEY : LAST_KEY, null);
 }
 
 export function recordWidget(chapterId: string, widgetKey: string, verdict: string): void {
@@ -74,7 +80,7 @@ export function recordWidget(chapterId: string, widgetKey: string, verdict: stri
 
 export function recordQuiz(chapterId: string, quizId: string, choice: number, correct: boolean): void {
   update(chapterId, (p) => ({ ...p, quiz: { ...p.quiz, [quizId]: { choice, correct, at: Date.now() } } }));
-  recordQuizResult(quizId, correct);
+  if (!isProj(chapterId)) recordQuizResult(quizId, correct);
 }
 
 export function clearQuiz(chapterId: string, quizId: string): void {

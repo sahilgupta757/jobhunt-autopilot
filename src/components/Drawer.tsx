@@ -117,13 +117,14 @@ function Overview({ card: c, session, setLeadHost }: { card: Card; session: bool
   const ctx = roleCtx(c, 'evidence', 'overview')
   const holds = (c.holdReasons ?? []).map((r) => classify(r, false))
   // One step for each kind, however many reasons share it. A row with no recorded reason gets the free-text step.
-  const steps = [...new Set(holds.map((h) => INFO[h.kind].step))]
+  const account = c.ledgerStatus === 'account'
+  const steps = account ? ['Click Open link and make the account yourself. Then click Account created, and Claude sends the form.'] : [...new Set(holds.map((h) => INFO[h.kind].step))]
   if (steps.length === 0) steps.push(INFO.question.step)
   const facts = [c.location, c.workMode && human(c.workMode), c.dateFound && `found ${shortDate(c.dateFound)}`, c.appliedDate && `applied ${shortDate(c.appliedDate)}`].filter(Boolean).join(', ')
   return (<>
     <section className="dr-sec dr-state">
       {c.holdReasons ? (<>
-        <h3>Why it was held</h3>
+        <h3>{account ? 'Why it needs an account' : 'Why it was held'}</h3>
         {holds.length === 0 ? <p className="none">No reason is recorded on this row.</p> : (
           <ul className="dr-kw">
             {holds.map((h, i) => (
@@ -241,7 +242,7 @@ function NewLead({ st }: { st: HeldStatus | null }) {
     <p className="muted">{st.laneLive === false
       ? 'Its source is not live, so no hunt or Start now will work it.'
       : `The next hunt reads its JD and scores it. Start now does that at once and sends it if the form is clean. ${AFTER_MATCH}`}</p>
-    {st.agesOut && <p className="muted">If it is still new at the first hunt on or after {longDate(st.agesOut)}, that hunt drops it as too old.</p>}
+    {st.agesOut && <p className="muted">If it is not sent by the first hunt on or after {longDate(st.agesOut)}, that hunt drops it as too old.</p>}
   </>)
 }
 

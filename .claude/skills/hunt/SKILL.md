@@ -1,9 +1,9 @@
 ---
 name: hunt
-description: Runs one job hunt from sweep to submit without stopping. /hunt go (or a bare /hunt) follows process/instructions.md steps 0 to 4 on every live lane, submits every clean form and holds the rest for /retro. /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --hirist or /hunt --remote-boards runs one lane only. /hunt status prints a read-only report. /hunt --dry-run runs the whole flow, with or without a lane flag, and submits nothing.
-argument-hint: "[go | --dry-run | --linkedin-ea | --linkedin-ex | --naukri | --hirist | --remote-boards | status]"
+description: Runs one job hunt from sweep to submit without stopping. /hunt go (or a bare /hunt) follows process/instructions.md steps 0 to 4 on every live lane, submits every clean form and holds the rest for /retro. /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --naukri-search, /hunt --hirist, /hunt --uplers or /hunt --remote-boards runs one lane only. /hunt status prints a read-only report. /hunt --dry-run runs the whole flow, with or without a lane flag, and submits nothing.
+argument-hint: "[go | --dry-run | --linkedin-ea | --linkedin-ex | --naukri | --naukri-search | --hirist | --uplers | --remote-boards | status]"
 disable-model-invocation: true
-allowed-tools: Read, Write, Edit, Grep, Glob, Agent, Bash(node process/engine.ts:*), Bash(cp -R my-sessions/ledger:*), Bash(node process/tools/ea-apply.ts:*), Bash(node process/tools/naukri.ts:*), Bash(node process/tools/hirist.ts:*), Bash(node process/tools/li-harvest.ts:*), Bash(node process/tools/li-score.ts:*), Bash(git status:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*)
+allowed-tools: Read, Write, Edit, Grep, Glob, Agent, Bash(node process/engine.ts:*), Bash(cp -R my-sessions/ledger:*), Bash(node process/tools/ea-apply.ts:*), Bash(node process/tools/naukri.ts:*), Bash(node process/tools/li-harvest.ts:*), Bash(node process/tools/li-score.ts:*), Bash(git status:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*)
 ---
 
 # /hunt
@@ -28,15 +28,15 @@ started this run, verbatim>"`, as R7 says. Each applier brief carries that line 
 A lane is live when it is in `search.live_sources` in the profile's `inputs.toml` and has a runner
 file. Preflight prints the live lanes on its `Lanes:` line. While the LinkedIn security cooldown runs,
 it leaves both LinkedIn lanes off that line and names them on a `Paused:` line. The hunt then works
-`naukri`, `naukri_search`, `hirist`, `remote_boards` and `career_page` only, as R9 says. `naukri` is first on the `Lanes:` line when it is live.
+`naukri`, `naukri_search`, `hirist`, `uplers`, `remote_boards` and `career_page` only, as R9 says. `naukri` is first on the `Lanes:` line when it is live.
 
-## /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --hirist or /hunt --remote-boards
+## /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --naukri-search, /hunt --hirist, /hunt --uplers or /hunt --remote-boards
 
-The flag runs one lane only, except `--naukri`, which runs both Naukri lanes. `--linkedin-ea` is lane `linkedin-ea`, the Easy Apply roles.
+The flag runs one lane only, except `--naukri`, which runs both Naukri lanes. Any lane flags may be given together, as `/hunt --naukri --uplers`, and then the run works each named lane: pass `--lanes <lane> <lane>` to `session open` and dispatch one sweep agent for each in step 2. `--linkedin-ea` is lane `linkedin-ea`, the Easy Apply roles.
 `--linkedin-ex` is lane `linkedin-ex`, the roles that apply through an external link. `--naukri` is
 lane `naukri`, the recruiter invites in the Naukri inbox, together with lane `naukri_search`, the roles found by search on
-Naukri, when it is live. Pass whichever of the two are live, invites first, as `--lanes naukri naukri_search`. `--hirist` is lane `hirist`, the roles found
-by search on Hirist. `--remote-boards` is lane `remote_boards`, the remote roles read from the public feeds of Remote OK, Himalayas, Remotive and We Work Remotely. Follow the
+Naukri, when it is live. Pass whichever of the two are live, invites first, as `--lanes naukri naukri_search`. `--naukri-search` alone is lane `naukri_search` only. `--hirist` is lane `hirist`, the roles found
+by search on Hirist. `--uplers` is lane `uplers`, the roles found by search on Uplers and applied with Apply Now. `stated` 2026-12-02 `--remote-boards` is lane `remote_boards`, the remote roles read from the public feeds of Remote OK, Himalayas, Remotive and We Work Remotely. Follow the
 same steps as a bare `/hunt`, with two changes. Pass `--lanes <lane>` to `session open` in step 1,
 and dispatch the sweep agent for that lane only in step 2. If the lane is on neither preflight's
 `Lanes:` line nor its `Paused:` line, or `session open` exits 2, stop and tell the candidate which lanes
@@ -62,5 +62,5 @@ Run `node process/engine.ts status`, show its output and stop. It changes nothin
 
 ## Arguments
 
-The arguments are `go`, `status`, `--dry-run`, `--linkedin-ea`, `--linkedin-ex`, `--naukri`, `--hirist` and `--remote-boards`. Any other argument
-gets a one-line reply naming the eight that exist.
+The arguments are `go`, `status`, `--dry-run`, `--linkedin-ea`, `--linkedin-ex`, `--naukri`, `--naukri-search`, `--hirist`, `--uplers` and `--remote-boards`. Any other argument
+gets a one-line reply naming the ten that exist. The lane flags may be combined.

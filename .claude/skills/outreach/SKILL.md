@@ -28,7 +28,9 @@ every thread, drafts the replies and sends each one after the candidate says sen
 refuses, because a security cooldown is running, report its `STOP:` line in
 chat and stop, because no run folder exists. An open retro run only prints a `WARN:` line, so the run
 goes on and the parent logs that line. `stated` 2026-11-25 The run ends with `outreach close`. Report its line, the
-`prospect send` line and any `STOPPED` line. `stated` 2026-11-02
+`prospect send` line and any `STOPPED` line. `stated` 2026-11-02 That close also files the run's sends onto
+existing prospects, with no go-ahead and no question, and the run still never reads the mailbox or the
+LinkedIn inbox. `stated` 2026-11-30
 
 `--connect-only` changes the `roles` and `posts` lanes. Each person who is not a connection gets a bare
 connection request with no note, sent in O1c by `li-msg.ts` in the candidate's location order, and the

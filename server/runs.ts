@@ -5,14 +5,17 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import { basename, join } from 'node:path'
 import { readDicts } from '../process/lib/csv.ts'
-import { laneOf } from '../process/lib/lane.ts'
+import { laneOf as outreachLaneOf } from '../process/lib/lane.ts'
 import { sessionStamp } from '../process/lib/sessionName.ts'
-import { liveRuns } from '../process/constants.ts'
+import { liveRuns, pausedRuns } from '../process/constants.ts'
 import { REPO } from '../process/tools/profiles.ts'
 import { sendJson } from './util.ts'
+import { laneOf } from './lanes.ts'
 
 const SESSIONS = join(REPO, 'my-sessions')
 const LEDGER = join(SESSIONS, 'ledger')
+
+export interface Count { found: number; applied: number; held: number }
 
 export interface Run {
   name: string
@@ -25,11 +28,11 @@ export interface Run {
   found: number          // hunt: roles found. outreach: people drafted
   applied: number        // hunt: roles applied. outreach: messages sent
   held: number           // hunt: held and blocked rows
-  replies: number
-  ids: string[]          // hunt: the rows on its board
+  replies: number        // outreach: replies from people messaged. hunt: 0, the screen counts hunt replies from the ledger
+  by: Record<string, Count> // hunt: this run's rows counted under the channel each came through; empty for outreach
   last: string           // the last log line, without its timestamp
 }
-export interface OpenRun { name: string; kind: 'hunt' | 'outreach' | 'retro'; started: string; updated: string; applied: number; held: number; last: string }
+export interface OpenRun { name: string; kind: 'hunt' | 'outreach' | 'retro'; started: string; updated: string; applied: number; held: number; last: string; paused?: boolean }
 
 const read = (path: string): string => { try { return readFileSync(path, 'utf8') } catch { return '' } }
 
@@ -67,7 +70,6 @@ function lanesOf(swept: string[], board: Record<string, string>[]): string[] {
 }
 
 function runs(): Run[] {
-  const responded = new Set(readDicts(read(join(LEDGER, 'prospects.csv'))).rows.filter((r) => (r['response'] ?? '').trim() !== '').map((r) => r['id'] ?? ''))
   const contacted = readDicts(read(join(LEDGER, 'contacted.csv'))).rows
   const out: Run[] = []
   let names: string[] = []
@@ -87,37 +89,48 @@ function runs(): Run[] {
       const worked = named.length ? named : [...(/  roles: \d/u.test(notes) ? ['roles'] : []), ...(/  posts: /u.test(notes) ? ['posts'] : []), ...(/  connections: \d/u.test(notes) ? ['connections'] : [])]
       if (worked.length === 0) {
         out.push({ ...base, kind, lanes: [], found: 0, applied: sent === undefined ? int(f['replied']) : int(sent),
-          held: int(f['held']), replies: contacted.filter((r) => r['session'] === name && (r['replied_date'] ?? '') !== '').length, ids: [] })
+          held: int(f['held']), replies: contacted.filter((r) => r['session'] === name && (r['replied_date'] ?? '') !== '').length, by: {} })
       }
       for (const lane of worked) {
-        const mine = contacted.filter((r) => r['session'] === name && laneOf(r) === lane)
+        const mine = contacted.filter((r) => r['session'] === name && outreachLaneOf(r) === lane)
         out.push({ ...base, kind, lanes: [lane], found: int(new RegExp(`${lane}: .*?(\\d+) drafted`, 'u').exec(notes)?.[1]),
           applied: lane === 'roles' ? forRoles : lane === 'connections' ? 0 : sent === undefined ? int(f['replied']) : int(sent) - forRoles,
-          held: mine.filter((r) => (r['pending'] || r['status']) === 'drafted').length, replies: mine.filter((r) => (r['replied_date'] ?? '') !== '').length, ids: [] })
+          held: mine.filter((r) => (r['pending'] || r['status']) === 'drafted').length, replies: mine.filter((r) => (r['replied_date'] ?? '') !== '').length, by: {} })
       }
       continue
     }
     const board = readDicts(read(join(SESSIONS, name, 'board.csv'))).rows as Record<string, string>[]
-    const ids = board.filter((r) => !/^(?:backlog|seeded): /u.test(r['note'] ?? '')).map((r) => r['id']).filter(Boolean)
+    // A backlog or seeded row was found by an earlier run, so it counts here only when this run sent or held it.
+    const by: Run['by'] = {}
+    for (const r of board) {
+      const lane = laneOf(r['source'] ?? '', r['channel'] ?? '')
+      if (!lane) continue
+      const c = (by[lane] ??= { found: 0, applied: 0, held: 0 })
+      if (!/^(?:backlog|seeded): /u.test(r['note'] ?? '')) c.found++
+      if (r['lane'] === 'sent') c.applied++
+      if (r['lane'] === 'held' || r['lane'] === 'blocked') c.held++
+    }
     // Until `session sweep` writes sources_swept, an open hunt takes its lanes from its board, backlog included, so its campaign shows Running. A seeded row is a single-row run and names no lane.
     const swept = list(f['sources_swept']).length || base.phase === 'closed' ? list(f['sources_swept']) : [...new Set(board.filter((r) => !/^seeded: /u.test(r['note'] ?? '')).map((r) => r['source'] ?? '').filter(Boolean))]
     out.push({ ...base, kind, lanes: lanesOf(swept, board), found: int(f['roles_harvested']), applied: int(f['applied']),
-      held: int(f['held']) + int(f['blocked']), replies: ids.filter((id) => responded.has(id)).length, ids })
+      held: int(f['held']) + int(f['blocked']), replies: 0, by })
   }
   return out.sort((a, b) => Date.parse(b.started) - Date.parse(a.started))
 }
 
-// The open run, by the engine's own test: phase is not closed and notes.md changed within live_run_stale_hours.
+// The open run, by the engine's own test: phase is not closed or paused and notes.md changed within live_run_stale_hours.
+// With none open, a paused /retro sitting shows with `paused: true`.
 const mtime = (dir: string): number => { try { return statSync(join(dir, 'notes.md')).mtimeMs } catch { return 0 } }
 
 function open(): OpenRun | null {
   try {
-    const dir = liveRuns(['hunt', 'outreach', 'retro']).sort((a, b) => mtime(a) - mtime(b)).at(-1)
+    const live = liveRuns(['hunt', 'outreach', 'retro']).sort((a, b) => mtime(a) - mtime(b)).at(-1)
+    const dir = live ?? pausedRuns(['retro']).at(-1)
     if (!dir) return null
     const notes = read(join(dir, 'notes.md'))
     const f = front(notes)
     const kind = sessionStamp(basename(dir))?.kind as OpenRun['kind']
-    return { name: basename(dir), kind, started: f['started'] ?? '', updated: f['updated'] ?? '', applied: int(f['applied']), held: int(f['held']), last: lastLog(notes) }
+    return { name: basename(dir), kind, started: f['started'] ?? '', updated: f['updated'] ?? '', applied: int(f['applied']), held: int(f['held']), last: lastLog(notes), ...(live ? {} : { paused: true }) }
   } catch { return null }
 }
 

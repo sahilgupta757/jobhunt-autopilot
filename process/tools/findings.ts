@@ -559,7 +559,7 @@ export function heldSkipped(since: Date | null): number {
     && !(rget(r, 'notes') ?? '').includes(C.HELD_AGED) && !(rget(r, 'notes') ?? '').includes(C.EA_FLOOR_REASON) && !(rget(r, 'notes') ?? '').includes(C.NS_FLOOR_REASON) && (rget(r, 'date_found') ?? '') >= from).length
 }
 
-const OPEN_STATUS = (status: string): boolean => !['applied', 'skipped', 'wrong_job', 'dropped'].includes(status) && !C.HELD_STATUSES.has(status)
+const OPEN_STATUS = (status: string): boolean => !['applied', 'skipped', 'wrong_job', 'dropped'].includes(status) && !C.WAITING_STATUSES.has(status)
 
 // Everything that stopped without a question or a held row, one line each: board rows in the blocked lane whose prospect is
 // still open, files in .stage/*/rejected/, failed sources, runs left open and not touched for budgets.live_run_stale_hours,
@@ -571,7 +571,7 @@ export function stuckItems(): string[] {
   for (const d of sessions()) {
     const name = basename(pyPath(d))
     const front = readFront(join(d, NOTES))
-    if (front['phase'] !== 'closed' && C.isStaleRun(d)) out.push(`Run left open: ${name}, phase ${front['phase'] ?? '-'}`)
+    if (front['phase'] !== 'closed' && front['phase'] !== 'paused' && C.isStaleRun(d)) out.push(`Run left open: ${name}, phase ${front['phase'] ?? '-'}`)
     if (pyStr(front['retro_done'] ?? 'no') === 'yes' || !name.endsWith('-' + C.SESSION_SUFFIX)) continue
     const blocked = csvRows(join(d, 'board.csv')).filter((r) => rget(r, 'lane') === 'blocked' && OPEN_STATUS(status.get(rget(r, 'id', '') ?? '') ?? 'new'))
     if (blocked.length) out.push(`Blocked lane: ${blocked.length} row(s) in ${name}: ${cut(blocked.map((r) => rget(r, 'id')).join(', '), 100)}`)
@@ -689,12 +689,28 @@ export function heldRows(): Dict[] {
   return out
 }
 
+// prospects.csv rows at `account`, oldest first: the apply page the applier saved, else the listing, and the day of the wall.
+export function accountRows(): Dict[] {
+  let buf: Buffer
+  try { buf = readFileSync(C.PROSPECTS) } catch { return [] }
+  const out: Dict[] = []
+  for (const r of readDicts(decodeStrict(buf)).rows) {
+    if (pyStrip(pyStr(orEmpty(rget(r, 'status')))) !== 'account') continue
+    const frags = pyStr(orEmpty(rget(r, 'notes'))).split(' | ').map((f) => f.trim())
+    const i = frags.findLastIndex((f) => f.startsWith('account:'))
+    const url = i < 0 ? undefined : /sign up at (https?:\/\/\S+)/u.exec(frags[i])?.[1].replace(/[.,;)]+$/u, '')
+    const on = frags.slice(i + 1).map((f) => /^held_on (\d{4}-\d{2}-\d{2})$/u.exec(f)?.[1]).find(Boolean)
+    out.push({ id: rget(r, 'id', ''), link: url ?? rget(r, 'link', ''), on: on ?? pyStr(orEmpty(rget(r, 'date_found'))).slice(0, 10) })
+  }
+  return out.sort((a, b) => (a['on'] < b['on'] ? -1 : a['on'] > b['on'] ? 1 : 0))
+}
+
 // ------------------------------------------------------------------ command line
 
 const TOP_HELP = "usage: engine.ts findings [-h] {fold,list,pending,question-tick,proposal-set,age,ours-old} ...\n\nFold the findings workers leave in a session's notes.md, and report what is still open.\n\nA finding is one `### F-<n> · <kind> · <stage> · <row id or -> · <state>` entry under\n`## Findings` in a session's notes.md. The heading token is the state. The JSON comment under it\nis the machine copy. The format and the fold rules are in the findings section of contracts.md.\n\n    fold [--session S]              act on every open finding in one session, by kind\n    list [--open] [--kind K] [--top N] [--session S]\n                                    findings across sessions, or in one; --kind keyword_gap sums the\n                                    `## Keyword gaps` lines across sessions instead; --top N keeps the first N rows\n    pending                         sessions with retro_done: no, or open findings, questions\n                                    or proposals, then the held rows, the keyword gap counts, repeated findings\n                                    and what is stuck. `engine.ts retro` runs this one\n    question-tick [--session S] Q-<n> [--note TEXT]\n                                    tick one question, and any open box with the same text in another session\n    proposal-set [--session S] PR-<n> applied|declined\n                                    set the state of one proposal\n    age                             tick open questions in sessions older than budgets.held_max_age_days, with the\n                                    note `aged out`, except BLOCKED questions that hold STOPPED:\n    ours-old                        `ours` tags older than budgets.ours_review_days, as file, line and date\n\n`fold` exits 1 when any finding is malformed, after printing its JSON. `list` exits 1 when any\nrow has an error.\n\n`fold` acts by kind:\n\n    keyword_gap        adds or increments the `## Keyword gaps` line, then folded\n    career_page        appends to constants.COMPANY_CAREERS when new, then folded\n    ats_domain         appends to constants.ATS_DOMAINS when new, then folded\n    new_source         writes a `## Proposals` entry for instructions.md R9, then proposed\n    answer_gap         writes a line under the questions section (constants.QUESTIONS_SECTION), then asked\n    blocked            writes a `BLOCKED` line under the questions section, then asked\n    instruction_drift  stays open and is printed for the parent\n\nThe notes.md edit of one fold happens in a single read-modify-write under the session's `.lock`,\nso the state change and the line it caused never part. Other state changes go through\nsession.finding_set. Stdlib only.\n\npositional arguments:\n  {fold,list,pending,question-tick,proposal-set,age,ours-old}\n    fold               fold the open findings of one session\n    list               findings across sessions\n    pending            sessions with retro work waiting\n    question-tick      tick one question\n    proposal-set       set the state of one proposal\n    age                tick old open questions\n    ours-old           list old `ours` tags\n\noptions:\n  -h, --help           show this help message and exit\n"
 const FOLD_HELP = "usage: engine.ts findings fold [-h] [--session SESSION]\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder name or path; default the current one\n"
 const LIST_HELP = "usage: engine.ts findings list [-h] [--session SESSION] [--open]\n                               [--kind {answer_gap,blocked,instruction_drift,keyword_gap,career_page,ats_domain,new_source}]\n                               [--top N] [--json]\n\noptions:\n  -h, --help            show this help message and exit\n  --session SESSION     only this session: a folder name or path (default\n                        JOBHUNT_SESSION when set, else every session)\n  --open                only findings in state open\n  --kind {answer_gap,blocked,instruction_drift,keyword_gap,career_page,ats_domain,new_source}\n  --top TOP             keep the first N rows\n  --json\n"
-const PENDING_HELP = "usage: engine.ts findings pending [-h]\n\nSessions with retro work waiting: retro_done is not yes, or findings,\nquestions or proposals are open.\n\noptions:\n  -h, --help  show this help message and exit\n"
+const PENDING_HELP = "usage: engine.ts findings pending [-h]\n\nSessions with retro work waiting: retro_done is not yes, or findings,\nquestions or proposals are open.\nRows at `account` follow as Accounts to create.\n\noptions:\n  -h, --help  show this help message and exit\n"
 const TICK_HELP = "usage: engine.ts findings question-tick [-h] [--session SESSION] [--note NOTE] qid\n\nTick one question in a session, and any open box with the same text in another session.\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder name or path; default the current one\n  --note NOTE        text put before the (from F-n) tail\n"
 const PROPOSAL_HELP = "usage: engine.ts findings proposal-set [-h] [--session SESSION] pid {applied,declined}\n\nSet the state of one proposal under `## Proposals`.\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder name or path; default the current one\n"
 const AGE_HELP = "usage: engine.ts findings age [-h]\n\nTick open questions in sessions older than budgets.held_max_age_days, with the note `aged out`. A BLOCKED\nquestion that holds STOPPED: stays open.\n\noptions:\n  -h, --help  show this help message and exit\n"
@@ -873,6 +889,10 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     out(`held  ${ljust(pyStr(h['id']), 22)} match ${ljust(pyStr(pyTruthy(h['match']) ? h['match'] : '-'), 3)} ${ljust(cut(h['company'], 22), 22)} ${cut(h['role'], 40)}  -- ${cut(h['reason'], 120)}\n`)
   }
   out(`${held.length} held row(s): submit (\`ingest release\`), drop (\`ingest skip\`) or fix, then release\n`)
+  const accounts = accountRows()
+  if (accounts.length) out('Accounts to create\n')
+  accounts.forEach((a, n) => out(`account  ${rjust(String(n + 1), 2)}  ${a['on']}  ${ljust(pyStr(a['id']), 22)} ${a['link']}\n`))
+  out(`${accounts.length} account row(s): once the candidate makes the account, release and send by the submit path; drop with \`ingest skip\`\n`)
   for (const ln of stuckItems()) out(`stuck  ${ln}\n`)
   for (const r of repeats()) out(`Repeats: ${r.count} times in ${r.sessions} sessions: ${cut(r.summary, 100)}\n`)
   out(keywordLine() + '\n')

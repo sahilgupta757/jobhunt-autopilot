@@ -13,8 +13,8 @@ import { homedir } from 'node:os'
 import { basename, join, relative, resolve } from 'node:path'
 import { readDicts } from '../process/lib/csv.ts'
 import { REPO, local } from '../process/tools/profiles.ts'
-import { HELD, NO_RERUN, maskPay, OPEN, OPEN_KINDS, RERUNNABLE, RERUN_SETTLES, RESUME, SPENT, UNREAD, classify, holdReasons, hostIn, urlFor, type Hold, type HoldKind } from '../src/data/holds.ts'
-import { cfg, isStaleRun, laneOf, profileDir as profileRoot, runnerPath } from '../process/constants.ts'
+import { HELD, NO_RERUN, maskPay, OPEN, OPEN_KINDS, RERUNNABLE, RERUN_SETTLES, RESUME, SPENT, UNREAD, WAITING, classify, holdReasons, hostIn, urlFor, type Hold, type HoldKind } from '../src/data/holds.ts'
+import { cfg, INVITE_SOURCE, isStaleRun, laneOf, profileDir as profileRoot, runnerPath } from '../process/constants.ts'
 import { killGroup, resultText, runAgent, runSendAgent, stopOrphan, type AgentRun } from './claude.ts'
 import { appendFaqRow, draftAnswer } from './faq.ts'
 import { rowHistory } from './history.ts'
@@ -119,7 +119,7 @@ function ledgerRow(id: string): Row | null {
 }
 
 const holdsOf = (row: Row): Hold[] =>
-  HELD.has(row['status']) ? (holdReasons('held', row['notes'] ?? '', '', true) ?? []).map((r) => classify(r, false)) : []
+  WAITING.has(row['status']) ? (holdReasons('held', row['notes'] ?? '', '', true) ?? []).map((r) => classify(r, false)) : []
 
 // A run works a row only when its lane is live, as `session tick` decides. shortcut: cfg() is read once per server start, so a live_sources edit needs a restart.
 function laneLive(row: Row): boolean {
@@ -129,12 +129,25 @@ function laneLive(row: Row): boolean {
   } catch { return false } // a bad inputs.toml stops every run at preflight anyway
 }
 
-// `ingest age` skips a `new` row once Math.round(days since date_found) > stale_days, so at the first hunt on or after this date.
+// The first hunt on or after this date skips the row as too old. `ingest age` skips a `new` row once Math.round(days since
+// date_found) > stale_days, and, at a hunt's start, an open row once days since posted_at > apply_posted_within_days. The posting
+// cutoff leaves invites, reserved rows and rows the candidate released or reopened alone; a reservation is not visible here. `stated` 2026-12-14
+const POSTED_OPEN = new Set(['new', 'extracted', 'scored', 'ready'])
 function agesOut(row: Row): string | null {
-  if (row['status'] !== 'new' || (row['override'] ?? '').trim() === 'yes') return null
-  const found = Date.parse(`${(row['date_found'] ?? '').slice(0, 10)}T00:00:00Z`)
-  if (Number.isNaN(found)) return null
-  try { return new Date(found + (cfg().stale_days + 1) * 86_400_000).toISOString().slice(0, 10) } catch { return null }
+  if ((row['override'] ?? '').trim() === 'yes') return null
+  const after = (iso: string, days: number): number | null => {
+    const at = Date.parse(`${iso.trim().slice(0, 10)}T00:00:00Z`)
+    return Number.isNaN(at) ? null : at + (days + 1) * 86_400_000
+  }
+  const dates: number[] = []
+  try {
+    const c = cfg()
+    if (row['status'] === 'new') { const d = after(row['date_found'] ?? '', c.stale_days); if (d !== null) dates.push(d) }
+    if (POSTED_OPEN.has(row['status'] ?? '') && row['source'] !== INVITE_SOURCE && !/\b(released|reopened) \d{4}-\d{2}-\d{2}/u.test(row['notes'] ?? '')) {
+      const d = after(row['posted_at'] ?? '', c.apply_posted_within_days); if (d !== null) dates.push(d)
+    }
+  } catch { return null }
+  return dates.length ? new Date(Math.min(...dates)).toISOString().slice(0, 10) : null
 }
 
 type Trail = { session: string; lane: string; owner: string; updated: string; note: string; log: string[] }
@@ -189,7 +202,8 @@ function liveRun(runs = /-(?:hunt|outreach|retro)$/u): string | null {
   for (const name of names.filter((n) => runs.test(n)).sort()) {
     const dir = join(SESSIONS, name)
     const front = frontOf(dir)
-    if (front === null || isClosed(front) || isStaleRun(dir)) continue
+    // A /retro sitting paused with `outreach pause` is not live, so the dashboard may act while it waits.
+    if (front === null || isClosed(front) || /^phase:\s*paused\s*$/mu.test(front) || isStaleRun(dir)) continue
     if (running?.session && name === basename(running.session)) continue
     return name
   }
@@ -310,7 +324,7 @@ async function setup(job: Job, row: Row): Promise<void> {
   const clash = liveRun() // a hunt that opened between the precheck and the session
   if (clash) throw new Error(`a run opened in my-sessions/${clash} while this ${runOf(job)} started`)
   const steps = [
-    ...(HELD.has(row['status']) ? [['--ledger', 'my-sessions/ledger', 'ingest', 'release', job.id]] : []),
+    ...(WAITING.has(row['status']) ? [['--ledger', 'my-sessions/ledger', 'ingest', 'release', job.id]] : []),
     ['--session', session, 'session', 'seed', job.id],
   ]
   for (const args of steps) {
@@ -507,7 +521,7 @@ function openInChrome(url: string): Promise<void> {
 
 async function openFix(id: string, kind: string): Promise<HoldKind[]> {
   const row = ledgerRow(id)
-  if (!row || !HELD.has(row['status'])) throw new HttpError(409, 'not_held', `${id} is not held, so there is nothing to open.`)
+  if (!row || !WAITING.has(row['status'])) throw new HttpError(409, 'not_held', `${id} is not held, so there is nothing to open.`)
   const hold = holdsOf(row).find((h) => h.kind === kind && OPEN_KINDS.has(h.kind))
   if (!hold) throw new HttpError(400, 'bad_kind', `${id} has no hold that this button opens.`)
   const url = urlFor(hold, row['link'] ?? '')
@@ -600,7 +614,11 @@ export async function handleHeld(req: IncomingMessage, res: ServerResponse, path
   if (req.method !== 'POST') throw new HttpError(405, 'bad_method', 'Use GET for the status and POST for an action.')
   const body = await readJson(req, 20_000)
   switch (action) {
-    case 'rerun': return sendJson(res, 200, { job: await enqueue(id) })
+    case 'rerun': {
+      // Account created is a rerun of an `account` row, and the click says the candidate made the account or signed in.
+      const settled: HoldKind[] = ledgerRow(id)?.['status'] === 'account' ? ['account', 'signin'] : []
+      return sendJson(res, 200, { job: await enqueue(id, settled) })
+    }
     case 'open': return sendJson(res, 200, { opened: await openFix(id, String(body.kind ?? '')) })
     case 'drop': return sendJson(res, 200, await drop(id, typeof body.reason === 'string' ? body.reason : ''))
     case 'sent': return sendJson(res, 200, await sent(id))
@@ -945,6 +963,92 @@ function mailEvents(ref: string, mailbox: string): { events: ConvEvent[]; raw: s
   return { events, raw, files }
 }
 
+// LinkedIn threads the inbox script staged as .stage/mail/linkedin-*.md. A message block is `## sender | label`, and the label is relative to the run
+// folder's date: TODAY, a weekday, `NOV 20` or a clock time. A blank label belongs to the same moment as the message before it.
+const MONTHS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC']
+const WEEKDAYS = ['SUNDAY', 'MONDAY', 'TUESDAY', 'WEDNESDAY', 'THURSDAY', 'FRIDAY', 'SATURDAY']
+// The run folder's own time, from its name `28Nov2026-1359-retro`. Null when the name has no date.
+function runTime(name: string): Date | null {
+  const m = /^(\d{1,2})([A-Za-z]{3})(\d{4})-(\d{2})(\d{2})/u.exec(name)
+  const mo = m ? MONTHS.indexOf(m[2].toUpperCase()) : -1
+  return m && mo >= 0 ? new Date(Number(m[3]), mo, Number(m[1]), Number(m[4]), Number(m[5])) : null
+}
+// shortcut: a weekday means the latest such day before the run, and a clock time means the run's own day. Upgrade if the script stages full dates.
+function labelStamp(label: string, run: Date): string {
+  const l = label.trim().toUpperCase()
+  const back = (n: number): Date => new Date(run.getFullYear(), run.getMonth(), run.getDate() - n)
+  const t = /^(\d{1,2}):(\d{2}) ([AP])M$/u.exec(l)
+  if (t) return `${localDay(run)} ${String((Number(t[1]) % 12) + (t[3] === 'P' ? 12 : 0)).padStart(2, '0')}:${t[2]}`
+  if (l === 'TODAY') return localDay(run)
+  if (l === 'YESTERDAY') return localDay(back(1))
+  const wd = WEEKDAYS.indexOf(l)
+  if (wd >= 0) return localDay(back(((run.getDay() - wd + 6) % 7) + 1))
+  const d = /^([A-Z]{3}) (\d{1,2})$/u.exec(l)
+  const mo = d ? MONTHS.indexOf(d[1]) : -1
+  if (!d || mo < 0) return ''
+  const day = new Date(run.getFullYear(), mo, Number(d[2]))
+  return localDay(day > run ? new Date(run.getFullYear() - 1, mo, Number(d[2])) : day)
+}
+
+// The newest staged file for this person. A thread id or vanity match beats a match on the exact name. The other person is the one the file names;
+// whoever else writes in the thread is the candidate.
+function linkedinEvents(row: Row): { events: ConvEvent[]; raw: string[]; run: string } {
+  const none = { events: [], raw: [], run: '' }
+  let runs: { name: string; at: number }[] = []
+  try { runs = readdirSync(SESSIONS).filter((n) => n.endsWith('-retro')).flatMap((name) => { const t = runTime(name); return t ? [{ name, at: t.getTime() }] : [] }).sort((a, b) => b.at - a.at) } catch { return none }
+  const thread = row['thread_id'] ?? '', vanity = row['vanity'] ?? '', name = (row['name'] ?? '').trim().toLowerCase()
+  let best: { tier: number; run: { name: string; at: number }; text: string } | null = null
+  for (const run of runs) {
+    if (best && best.tier === 2) break
+    const dir = join(SESSIONS, run.name, '.stage', 'mail')
+    let names: string[] = []
+    try { names = readdirSync(dir).filter((n) => n.startsWith('linkedin-') && n.endsWith('.md')) } catch { continue }
+    for (const n of names) {
+      let text: string
+      try { text = readFileSync(join(dir, n), 'utf8') } catch { continue }
+      const head = text.split(/^## /mu)[0]
+      const h = (k: string): string => new RegExp(`^${k}:\\s*(.*)$`, 'mu').exec(head)?.[1].trim() ?? ''
+      const tier = (thread && h('thread') === thread) || (vanity && h('vanity') === vanity) ? 2 : name && h('name').toLowerCase() === name ? 1 : 0
+      if (tier > (best?.tier ?? 0) || (tier > 0 && best && tier === best.tier && run.at > best.run.at)) best = { tier, run, text }
+    }
+  }
+  if (!best) return none
+  const other = /^name:\s*(.*)$/mu.exec(best.text.split(/^## /mu)[0])?.[1].trim().toLowerCase() ?? ''
+  const events: ConvEvent[] = []
+  const raw: string[] = []
+  const when = new Date(best.run.at)
+  let at = ''
+  for (const blk of best.text.replace(/\r\n?/gu, '\n').split(/^## /mu).slice(1)) {
+    const [first, ...rest] = blk.split('\n')
+    const bar = first.lastIndexOf(' | ')
+    const who = (bar >= 0 ? first.slice(0, bar) : first).trim()
+    const label = bar >= 0 ? first.slice(bar + 3) : ''
+    at = label.trim() ? labelStamp(label, when) || at : at
+    const body = rest.join('\n').trim()
+    if (!body) continue
+    raw.push(squash(body))
+    events.push({ at, dir: who.toLowerCase() === other ? 'in' : 'out', channel: 'linkedin', kind: 'mail', who, text: maskPay(body) })
+  }
+  return { events, raw, run: best.run.name }
+}
+
+// The prospect record behind a row: the one prospect whose people hold this thread id or vanity in their refs. Two prospects is no tie.
+// Its LinkedIn events count only when their id names this row's own thread id.
+function prospectOf(row: Row): { id: string; events: ConvEvent[] } | null {
+  const keys = [row['thread_id'], row['vanity']].filter(Boolean)
+  if (keys.length === 0) return null
+  let list: { id?: string; people?: { refs?: string[] }[] }[]
+  try { list = (JSON.parse(readFileSync(join(REPO, 'my-prospects', 'index.json'), 'utf8')) as { prospects: typeof list }).prospects } catch { return null }
+  const ids = new Set((list ?? []).filter((p) => p.id && ID.test(p.id) && (p.people ?? []).some((x) => (x.refs ?? []).some((r) => keys.includes(r)))).map((p) => p.id!))
+  if (ids.size !== 1) return null
+  const id = [...ids][0]
+  let evs: { id?: string; at?: string; dir?: string; who?: string; text?: string }[] = []
+  try { evs = JSON.parse(readFileSync(join(REPO, 'my-prospects', id, 'events.json'), 'utf8')) as typeof evs } catch { /* no events file */ }
+  const mine = row['thread_id'] ? `linkedin:${row['thread_id']}:` : ''
+  const events = !mine ? [] : evs.filter((e) => e.id?.startsWith(mine) && e.text && (e.dir === 'in' || e.dir === 'out')).map((e): ConvEvent => ({ at: e.at ?? '', dir: e.dir as 'in' | 'out', channel: 'linkedin', kind: 'mail', who: e.who, text: maskPay(e.text!) }))
+  return { id, events }
+}
+
 // What the candidate approved for this person in any run. A text with no matching send in the ledger says so.
 function approvedEvents(row: Row, mailText: string[]): ConvEvent[] {
   const out: ConvEvent[] = []
@@ -977,9 +1081,13 @@ function conversation(ref: string) {
   const email = row['channel'] === 'email'
   const mailbox = local('mailbox') ?? ''
   const mail = email ? mailEvents(ref, mailbox) : { events: [], raw: [], files: 0 }
-  const events = [...mail.events, ...approvedEvents(row, mail.raw)]
+  let li = email ? { events: [] as ConvEvent[], raw: [] as string[], run: '' } : linkedinEvents(row)
+  const prospect = email ? null : prospectOf(row)
+  let fromProspect = false
+  if (prospect && prospect.events.length > li.events.length) { li = { events: prospect.events, raw: prospect.events.map((e) => squash(e.text)), run: '' }; fromProspect = true }
+  const events = [...mail.events, ...li.events, ...approvedEvents(row, [...mail.raw, ...li.raw])]
   const replied = row['replied_date']
-  if (replied && !mail.events.some((e) => e.dir === 'in' && e.at.slice(0, 10) === replied)) {
+  if (replied && ![...mail.events, ...li.events].some((e) => e.dir === 'in' && (e.at.slice(0, 10) === replied || !e.at))) {
     events.push({ at: replied, dir: 'in', channel: row['channel'], kind: 'replied', text: 'They replied. The text was not saved.' })
   }
   events.sort((a, b) => a.at.localeCompare(b.at))
@@ -995,10 +1103,12 @@ function conversation(ref: string) {
   }
   const last = store.jobs.findLast((j) => j.send && j.id === ref)
   const job = last ? { jobId: last.jobId, id: last.id, state: last.state, queuedAt: last.queuedAt, startedAt: last.startedAt, endedAt: last.endedAt, outcome: last.outcome } : null
-  const gap = !email ? 'LinkedIn messages they sent were never saved. Only dates and summaries are known.'
+  const gap = !email ? (li.events.length === 0 ? 'LinkedIn messages they sent were never saved. Only dates and summaries are known.'
+    : fromProspect ? 'Messages from the prospect record. Parts may be missing.'
+    : `Copy of this thread saved during /retro on ${li.run.slice(0, li.run.indexOf('-'))}. Message times are worked out from the labels LinkedIn showed.`)
     : mail.files === 0 ? 'No copy of this thread was saved.'
     : 'Copies of mail saved during /retro, 15 Oct to 9 Nov 2026. Parts may be trimmed.'
-  return { events, draft, refuse, job, unknown: !!flagOf(ref, row), live: liveRun(), gap }
+  return { events, draft, refuse, job, unknown: !!flagOf(ref, row), live: liveRun(), gap, prospect: prospect?.id ?? null }
 }
 
 // GET /api/outbox/conversation?ref= and POST /api/outbox/{send,skip,resolve}. Not routed through ID, which cannot hold email:x@y or ==.

@@ -11,8 +11,8 @@ export type Target =
   | { tab: 'notebook'; slug: string }
   | { tab: 'interviews'; folder: string; question?: string }
 
-// A Learn link such as /learn/chapter/rag-01#b-intro-3. Notebook items from Learn carry one, and the server keeps the same shape.
-export const LEARN_LINK = /^\/learn(?:\/[\w-]+)*(?:\?q=[\w-]+|#[\w-]+)?$/u
+// A Learn or Projects link such as /learn/chapter/rag-01#b-intro-3. Notebook items from Learn carry one, and the server keeps the same shape.
+export const LEARN_LINK = /^\/(?:learn|projects)(?:\/[\w-]+)*(?:\?q=[\w-]+|#[\w-]+)?$/u
 
 // Opens a Learn path from another tab. App listens for popstate and switches to the Learn tab.
 export function goLearn(link: string): void {

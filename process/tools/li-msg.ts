@@ -21,7 +21,7 @@ const TEXT_MAX = 3000 // at the typing pace below, 3000 characters take about 12
 const THREADS_MAX = 40
 
 // shortcut: copied from ea-apply.ts, move to a shared module when a fourth script needs it
-function launch(headless: boolean) {
+export function launch(headless: boolean) {
   let executablePath: string | undefined
   if (process.platform === 'darwin' && process.arch === 'x64' && cpus()[0]?.model.startsWith('Apple')) {
     executablePath = join(tmpdir(), 'li-msg-chrome-arm64.sh')
@@ -38,7 +38,7 @@ function launch(headless: boolean) {
 }
 
 // Chrome keeps SingletonLock in the profile folder as a link to `<host>-<pid>`. A live pid means ea-apply (or another script) holds the profile.
-function profileBusy(): boolean {
+export function profileBusy(): boolean {
   try {
     const pid = Number(/-(\d+)$/u.exec(readlinkSync(join(PROFILE, 'SingletonLock')))?.[1])
     if (!pid) return false
@@ -59,6 +59,11 @@ const settle = <T>(p: Promise<T>, ms: number): Promise<T | 'PENDING'> => Promise
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms))
 const between = (a: number, b: number) => a + Math.random() * (b - a)
 const first = (s: string) => s.split('\n')[0]
+// One account profile view, counted before the profile loads, or a Stop when the day's budget refuses it. stated 2026-11-27 (master)
+function profileView() {
+  const vt = engine('outreach', 'view-tick', '--kind', 'profile')
+  if (vt.code !== 0) throw new Stop('profile view budget: ' + first(vt.out))
+}
 const norm = (s: string) => s.normalize('NFKD').replace(/[̀-ͯ]/gu, '').toLowerCase().replace(/\s+/gu, ' ').trim()
 
 // shortcut: copied from ea-apply.ts, move to a shared module when a fourth script needs it
@@ -431,6 +436,7 @@ async function connectFor(scope: Page | Locator, sel: string, name: string): Pro
 // A connect item, noted or bare (note: none). Without pressIt nothing is clicked: the page is read, and the result is dry. A dry run
 // does not close chat overlays or open the More menu; it says it would.
 async function sendConnect(page: Page, it: Sent, text: string, max: number, bare: boolean, pressIt: boolean, res: Result, mark: () => void) {
+  profileView()
   await page.goto(`${BASE}/in/${encodeURIComponent(it.vanity)}/`, { waitUntil: 'domcontentloaded' })
   await checkWall(page)
   await checkLimit(page) // a limit notice can show before any click
@@ -574,6 +580,7 @@ async function messageDialog(page: Page, name: string): Promise<Locator | null> 
 // the messenger. The path stays /in/<vanity>/ while the dialog is open, so the thread id comes from a thread link in the dialog when the
 // URL has none. artefact 2026-12-11
 async function sendFirst(page: Page, it: Sent, text: string, pressIt: boolean, res: Result, mark: () => void) {
+  profileView()
   await page.goto(`${BASE}/in/${encodeURIComponent(it.vanity)}/`, { waitUntil: 'domcontentloaded' })
   await checkWall(page)
   await page.waitForFunction(() => / \| LinkedIn\s*$/u.test(document.title), undefined, { timeout: 25_000 }).catch(() => {})

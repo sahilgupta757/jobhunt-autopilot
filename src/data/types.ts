@@ -30,10 +30,11 @@ export interface Card {
   notes: string              // the ledger notes cell; Retro reads the earlier held: fragments in it
 }
 
-export interface Tally { name: string; count: number }
+export interface Tally { name: string; count: number; applied?: number }
 
 export interface Analytics {
   sources: Tally[]
+  lanes: Tally[]   // the Sources filter menu: sources with LinkedIn split into its two lanes, each with its applied count
   found: number
   swept: number
   applied: number
@@ -52,4 +53,4 @@ export interface Board {
   empty: boolean             // no ledger yet, so no hunt has run
 }
 
-export interface SessionInfo { name: string; label: string; sortKey: string; count: number }
+export interface SessionInfo { name: string; label: string; sortKey: string; count: number; applied: number }

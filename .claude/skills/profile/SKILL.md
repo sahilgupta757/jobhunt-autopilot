@@ -27,13 +27,14 @@ usual model is Opus 5.5. `stated` 2026-11-02
 6. Read the `## Resume variants` section of `profile.md`, with the rules above its table. Never
    read `## Private pay`. Use grep for the heading lines, then `sed -n` on the ranges you need.
 7. Read `resume/variants-brief.md`, and the caveats in `work-portfolio.md`.
-8. Offer the Naukri refresh. Read `Naukri last changed: <YYYY-MM-DD>` under `## Sync surfaces` in
-   `profile.md`, and read `budgets.naukri_refresh_days` by running `grep -n naukri_refresh_days` on
-   the profile's `inputs.toml`, because that file also holds the pay table. If the date is older than
-   that many days, or the line is missing, offer a small Naukri change. A small change bumps the
+8. Offer the Naukri refresh. Read `Naukri last changed: <YYYY-MM-DD HH:MM IST>` under `## Sync surfaces` in
+   `profile.md`, and read `budgets.naukri_refresh_hours` by running `grep -n naukri_refresh_hours` on
+   the profile's `inputs.toml`, because that file also holds the pay table. If the time since then is more than
+   that many hours, or the line is missing, offer a small Naukri change. A small change bumps the
    profile for recent activity, and that brings recruiter calls. Prepare the exact change as a before-and-after diff, such as one
    reworded summary sentence that changes no fact, and put it on this run's outward list. It goes only
-   on the candidate's yes, as "Outward writes" says. `stated` 2026-11-02 The scheduled task `daily-naukri-refresh` runs
+   on the candidate's yes, as "Outward writes" says. A line holding only a date counts as midnight IST that
+   day. `stated` 2026-11-02 `stated` 2026-11-27 The scheduled task `daily-naukri-refresh` runs
    `node process/tools/naukri.ts refresh` each morning and keeps the date current, so this offer comes up only when that task
    has missed days. A locked headline change goes out with `node process/tools/naukri.ts headline --set "<text>" --session R
    --go-ahead "<the candidate's yes, verbatim, with the time>"`. `stated` 2026-12-13
@@ -220,6 +221,17 @@ and compile, the PDF download, and every LinkedIn or Naukri profile edit.
    and reports it. The parent runs `node process/engine.ts --session R outreach stop --reason "<what
    the page showed>"`. `ours` 2026-11-02
 
+## Scheduled Naukri refresh
+
+A daily session cron runs this section at 07:00 with no one present. It is the one exception to rule 1 of Outward writes. The candidate asked for it in chat on 27 November 2026, in these words: "What you have to run is /profile and change the Naukri profile, but just a little bit. ... I want to make it scheduled every day at 7 am." Asked whether the cron counts as their standing yes, so the change goes live unchecked, they answered "yes". Asked what may change, they answered "Anything - Like a summary of some Workex description chnage". `stated` 2026-11-27
+
+1. Resolve the profile with `node process/engine.ts profile`. If it exits 2, stop and report why.
+2. Read `Naukri last changed:` under `## Sync surfaces` in `profile.md`, and read `budgets.naukri_refresh_hours` with `grep -n naukri_refresh_hours` on `inputs.toml`. If the last change is fewer than that many hours old, report the skip and stop. The gap is 20 hours, because a cron can fire up to 30 minutes early or late. `stated` 2026-11-27
+3. Read the live Naukri profile, then pick one small change. It is one reworded sentence, either in the profile summary or in one work-experience description. It changes no fact, number, title, employer or date, and it keeps every keyword. Leave the headline and the key skills alone. Never reuse the wording of an earlier refresh, which `naukri-refresh.md` in the profile folder lists.
+4. Make the change in a `general-purpose` subagent on `model: sonnet`, named on the call, as rules 3, 5 and 6 of Outward writes say. Its prompt names the one field and its before and after text, and quotes the candidate's words above verbatim.
+5. After the save shows on the page, set `Naukri last changed:` in `profile.md` to the time of the save, as `YYYY-MM-DD HH:MM IST`. Append one line to `naukri-refresh.md` in the profile folder with that time, the field, and the before and after text. Create the file if it doesn't exist.
+6. Ask nothing. End with one chat line: changed, skipped or failed, and why.
+
 ## Changing a variant
 
 A variant lives in `resume/<variant>/`. The `<variant>.md` holds the locked text and its notes. It
@@ -290,7 +302,7 @@ each site gets its own wording for its own reader. Never paste resume bullets in
    one pointer to the default resume and a second copy goes stale. `stated` 2026-10-21 Set the
    `On LinkedIn` cell to the date the applier reports.
 7. Record what was synced, and when, under `## Sync surfaces` in `profile.md`. A Naukri write also
-   sets `Naukri last changed:` there to that day's date.
+   sets `Naukri last changed:` there to the time of the save, as `YYYY-MM-DD HH:MM IST`.
 
 Simplify and Work at a Startup are also downstream of the resume. They stay with R11, and this
 skill only lists their drift in its closing message.

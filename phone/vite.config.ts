@@ -11,7 +11,7 @@ import { defineConfig, type Plugin } from 'vite'
 import { scopeLearnCss } from '../vite.config.ts'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
-const PRIVATE = ['my-profile', 'my-sessions', 'my-applications', 'my-interviews', 'my-notebook', 'my-learn']
+const PRIVATE = ['my-profile', 'my-sessions', 'my-applications', 'my-interviews', 'my-notebook', 'my-learn', 'my-projects']
 const IN_PRIVATE = new RegExp(`(?:^|/)(?:${PRIVATE.join('|')})(?:/|$)`, 'u')
 const NAMES = new RegExp(`${PRIVATE.join('|')}|fde-roadmap`, 'u')
 const GLOB_AT_PRIVATE = new RegExp(`import\\.meta\\.glob\\s*(?:<[^>]*>)?\\s*\\([^)]*(?:${PRIVATE.join('|')})`, 'u')
