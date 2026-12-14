@@ -209,6 +209,8 @@ export const SCHEMA: readonly (readonly [string, string, Kind])[] = [
   ['budgets', 'ours_review_days', 'int'],
   ['budgets', 'naukri_refresh_days', 'int'],
   ['budgets', 'waas_messages', 'int'],
+  ['budgets', 'find', 'int'],
+  ['budgets', 'apply_posted_within_days', 'int'],
   ['scores', 'match_floor', 'int'],
   ['scores', 'semantic_floor', 'int'],
   ['scores', 'semantic_proceed', 'int'],
@@ -305,6 +307,8 @@ export function load(): Data {
     if (!Object.hasOwn(table, key) && section === 'deal_breakers') table[key] = []   // optional, an empty list means no deal-breaker of that kind
     if (!Object.hasOwn(table, key) && section === 'scores' && key === 'junior_max_years') table[key] = 3   // optional, so an older profile loads
     if (!Object.hasOwn(table, key) && section === 'scores' && key === 'junior_bare_min_years') table[key] = 0
+    if (!Object.hasOwn(table, key) && section === 'budgets' && key === 'find') table[key] = 80   // optional, so an older profile loads
+    if (!Object.hasOwn(table, key) && section === 'budgets' && key === 'apply_posted_within_days') table[key] = 7
     if (!Object.hasOwn(table, key)) fail(`missing key ${section}.${key}`)
     if (!kindOk(kind, table[key], FLOAT_KEYS.has(`${section}.${key}`))) {
       fail(`key ${section}.${key} must be ${KIND_NAME[kind]}, found ${reprv(table[key])}`)
@@ -340,6 +344,8 @@ export interface Config {
   readonly easy_apply_share: number
   readonly external_min: number
   readonly stale_days: number
+  readonly find: number
+  readonly apply_posted_within_days: number
   readonly held_max_age_days: number
   readonly live_run_stale_hours: number
   readonly ours_review_days: number
@@ -397,6 +403,8 @@ export function cfg(): Config {
     easy_apply_share: Number(b.easy_apply_share),
     external_min: b.external_min,
     stale_days: b.stale_days,
+    find: b.find,
+    apply_posted_within_days: b.apply_posted_within_days,
     held_max_age_days: b.held_max_age_days,
     live_run_stale_hours: b.live_run_stale_hours,
     ours_review_days: b.ours_review_days,
@@ -609,6 +617,8 @@ export const NOTES_SECTIONS = ['Resume here', 'Sweeps', 'Send list', 'Decisions'
 export const MANAGED_SECTIONS = ['Resume here', 'Send list', 'Findings', 'Log'] as const
 // The note an aged-out row carries. `ingest age` writes it on `new` rows older than budgets.stale_days.
 export const AGED_NOTE = 'aged out, never reached'
+// The note `ingest age` writes on an open row whose posting is older than budgets.apply_posted_within_days. `stated` 2026-12-14
+export const POSTED_AGED_NOTE = 'posting older than the apply cutoff'
 
 // Scoring weights. The prelim score orders the queue. It never drops a role.
 export const PRELIM_WEIGHTS: Record<string, number> = { fd: 40, ai: 30, reach: 20, level: 10 }

@@ -86,11 +86,16 @@ ours_review_days = 30
 # /profile offers a Naukri change when the last one is older than this many days.
 naukri_refresh_days = 3
 # Roles extracted per hunt. What is not reached stays queued for the next hunt.
-extract = 30
+extract = 80
 # Roles triaged per hunt. What is not reached stays queued for the next hunt.
-triage = 30
+triage = 80
 # Roles applied to per hunt. What is not reached stays queued for the next hunt.
-apply = 10
+apply = 20
+# Rows one lane's sweep keeps in one hunt, taken in turns across the queries. Keep it at or under extract,
+# so every kept row is scored in its hunt. The LinkedIn harvest reads it; Naukri search and the boards have their own max_rows_per_run.
+find = 80
+# An open row whose posting is older than this many days is skipped at the start of a hunt, before it is applied to late.
+apply_posted_within_days = 7
 # Easy Apply takes at most this share of the apply budget when external rows exist.
 easy_apply_share = 0.5
 # At least this many external applications per hunt when the queue has them.

@@ -80,6 +80,7 @@ ingest writes these note fragments, so a reader can search for them:
 - `sent by hand <YYYY-MM-DD>: <reason>` when `ingest sent` marks a row the candidate sent themselves as `applied`.
 - `reopened <YYYY-MM-DD>: <reason>` when `ingest reopen` sends a skipped row back to triage.
 - `aged out, never reached` (`AGED_NOTE`) when `ingest age` skips a stale `new` row.
+- `posting older than the apply cutoff, <n> days` (`POSTED_AGED_NOTE`) when `ingest age`, run for a hunt session, skips an open row whose `posted_at` is more than `budgets.apply_posted_within_days` days old. `stated` 2026-12-14
 - `declined (Not interested): <reason>` (`DECLINED_PREFIX`) when an apply file with outcome `declined` closes a Naukri invite.
 
 `engine.ts validate` refuses the file when any of these hold:
@@ -455,6 +456,7 @@ ingest is the only command that changes `status`. Each move happens when ingest 
 | `held` or `blocked_info` | `ready`, or `scored` with `--retailor` to pick the variant again | `engine.ts ingest release` | The candidate chose submit or fix in `/retro`. Not a stage file |
 | an open row | `skipped` | `engine.ts ingest skip` | The candidate chose drop in `/retro`. Not a stage file |
 | `new` | `skipped` | `engine.ts ingest age` | `date_found` is more than `budgets.stale_days` days old and `override` is not `yes` |
+| `new`, `extracted`, `scored` or `ready` | `skipped` | `engine.ts ingest age` for a hunt session | `posted_at` is more than `budgets.apply_posted_within_days` days old; not an invite, not `override`, not reserved, not released or reopened. `stated` 2026-12-14 |
 
 A triage `skipped` needs match under `scores.match_floor`, or a `reason` that starts `HELD:`. A pay
 band below the floor is `dropped` with the reason `pay band below floor`, naming the band, as instructions.md
@@ -486,7 +488,7 @@ The ingest commands outside the stage files are these.
    `scored` rows. It records each opening with `dedupe record` when it is not recorded yet. It then sets
    the row to `applied` with today's `applied_date`, and appends `sent by hand <YYYY-MM-DD>: <reason>`.
    It has the same exit code, lock and board sync as `skip`. `ours` 2026-10-23
-2. `node process/engine.ts ingest age [--dry-run]` sets every `new` row older than
+2. `node process/engine.ts ingest age [--dry-run]`, run for a hunt session, first applies the posting cutoff above. It then sets every `new` row older than
    `budgets.stale_days` to `skipped` and appends `aged out, never reached`. A Naukri invite row never ages out.
    It also sets every `held` or `blocked_info` row to `skipped` when its newest `held_on` date, else its
    `date_found`, is more than `budgets.held_max_age_days` days old, with the note `held too long, <n> days:

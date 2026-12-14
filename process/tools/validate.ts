@@ -321,6 +321,7 @@ function prospectRows(rows: CsvRow[], errs: string[], warns: Warns): void {
       // Off when match_floor is 0: a low match no longer decides a role, and old rows were skipped under the floor that applied then.
       } else if (st === 'skipped' && c.match_floor > 0 && mI !== null && mI >= c.match_floor && !notes.includes(C.HELD_PREFIX) &&
                  !notes.includes('closed at apply') && !notes.includes('posting closed') &&
+                 !notes.includes(C.POSTED_AGED_NOTE) &&
                  !notes.includes('candidate skip:')) {
         errs.push(`SKIPPED AT OR ABOVE MATCH FLOOR W/O ${C.HELD_PREFIX}  ${who} (match=${mI})`)
       }

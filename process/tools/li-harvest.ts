@@ -154,7 +154,7 @@ type Row = Record<string, string | null>
 type PerQuery = { q: string; pages: number; kept: number; discarded: number; discarded_titles: string[] }
 type Summary = {
   status: string; reason: string; lane: string; firing: string; window: string; windowFromLast: boolean; seconds: number; requests: number
-  cards_seen: number; kept: number; dropped: number; jd_expected: number; jd_saved: number; jd_failed: number; truncated: boolean; off: string; offKind: string
+  cards_seen: number; kept: number; dropped: number; jd_expected: number; jd_saved: number; jd_failed: number; over_cap: number; truncated: boolean; off: string; offKind: string
   alPass: { q: string; ids: number; pages: number; complete: boolean }[]; perQuery: PerQuery[]; collapsed: string[]
 }
 
@@ -171,7 +171,7 @@ async function laneSweep(lane: Lane, out: string, jdDir: string, deadline: numbe
     const at = Date.parse(last)
     if (!Number.isNaN(at) && Date.now() - at > 86400e3) { window = 'r' + Math.min(604800, Math.floor((Date.now() - at) / 1000)); windowFromLast = true }
   }
-  const sum: Summary = { status: 'ok', reason: '', lane, firing, window, windowFromLast, seconds: 0, requests: 0, cards_seen: 0, kept: 0, dropped: 0, jd_expected: 0, jd_saved: 0, jd_failed: 0, truncated: false, off: '', offKind: '', alPass: [], perQuery: [], collapsed: [] }
+  const sum: Summary = { status: 'ok', reason: '', lane, firing, window, windowFromLast, seconds: 0, requests: 0, cards_seen: 0, kept: 0, dropped: 0, jd_expected: 0, jd_saved: 0, jd_failed: 0, over_cap: 0, truncated: false, off: '', offKind: '', alPass: [], perQuery: [], collapsed: [] }
   ctx.deadline = deadline
   const reqs0 = ctx.reqs
   const channel = ex ? 'external_ats' : 'easy_apply'
@@ -258,6 +258,19 @@ async function laneSweep(lane: Lane, out: string, jdDir: string, deadline: numbe
       keep[at].notes = [keep[at].notes, `also posted: ${v}`].filter(Boolean).join('; ')
       sum.collapsed.push(`${r._id} into ${keep[at]._id}`)
     }
+    // A lane keeps at most budgets.find rows, so every kept row is scored in its hunt. The rows are taken in turns across the
+    // queries, each query's newest posting first, so one busy query cannot fill the cap. The rest are left out. `stated` 2026-12-14
+    const live = keep.filter((r) => !r.drop_reason)
+    if (live.length > conf.find) {
+      const postedMs = (r: Row) => Date.parse(String(r.posted_at ?? '').replace(' ', 'T')) || 0
+      const byQ = new Map<string, typeof keep>()
+      for (const r of live) { const a = byQ.get(r._q) ?? []; a.push(r); byQ.set(r._q, a) }
+      for (const a of byQ.values()) a.sort((x, y) => postedMs(y) - postedMs(x))
+      const take = new Set<(typeof keep)[number]>()
+      while (take.size < conf.find) for (const a of byQ.values()) { const r = a.shift(); if (r && take.size < conf.find) take.add(r) }
+      for (let i = keep.length - 1; i >= 0; i--) if (!keep[i].drop_reason && !take.has(keep[i])) keep.splice(i, 1)
+      sum.over_cap = live.length - conf.find
+    }
     sum.kept = keep.filter((r) => !r.drop_reason).length
     sum.dropped = keep.length - sum.kept
 
@@ -323,7 +336,7 @@ async function sweep(out: string, lanes: Lane[], budgetS: number): Promise<numbe
     for (let i = 0; i < lanes.length; i++) {
       const left = t0 + budgetS * 1000 - Date.now()
       const r = await laneSweep(lanes[i], out, out, Date.now() + left / (lanes.length - i), false)
-      console.log(`${r.sum.status} ${lanes[i]}${r.sum.reason ? ': ' + r.sum.reason : ''}. cards kept ${r.sum.kept}, dropped ${r.sum.dropped}, requests ${r.sum.requests}, JDs ${r.sum.jd_saved} of ${r.sum.jd_expected}, ${r.sum.seconds}s, window ${r.sum.window}${r.sum.truncated ? ', stopped at the time budget' : ''}`)
+      console.log(`${r.sum.status} ${lanes[i]}${r.sum.reason ? ': ' + r.sum.reason : ''}. cards kept ${r.sum.kept}, dropped ${r.sum.dropped}, requests ${r.sum.requests}, JDs ${r.sum.jd_saved} of ${r.sum.jd_expected}, over cap ${r.sum.over_cap}, ${r.sum.seconds}s, window ${r.sum.window}${r.sum.truncated ? ', stopped at the time budget' : ''}`)
       if (r.code) worst = worst || r.code
       if (r.code === 4) break // a wall closes both LinkedIn lanes
     }
@@ -366,7 +379,7 @@ async function huntSweep(S: string, lanes: Lane[], budgetS: number): Promise<num
       // the engine adds up only pages and kept, so the discard count goes in once as a lane total. The titles are in li-sweep-summary-<lane>.json under .li/sweep/<lane>/ in the session
       eng('session', 'sweep', lane, `discarded=${r.sum.perQuery.reduce((a, q) => a + q.discarded, 0)}`)
       eng('session', 'sweep', lane, 'status=ok')
-      out(`LH-SWEEP ${lane} ok ${r.sum.kept}${r.sum.truncated ? ' (time budget reached)' : ''}`)
+      out(`LH-SWEEP ${lane} ok ${r.sum.kept}${r.sum.truncated ? ' (time budget reached)' : ''}${r.sum.over_cap ? ` (${r.sum.over_cap} over the find cap left out)` : ''}`)
       if (r.sum.offKind === 'checkpoint') { // a checkpoint during the JD reads: the rows stay staged, the cooldown starts and the other lane gets no request
         eng('outreach', 'stop', '--reason', `LinkedIn guest endpoint: ${r.sum.off}`)
         out(`LH-OFF ${lane} ${r.sum.off}`.slice(0, 200)); wall = r.sum.off
