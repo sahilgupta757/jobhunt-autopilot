@@ -85,12 +85,12 @@ If the apply run lands on a different host than the register records, trust the 
 | Value | Do this |
 |---|---|
 | `no` | Fill the form, and submit it when it is clean as `process/instructions.md` R6 defines it |
-| `signed_in` | Fill and submit as for `no`. On a password prompt, it is an account wall with the reason `ACCOUNT: session lapsed at <host>` |
-| `yes` | Do not attempt. It is an account wall with the reason `ACCOUNT: <vendor> at <host>` |
-| `otp` | Do not attempt. It is an account wall with the reason `ACCOUNT: otp at <host>` |
+| `signed_in` | Fill and submit as for `no`. On a password prompt, it is an account wall with the reason `ACCOUNT: session lapsed at <host>, sign up at <url>` |
+| `yes` | Do not attempt. It is an account wall with the reason `ACCOUNT: <vendor> at <host>, sign up at <url>` |
+| `otp` | Do not attempt. It is an account wall with the reason `ACCOUNT: otp at <host>, sign up at <url>` |
 | `unknown` | Open the flow only far enough to see whether it demands an account. Then act as that value and file the finding |
 
-An ungranted domain returns `held` with the reason `DOMAIN: <domain> not granted`. The candidate grants domains in one sitting, ranked by `roles_waiting`. `/retro` then asks once per domain and releases the rows. An account wall is written and settled as the account wall rule in R6 of `process/instructions.md` says.
+An ungranted domain returns `held` with the reason `DOMAIN: <domain> not granted`. The candidate grants domains in one sitting, ranked by `roles_waiting`. `/retro` then asks once per domain and releases the rows. An account wall is written and settled as the account wall rule in R6 of `process/instructions.md` says. `<url>` is the full address of the apply page when the wall showed, so the candidate can open the same page. `stated` 2026-11-26
 
 ### Upload the resume
 
@@ -102,7 +102,10 @@ An ungranted domain returns `held` with the reason `DOMAIN: <domain> not granted
 
 ### Fill the form
 
-1. Every resume parser met so far writes the end client as the employer. Reopen the first Experience entry and re-read Company, Country and City against `my-profile/work-portfolio.md`. The Company field must name the vendor as employer of record and the end client as the engagement, written `<end client> via <vendor>`. Take the exact wording, country and city from `my-profile/work-portfolio.md`.
+1. Fill work history and education on every form that has such a section, whether the form marks it required or not. Every role in `my-profile/work-portfolio.md` goes in, with title, employer, dates and the description lines from the resume the triage names. Education comes from the profile. `stated` 2026-11-30
+1a. Every resume parser met so far writes the end client as the employer. Re-read every parsed role, and the first Experience entry above all, against `my-profile/work-portfolio.md`: Company, Country, City, title and dates. The Company field must name the vendor as employer of record and the end client as the engagement, written `<end client> via <vendor>`. Take the exact wording, country and city from `my-profile/work-portfolio.md`.
+1b. A form is not clean to submit while its work history is incomplete. Before the submit click, count the roles on the form's review page. If the count is short and you cannot fix it within your turns, do not submit. Leave the tab open and hold the row with the reason `work history incomplete` and what the review page shows. `stated` 2026-11-30
+1c. The apply stage JSON's `notes` and the Send list body record how many work history roles the submitted form held and whether education was filled, or `no such section` where the form has none. `stated` 2026-11-30
 2. Parsers also substitute real but wrong values from autocomplete databases, such as a similarly named company or a wrong country. Re-read every parsed field.
 3. When the form requires a cover letter, write it as `.claude/agents/applier.md` says and paste it where the form has a text field. Where it takes a file only, hold the row with the reason `COVER LETTER: file upload required`. Leave an optional cover letter empty.
 4. Controlled React inputs, as on Ashby, TurboHire and Eightfold, ignore programmatic values. Click and type for real.
@@ -143,6 +146,10 @@ node process/engine.ts dedupe record --source <source> --company "<company>" --r
 - Avature: click the From Device button, neutralise `input#resumeFile`'s `click()`, then set that input directly.
 - Avature (*.avature.net): the Register page is the application form and the account at once, so it needs a password from the candidate. Its compensation boxes take digits only: enter whole rupees a year (for example `pay value current_total_inr_lakh` x 100000), never text such as 'lakh' or 'negotiable', or Continue stalls and the page reloads with the resume-parsed defaults. Date fields are dd-mm-yy pickers: type the date, then click outside the field rather than pressing Escape, or the picker can overwrite the value. Values set by script do not stick; type into each field. `artefact` 2026-12-11
 - Workday: dismiss the cookie banner before computing coordinates, because it shifts content by about 150px. Once an account exists, "Use My Last Application" pre-fills the form.
+- Workday: in the "Start Your Application" dialog choose "Autofill with Resume", which loads the roles in one pass, and not "Apply Manually". Then correct every block against the work portfolio in one visit to My Experience (employer, title, dates, and any missing role added with "Add Another"), save once, and check the count on the Review page. `artefact` 2026-11-30 (three Workday forms)
+- Workday: on two forms, returning to My Experience and editing only some blocks made Workday drop the others at Save. On a third, returning and saving with no edits kept them all, so the exact trigger is not known. If a return visit is needed, touch every block in that visit before saving. `artefact` 2026-11-30
+- Workday: after the page re-renders, do not use `form_input` on a ref from an earlier `find`, because refs remap to another block. To replace a textarea, click it, select all, then type. `artefact` 2026-11-30
+- Workday: a submitted application's work history cannot be edited. Candidate Home offers View Application, Withdraw Application and Upload Documents only. `artefact` 2026-11-30
 - Google Careers: the Careers profile step recurs with most fields blank. Saving it is a commit, so save it only on a clean form you are about to submit.
 - Google Careers: there is no file input. Use the proxy upload, then dispatch `dragenter`, `dragover` and `drop` on the drop zone.
 - Google Careers: Material selects misfire. Open, wait, screenshot with no JS call in between, then click from that screenshot. Typeahead drops the first keystrokes, so pick the highlighted row with Enter. Scroll with `window.scrollTo`, and avoid `await setTimeout` in injected scripts.

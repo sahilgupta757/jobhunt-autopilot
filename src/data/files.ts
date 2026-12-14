@@ -15,6 +15,9 @@ const text = import.meta.glob<string>(
     '/my-interviews/*/transcript.md',
     '/my-interviews/*/analysis.json',
     '/my-profile/interview-prep/links.json',
+    '/my-prospects/index.json',
+    '/my-prospects/unlinked.json',
+    '/my-prospects/*/events.json',
   ],
   { query: '?raw', import: 'default', eager: true },
 )

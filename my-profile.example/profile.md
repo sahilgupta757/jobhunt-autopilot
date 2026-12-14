@@ -114,6 +114,6 @@ The places where the resume or story is copied: LinkedIn profile, Work at a Star
 
 Example: `LinkedIn headline matches the default resume as of <date>. Open: saved alert for <role>.` `ours`
 
-Naukri last changed: <YYYY-MM-DD>
+Naukri last changed: <YYYY-MM-DD HH:MM IST>
 
-`/profile` reads the line above at the start of every run. It offers a small Naukri change when the date is older than `budgets.naukri_refresh_days`, and it sets the line to the day of any Naukri write.
+`/profile` reads the line above at the start of every run. It offers a small Naukri change when it is more than `budgets.naukri_refresh_hours` hours old, and it sets the line to the time of any Naukri write. A line holding only a date counts as midnight IST that day.

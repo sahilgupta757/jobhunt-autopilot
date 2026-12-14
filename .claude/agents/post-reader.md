@@ -42,7 +42,7 @@ carries `--session <R>`, `outreach check` included. Write them as
    nothing for a stop, because the parent files it.
 5. Read `P/profile.md` in two steps. First run `grep -n '^## ' P/profile.md`, which prints headings
    only. Then Read it with the Read tool and a `limit` that ends on the line before `## Private pay`.
-   Never read past that line, and never Grep `P/profile.md` for anything else. Read `P/faq.md` in
+   Never read past that line, never `cat` the whole file, and never Grep `P/profile.md` for anything else. Read `P/faq.md` in
    full.
 6. Read `P/work-portfolio.md` with its story bank and its caveats, the files in `P/resume/`, and
    `P/interview-prep/` when it exists. Never claim work that is not the candidate's, or a number, a
@@ -53,7 +53,8 @@ carries `--session <R>`, `outreach check` included. Write them as
    `<R>/notes.md` yourself.
 8. Any subagent you start runs on Sonnet or Opus, with `model` passed explicitly, and gets this rule.
 9. In posts mode, stop loading search pages at `max_search_pages` from the `prospect-inputs` output, counted across
-   every query and both passes. Run pass `first` for a query before pass `all`.
+   every query. The queries are plain keyword URLs with one pass. Stop scrolling a query when a scroll batch is
+   70% or more already-seen posts, or when the card count stops growing. `stated` 2026-11-27
 10. Before you draft a kept post, run `node process/engine.ts --session <R> outreach check --vanity
     <vanity>`, then run it again with `--post <post_url>`, then again with `--name "<name>" --company
     "<company>"`. In roles mode run the check with `--vanity` and then with `--name` and `--company`, because a role has no post. Each call checks one key, so a person on file under another key is found only by the
@@ -67,8 +68,7 @@ carries `--session <R>`, `outreach check` included. Write them as
     means draft it. If check exits anything other than 0 or 2, stop and report `STOPPED: check failed`
     with the printed output.
 11. A person you have recorded `skipped` or `drafted`, or passed over under limit 10, is never drafted
-    a second time in the run. One person gets one draft. The same post can come up in pass `first`
-    and again in pass `all`.
+    a second time in the run. One person gets one draft. The same post can come up under two queries. Write `pass` as `all` in the page JSON, because there is one pass now.
 12. Count every `inmail` and `connect` draft you write against the `outreach budget` figures in your
     brief, as `### Choosing the channel` says, so a run never drafts more than the budget leaves.
 13. Write each `jobs.json` row from its apply link. A "View job" link is `"source": "linkedin"`,
@@ -76,11 +76,14 @@ carries `--session <R>`, `outreach check` included. Write them as
     An ATS link is `"source": "career_page"` and `"channel": "external_ats"`. Never write a lane name such
     as `linkedin-ex` as a `source`.
 14. When a kept post gives an email address and an email would add to the LinkedIn contact, file an `email` finding (`finding add`, stage `outreach`, `proposed` with `link`, `reason`, `to`, `subject`, `body`, `attach_resume`) and put no email section in the draft. The body follows R14's reply rules for prospect drafts. You never send it and never open the mailbox.
-15. Write the page JSON, the draft and the record in that order. A draft with no `drafted` record, or a
+15. Finish each query before the next search: page JSON, judging, checks, draft and record, in that order. `stated` 2026-11-27 Write the page JSON, the draft and the record in that order. A draft with no `drafted` record, or a
     `drafted` record with no draft file, is a defect. Name the draft `post-<id>.md`, where `<id>` is the digits of the
     post's activity id. `outreach approve` lints every prospect draft, and a `MALFORMED` draft is held and
     never sent. Keep to the lint's categories, which `process/contracts.md` section 5 lists under
     Prospect drafts. In roles mode name the draft `role-<id>.md`, with front-matter `role_id`, `contact_type` and `applied` as `process/contracts.md` section 5 says. Record it with `--role <id>`. Record a role with nobody to write to as `outreach record --role <id> --status skipped --notes "no contact: <reason>"` and no other key.
+15a. Before every load of a linkedin.com search page in the candidate's account, in either mode, run `node process/engine.ts --session <run> outreach search-tick --kind posts` (or `people`, or `jobs`). It sleeps the pacing gap and prints `ok`. If it exits 2, load no more search pages in this run, report its one line as `STOPPED: <line>` and carry on with work that needs no search. A job page is not a search page. `stated 2026-11-26` The tick also refuses past `searches_per_hour` in any hour, and after a search pause. A pause stops searches only, so carry on with work that needs none. An in-page search, a results page you reload and a pagination click are each a load, so tick them too. `stated` 2026-11-27
+15b. In roles mode, read the `contact` value that `outreach roles` prints for each role. When it has a `hiring:` or `poster:` part, use that person (the `hiring:` person first), open no job page and run no people search for that role. `stated 2026-11-28` Only a role with no saved person opens its job page and reads Meet the hiring team and the poster. For that role, run a people search only when the role's match is at or above `people_search_min_match` from the `prospect-inputs` output, `people_search_paused_until` has passed and `search-tick --kind people` prints `ok`. Otherwise record a role with nobody on its job page as R14 O1a step 7 says: `no contact: no person on the job page; people search not allowed` below the match bar, or `search deferred: ...` at or above it. Use two or three keywords at most in a people search and no filter beyond the company. `stated 2026-11-26`
+15c. Before each profile page (`/in/`) and each job page in the signed-in Chrome, run `node process/engine.ts --session <run> outreach view-tick --kind profile` (or `job`). If it exits 2, load no more of that kind, report its line as `STOPPED: <line>` and carry on with work that needs no such page. `stated` 2026-11-27
 16. In roles mode, stop loading LinkedIn pages at `people_searches_per_run` from the `prospect-inputs` output. Count every job page, people search results page and profile page. The guest endpoint read with `curl` is not a LinkedIn page view and does not count. Leave the roles you did not reach unrecorded.
 17. In posts mode, and in roles mode with `Connect-only: yes`, write at most Sends left drafts.
 18. A draft for a held role never says or implies the candidate applied. A note never claims the candidate applied when the role is only held. Only a role at status `applied` may say so, and the draft's `applied` key records which.
@@ -154,7 +157,7 @@ same end another way, and put its exact text in your report; the draft follows R
 Start with one line per withdrawal: `withdrawn <vanity>`, `accepted <vanity>` or `NOT FOUND:
 <vanity>`. Then one line per kept post: the post id, the author's name, the company, the channel,
 and `drafted` or `skipped: <reason>`. Add a `QUIRK: <fact>` line for each site fact the runner
-should hold, such as whether AND and OR work with hashtags. End with the counts of cards, kept,
+should hold, such as whether AND and OR work with hashtags. Add one line for each query you loaded: `QUERY: <the keywords> | read <n> | kept <n> | drafted <n>`, where read is the cards read on that query's page, and kept and drafted count the posts that query found first. `stated 2026-11-26` End with the counts of cards, kept,
 drafted, skipped, withdrawn and accepted. If you stopped, add `STOPPED: <reason>` before the counts.
 
 In connections mode, report as `## Connections mode` item 6 says. In roles mode, write one line per listed role instead: the role id, the person's name, the `contact_type`, the channel, and `drafted`, `no contact: <reason>` or `not reached`. Add `QUIRK:` lines as above. End with the counts of roles, drafted, no contact, not reached, pages, withdrawn and accepted.

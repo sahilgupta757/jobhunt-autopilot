@@ -67,7 +67,7 @@ Naukri sends the resume stored on the candidate's Naukri profile, as it does for
 
 - The cards have no links, so read the search responses and not the page markup. `artefact` 2026-12-02
 - Quick apply gives no toast the script can rely on. Read the Applied span's `translate-y-0` class. `artefact` 2026-12-02
-- A role whose JD or apply chat asks the candidate to attend a walk-in or in-person drive is never applied to. The matcher drops it with a reason starting `DROP: in-person drive`. `stated` 2026-12-02
+- A role whose JD or apply chat asks the candidate to attend a walk-in or in-person drive is never applied to. The matcher drops it with a reason starting `DROP: in-person drive`. An applier that meets the ask after the press, in the JD or a chat panel, answers No or Skip, files no email, and reports it. `stated` 2026-12-02
 - GUESS: the freshness filter is the `jobAge` query parameter with the values 1, 3, 7, 15 and 30. `ours` 2026-12-13
 
 ## Open findings

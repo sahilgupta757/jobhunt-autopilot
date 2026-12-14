@@ -13,6 +13,7 @@ const TONES: Record<string, Tone> = {
   scored: 'violet', tailoring: 'violet', tailored: 'violet',
   queued: 'amber', applying: 'amber',
   held: 'orange', blocked: 'orange', pair: 'amber',
+  account: 'amber',
   applied: 'green', sent: 'green',
   dropped: 'red',
   // Evidence values in a role's missing keywords.
@@ -25,12 +26,12 @@ export const human = (key: string): string => key.replaceAll('_', ' ')
 
 // Plain words for the ledger's vocabulary (process/contracts.md: SOURCES, CHANNELS, STATUSES, CONTACT_CHANNELS).
 export const LABELS: Readonly<Record<string, string>> = {
-  linkedin: 'LinkedIn', naukri: 'Naukri', naukri_search: 'Naukri search', hirist: 'Hirist', remote_boards: 'Remote boards', career_page: 'Company site', waas: 'Work at a Startup', gmail: 'Gmail',
+  linkedin: 'LinkedIn', naukri: 'Naukri', naukri_search: 'Naukri search', hirist: 'Hirist', uplers: 'Uplers', remote_boards: 'Remote boards', career_page: 'Company site', waas: 'Work at a Startup', gmail: 'Gmail',
   wellfound: 'Wellfound', simplify: 'Simplify', referral: 'Referral',
   easy_apply: 'Easy Apply', external_ats: 'Company form', direct: 'Direct', waas_message: 'Work at a Startup message',
   outreach: 'Outreach', unknown: 'Unknown',
   message: 'Message', inmail: 'InMail', connect: 'Connection request', email: 'Email',
-  new: 'New', processing: 'Processing', held: 'Held', pair: 'Pair applications', applied: 'Applied', dropped: 'Dropped', blocked: 'Blocked',
+  new: 'New', processing: 'Processing', held: 'Held', pair: 'Pair applications', account: 'Needs an account', applied: 'Applied', dropped: 'Dropped', blocked: 'Blocked',
   no: 'No', partial: 'Partial', yes: 'Yes',
 }
 // The five match components, in plain words. The maximum is shown beside each bar, so the key's suffix is dropped.
@@ -46,6 +47,7 @@ export function laneOf(source: string, channel: string): { text: string; tone: T
   if (source === 'naukri') return { text: 'Naukri', tone: 'amber' }
   if (source === 'naukri_search') return { text: 'Naukri search', tone: 'amber' }
   if (source === 'hirist') return { text: 'Hirist', tone: 'teal' }
+  if (source === 'uplers') return { text: 'Uplers', tone: 'teal' }
   if (source === 'career_page') return { text: 'Company site', tone: 'green' }
   return { text: source ? label(source) : 'Unknown', tone: 'gray' }
 }

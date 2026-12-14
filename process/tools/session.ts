@@ -20,6 +20,7 @@ import { Exit, readText, withLock, writeAtomic, type Out } from './io.ts'
 import * as applications from './applications.ts'
 import * as dedupe from './dedupe.ts'
 import * as ingest from './ingest.ts'
+import * as prospectLog from './prospects.ts'
 import * as queue from './queue.ts'
 import { cooldownUntil } from './outreach.ts'
 
@@ -705,15 +706,18 @@ function lastStarted(): string | null {
   return swept.length ? pyStr(swept[swept.length - 1]['started']) : null
 }
 
-// `r<seconds>`: how far back the next Easy Apply sweep reaches. That is the time since the newest closed session that swept
-// linkedin-ea started, held between the two window keys. With no such session it is the longest window.
+// `r<seconds>`: how far back the next Easy Apply sweep reaches. That is the time since the newest closed session whose linkedin-ea
+// sweep finished its search pages, held between the two window keys. A sweep counts when notes.md lists linkedin-ea in `sources_swept`
+// (a backoff skip or a search-page throttle is `failed`, so it is not) and its Sweeps line shows `pages` of 1 or more. A 429 on a JD
+// read still ends `ok`. With no such session it is the longest window.
 function eaWindow(): string {
   const c = C.cfg()
   const lo = c.linkedin_ea_window_min_minutes * 60
   const hi = c.linkedin_ea_window_max_minutes * 60
-  const swept = allSessions().filter((d) => phaseOf(d) === 'closed').map((d) => readFront(join(d, NOTES)))
-    .filter((f) => Array.isArray(f['sources_swept']) && f['sources_swept'].includes('linkedin-ea'))
-  const at = swept.length ? Date.parse(pyStr(swept[swept.length - 1]['started'])) : NaN
+  const swept = allSessions().filter((d) => phaseOf(d) === 'closed').map((d) => new Notes(d))
+    .filter((n) => Array.isArray(n.front['sources_swept']) && n.front['sources_swept'].includes('linkedin-ea')
+      && n.lines('Sweeps').some((ln) => ln.startsWith('- linkedin-ea:') && /\bpages [1-9]/.test(ln)))
+  const at = swept.length ? Date.parse(pyStr(swept[swept.length - 1].front['started'])) : NaN
   if (Number.isNaN(at)) return `r${hi}`
   return `r${Math.min(hi, Math.max(lo, Math.floor((Date.now() - at) / 1000)))}`
 }
@@ -735,7 +739,7 @@ export function closeAbandoned(d: string, reason = 'the run stopped before it fi
   const skipped: string[] = []
   for (const id of owned) {                                            // outside the session lock: hold syncs the board under it
     const st = status.get(id) ?? ''
-    if (st === 'held' || st === 'applied' || C.CLOSED.has(st)) { skipped.push(`${id} (${st || 'no row'})`); continue }
+    if (C.WAITING_STATUSES.has(st) || st === 'applied' || C.CLOSED.has(st)) { skipped.push(`${id} (${st || 'no row'})`); continue }
     try {
       ingest.hold([id], text, d)
       heldIds.push(id)
@@ -784,6 +788,12 @@ function upstreamInFlight(s: State, rid: string, lane: string): boolean {
 // An invite is neither an Easy Apply nor an external row, so it takes no part in the external_min and easy_apply_share split.
 const isExternal = (r: Row): boolean => r['channel'] !== 'easy_apply' && r['source'] !== C.INVITE_SOURCE
 
+// A LinkedIn row's JD as li-harvest saved it, or as a matcher saved it. stated 2026-12-01
+export function liJdSaved(p: Row): boolean {
+  const job = /\/jobs\/view\/(\d+)/.exec(p['link'] ?? '')?.[1]
+  return (!!job && existsSync(join(C.ROLES, `linkedin-${job}.jd.md`))) || existsSync(join(C.ROLES, `${p['id']}.jd.md`))
+}
+
 function eligible(_d: string, lane: string, rows: Row[], s: State, prows: Row[], ph: unknown): [Row, Row][] {
   const idx = new Map<string, Row>(prows.map((r) => [r['id'] as string, r]))
   const spent = new Set<string>(s['no_reclaim'])
@@ -799,6 +809,9 @@ function eligible(_d: string, lane: string, rows: Row[], s: State, prows: Row[],
     if (lane === 'matching') {
       if (ph !== 'running' || r['lane'] !== 'swept') continue
       if (st !== 'new' && st !== 'extracted' && !over(p)) continue
+      // A LinkedIn row still `new` with no saved JD waits for the next li-harvest sweep, which reads the backlog. A matcher would spend
+      // an account view or return empty, and two empty returns block the row. stated 2026-12-01
+      if (p['source'] === 'linkedin' && st === 'new' && !over(p) && !liJdSaved(p)) continue
     } else if (lane === 'tailoring') {
       if (ph !== 'running' || r['lane'] !== 'matched' || !resume.startsWith('PENDING')) continue
     } else if (lane === 'applying') {
@@ -879,11 +892,27 @@ function rowBrief(d: string, _r: Row, p: Row, lane: string): Dict {
 }
 
 // Claim up to `limit` rows for `lane`. The applying lane claims nothing without a go-ahead.
+// Lane turns for applying: overrides and naukri invites stay first and whole, then one row from each
+// lane in turn, each lane keeping its own order, so one lane's wait never fills every slot. `stated` 2026-11-26
+function inTurns(pool: [Row, Row][]): [Row, Row][] {
+  const head = pool.filter(([r, p]) => over(p) || r['source'] === C.INVITE_SOURCE)
+  const by = new Map<string, [Row, Row][]>()
+  for (const rp of pool) {
+    if (head.includes(rp)) continue
+    const k = C.laneOf(rp[0]['source'] || '', rp[0]['channel'] || '')
+    if (!by.has(k)) by.set(k, [])
+    by.get(k)!.push(rp)
+  }
+  const out = head
+  while (out.length < pool.length) for (const v of by.values()) if (v.length) out.push(v.shift()!)
+  return out
+}
+
 function claim(d: string, lane: string, limit: number, rows: Row[], s: State, prows: Row[], doClaim: boolean,
                ph: unknown, goAhead: unknown = ''): Dict[] {
   const c = C.cfg()
   if (lane === 'applying' && !pyStrip(pyStr(goAhead || ''))) return []
-  const pool = eligible(d, lane, rows, s, prows, ph)
+  const pool = lane === 'applying' ? inTurns(eligible(d, lane, rows, s, prows, ph)) : eligible(d, lane, rows, s, prows, ph)
   const inFlight = rows.filter((r) => r['lane'] === lane && r['owner'])
   const budget = budgets()[lane] as number | undefined
   let room = limit
@@ -892,6 +921,8 @@ function claim(d: string, lane: string, limit: number, rows: Row[], s: State, pr
   let li = inFlight.filter((r) => r['source'] === 'linkedin').length
   const easyCap = Math.trunc(c.budgets['apply'] * c.easy_apply_share)
   const others = pool.some(([r]) => isExternal(r))
+  const isNk = (r: Row): boolean => r['source'] === 'naukri' || r['source'] === 'naukri_search'
+  let nkBusy = inFlight.some(isNk)                                     // one Naukri applier at a time, invites or search
   let newUsed: number = s['claimed']['extract'] ?? 0                   // B14: `new` rows claimed for matching so far
   let founderUsed: number = s['claimed'][FOUNDER_CHANNEL] ?? 0         // A-15: founder messages claimed for tailoring
   for (const [r, p] of pool) {
@@ -905,6 +936,10 @@ function claim(d: string, lane: string, limit: number, rows: Row[], s: State, pr
         continue
       }
       founderUsed += 1
+    }
+    if (lane === 'applying' && isNk(r)) {
+      if (nkBusy) continue
+      nkBusy = true
     }
     if (lane === 'matching' && r['source'] === 'linkedin') {
       if (li >= c.linkedin_readers) continue
@@ -1247,7 +1282,7 @@ export function syncStatus(ids: string[], session: string | null = null): number
       const lane = C.CLOSED.has(st) ? 'dropped' : (Object.hasOwn(C.LANE_FOR_STATUS, st) ? C.LANE_FOR_STATUS[st] : br['lane'])
       Object.assign(br, { lane, match: r['match'] ?? '', resume: r['resume_variant'] ?? '', updated: stamp() })
       noteAdd(br, `status ${st}`)
-      if (C.HELD_STATUSES.has(st) || C.CLOSED.has(st)) addTo(s, 'no_reclaim', i)
+      if (C.WAITING_STATUSES.has(st) || C.CLOSED.has(st)) addTo(s, 'no_reclaim', i)
       else if (s['no_reclaim'].includes(i)) s['no_reclaim'].splice(s['no_reclaim'].indexOf(i), 1)
       n += 1
     }
@@ -1824,6 +1859,11 @@ function usageOf(key: string): string {
   return (at < 0 ? text : text.slice(0, at)) + '\n'
 }
 
+// The prospect log follows every close. A failure here is a warning and never changes the close.
+function syncProspects(out: Out): void {
+  try { prospectLog.main(['sync'], out) } catch (e) { process.stderr.write(`warning: prospects sync failed: ${(e as Error).message}\n`) }
+}
+
 export function main(argv: string[], out: Out = (s) => { process.stdout.write(s) }): number {
   const session: { value: string | null } = { value: null }
   let key = ''
@@ -1991,6 +2031,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
       return 2
     }
     print(setPhase(d, str('phase'), (args['serial'] as string | undefined) ?? null))
+    if (args['phase'] === 'closed') syncProspects(out)
   } else if (key === 'started') started(d, list('tags'))
   else if (key === 'next') print(pyJson(nextRows(d, str('lane'), (args['limit'] as number | undefined) ?? null, !!args['claim']), { indent: 1 }))
   else if (key === 'tick') print(pyJson(tick(d, (args['returned'] as string[] | undefined) ?? [], !args['noIngest']), { indent: 1 }))
@@ -2011,7 +2052,7 @@ const HELP: Record<string, string> = {
   "find": "usage: engine.ts session find [-h] [--session SESSION]\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
   "resume": "usage: engine.ts session resume [-h] [--session SESSION]\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
   "last-started": "usage: engine.ts session last-started [-h] [--session SESSION]\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
-  "ea-window": "usage: engine.ts session ea-window [-h] [--session SESSION]\n\nPrints r<seconds>: the time since the newest closed session that swept linkedin-ea started, held between\nsearch.linkedin_ea_window_min_minutes and search.linkedin_ea_window_max_minutes. With no such session it prints the longest window.\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
+  "ea-window": "usage: engine.ts session ea-window [-h] [--session SESSION]\n\nPrints r<seconds>: the time since the newest closed session whose linkedin-ea sweep finished its search pages started, held between\nsearch.linkedin_ea_window_min_minutes and search.linkedin_ea_window_max_minutes. With no such session it prints the longest window.\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
   "close-abandoned": "usage: engine.ts session close-abandoned [-h] [--session SESSION]\n                                         [--reason TEXT]\n                                         run\n\nClose a run that was left open. Each row it had in flight is held with\n`STOPPED: <reason>. Check the employer site or your email before you send it again.`, its owners are cleared and the phase is set to closed.\n\npositional arguments:\n  run\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n  --reason TEXT      why the run is closed; default is that the run stopped before it finished\n",
   "board": "usage: engine.ts session board [-h] [--session SESSION]\n                               {set} key pairs [pairs ...]\n\npositional arguments:\n  {set}\n  key\n  pairs\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n\nA lane never moves backwards (matching to swept): the row keeps its lane and\nowner and `kept lane <lane>` is printed. force=yes lifts that for a reset.\n",
   "log": "usage: engine.ts session log [-h] [--session SESSION] text [text ...]\n\npositional arguments:\n  text\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",

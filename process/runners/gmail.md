@@ -79,7 +79,7 @@ A dashboard send uses this route for every email and skips the attach step when 
    item's `to` and nobody else. Reply all is never used.
 3. Set the body. It is the `div[role=textbox]` with the aria-label `Message Body`. Set it as
    `### Sending in a thread` step 3 in `process/runners/linkedin.md` does, from the item's `text_file`,
-   line by line. Never send with a keyboard shortcut.
+   line by line. Keep every blank line of the text file as an empty paragraph (two `insertParagraph` calls in a row), so the greeting, each paragraph, each list item and the sign-off lines stay apart. In the screenshot of step 5, check that the body is not one block. Never send with a keyboard shortcut. `stated` 2026-12-03
 4. Attach the resume. Use `find` with the query `file input` and
    pick the `input[type=file]` in the composer. Run `file_upload` on it with the item's `attach` path.
    Never click the paperclip, because that opens a native picker the browser tools cannot drive. Wait
@@ -113,6 +113,30 @@ A wrong recipient chip is `THREAD MISMATCH`. An unconfirmed attachment is `NOT S
 confirmed`. A body that `javascript_tool` blocks part-way is cleared and reported `NOT SENT`, as
 `### Sending in a thread` step 5 says. Leave an unsent compose in Gmail's Drafts, report the item as
 `NOT SENT`, and the next messenger run sends it again. An unconfirmed send is never recorded as sent.
+
+## Changing a filter
+
+The engine's sign-in can read mail and send it. It cannot change a label, a filter or a category. A
+filter is changed on screen in the pinned Chrome, by a subagent, and only after the candidate's yes in
+/retro.
+
+1. Open Settings, then Filters and Blocked Addresses. Click the filter's `edit` link, change the text in
+   "Has the words", click Continue, check that the action boxes are as they were, and click Update
+   filter.
+2. Click by element reference and set text with `form_input`. Never send keystrokes, because Gmail reads
+   a stray key as a shortcut.
+3. Never select conversations in a mail list to change their labels. To move mail that is already there,
+   create a temporary filter on a `label:` or `from:` search, tick "Also apply filter to matching
+   conversations", wait until `mail search` shows the move is done, and delete the temporary filter.
+4. A filter can add a label or a category. It cannot take a label off. "Categorize as: Updates" does not
+   move mail out of the Primary tab. "Categorize as: Promotions" does, and so does a label with "Skip
+   the Inbox".
+5. Exclude a sender by its exact address when the same domain also sends mail the candidate must see,
+   such as a sign-in alert or a one-time code.
+6. Read the filter back on the Filters page and confirm its text and its actions. Change no other
+   filter.
+
+`stated` 2026-12-01
 
 ## Known quirks
 

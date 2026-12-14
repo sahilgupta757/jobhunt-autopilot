@@ -8,7 +8,7 @@ Naukri is an Indian job board and a recruiter-search surface. Recruiters filter 
 
 Naukri is a hunt lane for one thing: the recruiter invites at `https://www.naukri.com/mnjuser/inbox`, which the page calls NVites. A recruiter reached out first, so the lane answers every invite. It does not search Naukri's job listings. Its rows are exempt from the score floors, as R1 of `process/instructions.md` says under Naukri invites, and the lane runs first in a hunt. `/hunt --naukri` runs it alone. `stated` 2026-11-02
 
-Naukri is also a `/profile` surface, and `/profile` writes to it in two ways. A change to the default resume updates it, as `.claude/skills/profile/SKILL.md` says in "The default variant". And each `/profile` run offers a small refresh when the last change is older than `budgets.naukri_refresh_days`. A small change bumps the profile for recent activity, and recent activity brings recruiter calls. `stated` 2026-11-02
+Naukri is also a `/profile` surface, and `/profile` writes to it in two ways. A change to the default resume updates it, as `.claude/skills/profile/SKILL.md` says in "The default variant". And each `/profile` run offers a small refresh when the last change is older than `budgets.naukri_refresh_hours` hours. A small change bumps the profile for recent activity, and recent activity brings recruiter calls. `stated` 2026-11-02
 
 ## Access
 
@@ -89,11 +89,11 @@ An invite whose JD asks for details or a CV by email still gets Apply. The hunt 
 
 ## Invite mail
 
-Naukri also mails each invite to Gmail, and `/retro` reads those mails as R10 Phase 2 says. The mail carries a 12-digit Naukri job id and no invite key. The two never coincide, so a mail is matched to a row by title, company, experience band and, when the mail gives one, location. `artefact` 2026-11-02
+Naukri also mails each invite to Gmail, and `/retro` reads those mails as R10 Part 2 says. The mail carries a 12-digit Naukri job id and no invite key. The two never coincide, so a mail is matched to a row by title, company, experience band and, when the mail gives one, location. `artefact` 2026-11-02
 
 ## Refresh
 
-A refresh is one small edit that changes no fact, such as rewording one sentence of the summary. `/profile` shows the exact before and after in its outward list, and the edit goes only on the candidate's yes, like every other outward write. When the edit is saved, `/profile` sets `Naukri last changed: <YYYY-MM-DD>` under `## Sync surfaces` in `my-profile/profile.md` to that day's date. `stated` 2026-11-02
+A refresh is one small edit that changes no fact, such as rewording one sentence of the summary. `/profile` shows the exact before and after in its outward list, and the edit goes only on the candidate's yes, like every other outward write. When the edit is saved, `/profile` sets `Naukri last changed: <YYYY-MM-DD HH:MM IST>` under `## Sync surfaces` in `my-profile/profile.md` to the time of the save. `stated` 2026-11-02
 
 ## Known quirks
 
@@ -124,6 +124,11 @@ A refresh is one small edit that changes no fact, such as rewording one sentence
 - The list is not strictly newest first. Unanswered invites run newest first, then the answered ones, then older unanswered ones. `artefact` 2026-11-02
 - The questions panel after Apply is a chat. It asks one question at a time as a bot message, after a typing indicator. The answer box is a contenteditable box with a placeholder, not an input, and Save sends the answer and brings the next question. Questions seen on 7 Dec 2026 were total and relevant experience, years in full-stack, years in DevOps, a recent interview or call with a named company, and a PAN number. After the last Save the tab can move to `/myapply/saveApply` titled "Apply Confirmation". That page proves nothing either way, so check the card's tag in the inbox. `artefact` 2026-12-07
 - Closing the questions panel part-way keeps the answers already saved, and the invite stays unanswered. `artefact` 2026-12-07
+
+- The invites `hunt` files an `email` finding itself when an invite asks for something by email, and appends `(email ask filed)` to its fallback reason, so the applier files no second one. `stated` 2026-12-02
+- `node process/tools/naukri.ts backfill-email-asks --days 30 [--session S] [--dry-run]` reads the invites inbox, read-only, and files `email` findings for asks made in the last 30 days. `stated` 2026-12-02
+- When the JD, or the page's Apply button, gives an external link (a company site or career page), the row is an external application. The applier opens that link and applies in the same hunt, as R6 says for any external form, and sends it to /retro only when the link meets an account wall, a CAPTCHA or a question it cannot answer. `stated` 2026-12-02
+- A role whose JD or apply chat asks the candidate to attend a walk-in or in-person drive to be interviewed is never applied to. The matcher drops it with a reason starting `DROP: in-person drive`. An applier that meets the ask after the press, in the JD or a chat panel, answers No or Skip, files no email, and reports it. `stated` 2026-12-02
 
 ## Open findings
 

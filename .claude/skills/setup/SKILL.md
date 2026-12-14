@@ -2,7 +2,7 @@
 name: setup
 description: Sets up a new candidate's machine with them in chat, one area at a time. /setup checks Node, Chrome and the packages, tests that Claude runs from the terminal, copies the example profile, creates the ledger and the run-time folders, pins Chrome, signs in to each job site and checks the session, signs in to Overleaf, connects Gmail, records how interviews come in and ends by running preflight. It builds no profile, because /profile does that next. Use when the candidate is new here, or wants to redo one area.
 argument-hint: "[area to start from, in the candidate's words]"
-allowed-tools: Read, Write, Edit, Grep, Glob, Bash(node --version:*), Bash(node process/engine.ts:*), Bash(node process/tools/ea-apply.ts:*), Bash(node process/tools/naukri.ts:*), Bash(node process/tools/hirist.ts:*), Bash(node process/tools/li-msg.ts:*), Bash(node process/tools/li-harvest.ts:*), Bash(claude -p:*), Bash(npm install:*), Bash(cp:*), Bash(mkdir:*), Bash(rm -r my-sessions/setup-check:*), Bash(ls:*), Bash(git status:*), mcp__claude-in-chrome__list_connected_browsers, mcp__claude-in-chrome__select_browser, mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp, mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__get_page_text
+allowed-tools: Read, Write, Edit, Grep, Glob, Bash(node --version:*), Bash(node process/engine.ts:*), Bash(node process/tools/ea-apply.ts:*), Bash(node process/tools/naukri.ts:*), Bash(node process/tools/li-msg.ts:*), Bash(node process/tools/li-harvest.ts:*), Bash(claude -p:*), Bash(npm install:*), Bash(cp:*), Bash(mkdir:*), Bash(rm -r my-sessions/setup-check:*), Bash(ls:*), Bash(git status:*), mcp__claude-in-chrome__list_connected_browsers, mcp__claude-in-chrome__select_browser, mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp, mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__get_page_text
 ---
 
 # /setup
@@ -136,22 +136,19 @@ read-only check, reported in one plain line.
 
 #### 5c. Hirist
 
-1. Run `node process/tools/hirist.ts login`. A Chrome window opens on Hirist's sign-in page.
-2. Ask the candidate to sign in by hand in that window and then close it. Never type a credential. The command waits up
-   to ten minutes and prints `Window closed. Run apply without --press to check the session.`
-3. If it prints `Timed out.`, run it again. The candidate repeats this step when a hunt reports that
-   the Hirist script is signed out. Search works signed out, so only Apply needs this session.
-4. Hirist's own session check is `apply <row-id> --out <dir>` without `--press`, and it needs a role row that
-   does not exist yet. So run `node process/tools/hirist.ts sweep --out my-sessions/setup-check/hirist`, which
-   proves the script and Chrome work, and say plainly that the Apply session is proved on the first
-   `/hunt --dry-run`.
+1. The candidate opens the pinned Chrome and signs in to Hirist themselves. Never type the password.
+2. When they say they are in, open `https://www.hirist.tech` in the pinned Chrome with `navigate` and read the
+   page with `get_page_text`. Their account name or profile link means the session works. A sign-in prompt means it
+   does not, so ask them to finish and look again. Search works signed out, so only Apply needs this session.
+3. Report it in one plain line, such as `Hirist: session works`. `stated` 2026-11-27
 
 #### 5d. LinkedIn job harvest and remote boards
 
-1. These two need no sign-in. LinkedIn's job search runs on public pages, and the remote boards read public feeds.
-2. Run `node process/tools/li-harvest.ts sweep --lane linkedin-ea --out my-sessions/setup-check/harvest`. It is
-   read-only. Exit 4 means LinkedIn put up a wall. Report it and carry on. 0 cards is expected here, because
-   `/profile` fills the search terms later.
+1. LinkedIn's job search runs signed in, in the Easy Apply script's profile, and falls back to public pages. The
+   remote boards read public feeds.
+2. Run `node process/tools/li-harvest.ts sweep --lane linkedin-ea --max-requests 4 --out my-sessions/setup-check/harvest`.
+   It writes only into that folder and the account's search and view logs. Exit 4 means LinkedIn put up a wall. Report
+   it and carry on. 0 cards is expected here, because `/profile` fills the search terms later.
 3. Run `node process/engine.ts boards sweep --dry-run`. It prints the rows and writes nothing. It prints "boards.terms is empty" before `/profile` fills the terms, and that is expected.
 4. Report each in one plain line.
 
@@ -184,7 +181,7 @@ through the pinned Chrome. `process/runners/gmail.md` has the send mechanics. `s
    shows an unverified-app warning, passed with Advanced. Adding the candidate under Test users also works,
    but signs out every 7 days. `mail login` waits 5 minutes for the consent, so run it only once the app is
    published. `artefact` 2026-12-05 If they decline, say
-   that Phase 2 of `/retro` cannot read mail without it, note it, and go on to area 8.
+   that Part 2 of `/retro`, `--comms`, cannot read mail without it, note it, and go on to area 8.
 3. Have them set `mailbox` in `process/local.json` to their Gmail address and run
    `node process/engine.ts mail login <client.json>` in a terminal themselves. Never run it for them
    and never open the client file. Run `mail status` again to confirm.

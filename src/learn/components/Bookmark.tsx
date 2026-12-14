@@ -1,6 +1,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { getCourse } from "../content/courses.ts";
 import type { Block, Chapter } from "../content/types.ts";
+import { PROJ } from "../engine/progress.ts";
 import { BookmarkButton } from "../../reading/Bookmark.tsx";
 import type { Source } from "../../reading/bookmarks.ts";
 
@@ -14,7 +15,8 @@ export const anchorId = (sectionId: string, blockIndex: number) => `b-${sectionI
 // The hunt board's Notebook keeps one {kind, crumb, link} shape. The link opens the block in Learn.
 export function blockSource(chapter: Chapter, sectionId: string, blockIndex: number): Source {
   const course = getCourse(chapter.course)?.title ?? chapter.course;
-  return { kind: "learn", crumb: `${course} > ${chapter.title}`, link: `/learn/chapter/${chapter.id}#${anchorId(sectionId, blockIndex)}` };
+  const area = chapter.id.startsWith(PROJ) ? "/projects" : "/learn";
+  return { kind: "learn", crumb: `${course} > ${chapter.title}`, link: `${area}/chapter/${chapter.id}#${anchorId(sectionId, blockIndex)}` };
 }
 
 /** Plain-text snapshot of a block with the ** and backtick markers kept. */

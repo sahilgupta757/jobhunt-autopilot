@@ -16,19 +16,25 @@ import { createServer } from 'node:http'
 import { basename, isAbsolute, join } from 'node:path'
 import type { Out } from './io.ts'
 import * as profiles from './profiles.ts'
+import * as C from '../constants.ts'
 
 const USAGE = `usage: engine.ts mail login <client.json>
        engine.ts mail status
        engine.ts mail search '<query>' [--max N]
        engine.ts mail thread <threadId>
        engine.ts mail attachment <messageId> --out <dir>
+       engine.ts mail audit [--month <yyyy-mm>]
        engine.ts --session R mail send --item <n> [--dry-run]
 
 login takes the OAuth client file Google lets you download (a Desktop app client), opens the consent
 page and stores the sign-in in the macOS Keychain. The candidate runs it, once.
 status prints the signed-in address, or exits 2 with what is missing.
 search takes a Gmail search query and prints one line per thread: id | date | from | subject | messages.
-thread prints one thread as markdown: each message's sender, date, text and attachment names.
+A query that holds in:spam, in:trash or in:anywhere also searches Spam and Trash.
+audit counts one month's mail by sender for each search in [mail] audit_queries of inputs.toml. --month defaults
+to last month. It prints, per search, a header, a total and one line per sender: count | address | newest date.
+thread prints one thread as markdown: each message's sender, date, text and attachment names, and for a calendar
+invite its method, summary, start and end in IST, sequence, organizer and location.
 attachment saves every attachment of one message into <dir> (created if missing), prints "saved <path> <bytes>"
 per file or "no attachments", and never overwrites a file.
 send sends item <n> of R/.stage/outreach/approved.json, which must be an email item. A gmail:<threadId>
@@ -105,8 +111,74 @@ function htmlToText(html: string): string {
     .replace(/&nbsp;/gu, ' ').replace(/&lt;/gu, '<').replace(/&gt;/gu, '>').replace(/&quot;/gu, '"').replace(/&#(\d+);/gu, (_, n: string) => String.fromCodePoint(Number(n))).replace(/&amp;/gu, '&')
 }
 
-function walk(p: Part | undefined, found: { plain: string[]; html: string[]; files: string[] }): void {
+const isCalendar = (p: Part): boolean => /^(text\/calendar|application\/ics)$/iu.test(p.mimeType ?? '') || /\.ics$/iu.test(p.filename ?? '')
+
+// A calendar file carries an invite's date when the body does not, so its few fields are printed with the message.
+function calendarBlock(ics: string): string {
+  const lines = ics.replace(/\r\n?/gu, '\n').replace(/\n[ \t]/gu, '').split('\n')   // unfold folded lines
+  const start = lines.findIndex((l) => l.toUpperCase() === 'BEGIN:VEVENT')
+  const field = (name: string, from = 0): { params: string; value: string } | undefined => {
+    for (const l of lines.slice(from)) {
+      const m = /^([A-Za-z-]+)((?:;[^:]*)?):(.*)$/u.exec(l)
+      if (m && m[1].toUpperCase() === name) return { params: m[2], value: m[3].replace(/\\([,;\\])/gu, '$1').replace(/\\n/giu, ' ').trim() }
+      if (from && l.toUpperCase() === 'END:VEVENT') return undefined
+    }
+    return undefined
+  }
+  const ev = start < 0 ? 0 : start
+  const when = (name: string): string => {
+    const f = field(name, ev)
+    if (!f) return '(none)'
+    const m = /^(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2})(\d{2})(Z?))?$/u.exec(f.value)
+    if (!m) return f.value
+    const [y, mo, d, h, mi, se] = m.slice(1, 7).map((x) => Number(x ?? 0))
+    if (m[4] === undefined) return `${f.value} (all day)`
+    const wall = Date.UTC(y, mo - 1, d, h, mi, se)
+    const tz = /TZID="?([^";:]+)/iu.exec(f.params)?.[1]
+    let utc = wall
+    if (!m[7]) {
+      if (!tz) return `${f.value} (no time zone given)`
+      try {   // the zone's offset at that wall time, read back through Intl
+        const p = Object.fromEntries(new Intl.DateTimeFormat('en-US', { timeZone: tz, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+          .formatToParts(wall).map((x) => [x.type, Number(x.value)]))
+        utc = wall - (Date.UTC(p['year'], p['month'] - 1, p['day'], p['hour'], p['minute'], p['second']) - wall)
+      } catch {   // a Windows zone name such as Outlook sends: use the offset the file's own VTIMEZONE gives
+        // shortcut: takes the zone's first TZOFFSETTO and ignores its summer-time rule; read DAYLIGHT too if a zone that shifts shows up.
+        const at = lines.findIndex((l) => l.toUpperCase() === `TZID:${tz}`.toUpperCase())
+        const off = /^([+-])(\d{2})(\d{2})/u.exec(lines.slice(at + 1).find((l) => /^TZOFFSETTO:/iu.test(l))?.slice(11) ?? '')
+        if (at < 0 || !off) return `${f.value} ${tz} (zone not known, not converted)`
+        utc = wall - (off[1] === '-' ? -1 : 1) * (Number(off[2]) * 60 + Number(off[3])) * 60000
+      }
+    }
+    return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(utc) + ' IST'
+  }
+  const organizer = field('ORGANIZER', ev)
+  const cn = /CN="?([^";:]+)/iu.exec(organizer?.params ?? '')?.[1]
+  return [
+    'calendar invite:',
+    `  method: ${field('METHOD')?.value ?? '(none)'}`,
+    `  summary: ${field('SUMMARY', ev)?.value ?? '(none)'}`,
+    `  start: ${when('DTSTART')}`,
+    `  end: ${when('DTEND')}`,
+    `  sequence: ${field('SEQUENCE', ev)?.value ?? '0'}`,
+    `  organizer: ${[cn, organizer?.value.replace(/^mailto:/iu, '')].filter(Boolean).join(' ') || '(none)'}`,
+    `  location: ${field('LOCATION', ev)?.value || '(none)'}`,
+  ].join('\n')
+}
+
+// Gmail keeps an attached .ics apart from the message, so its bytes are fetched before the thread is printed.
+async function fetchCalendars(token: string, t: Thread): Promise<void> {
+  const fill = async (m: Message, p: Part | undefined): Promise<void> => {
+    if (!p) return
+    if (isCalendar(p) && !p.body?.data && p.body?.attachmentId) p.body.data = (await api<{ data: string }>(token, `/messages/${m.id}/attachments/${p.body.attachmentId}`)).data
+    for (const c of p.parts ?? []) await fill(m, c)
+  }
+  for (const m of t.messages ?? []) await fill(m, m.payload)
+}
+
+function walk(p: Part | undefined, found: { plain: string[]; html: string[]; files: string[]; cal: string[] }): void {
   if (!p) return
+  if (isCalendar(p) && p.body?.data) found.cal.push(calendarBlock(decode(p)))
   if (p.filename) found.files.push(p.filename)
   else if (p.mimeType === 'text/plain') found.plain.push(decode(p))
   else if (p.mimeType === 'text/html') found.html.push(decode(p))
@@ -117,20 +189,23 @@ function threadMarkdown(t: Thread): string {
   const msgs = t.messages ?? []
   const lines = [`# ${header(msgs[0], 'subject') || '(no subject)'}`, '', `thread: ${t.id}`]
   for (const m of msgs) {
-    const found = { plain: [] as string[], html: [] as string[], files: [] as string[] }
+    const found = { plain: [] as string[], html: [] as string[], files: [] as string[], cal: [] as string[] }
     walk(m.payload, found)
     const text = found.plain.length ? found.plain.join('\n') : htmlToText(found.html.join('\n'))
     // Quoted lines repeat an earlier message of the same thread, so they are dropped.
     const body = text.replace(/\r/gu, '').split('\n').filter((l) => !l.startsWith('>')).join('\n').replace(/\n{3,}/gu, '\n\n').trim()
     lines.push('', `## ${header(m, 'from')} | ${header(m, 'date')}`, `to: ${header(m, 'to')}`, `message: ${m.id}`, '', body)
     if (found.files.length) lines.push('', `attachments: ${found.files.join(', ')}`)
+    for (const c of new Set(found.cal)) lines.push('', c)   // an inline part and its .ics twin print once
   }
   return lines.join('\n') + '\n'
 }
 
+const spamTrash = (q: string): string => (/\bin:(spam|trash|anywhere)\b/iu.test(q) ? '&includeSpamTrash=true' : '')
+
 async function search(query: string, max: number, out: Out): Promise<void> {
   const token = await accessToken()
-  const list = await api<{ threads?: { id: string }[] }>(token, `/threads?maxResults=${max}&q=${encodeURIComponent(query)}`)
+  const list = await api<{ threads?: { id: string }[] }>(token, `/threads?maxResults=${max}&q=${encodeURIComponent(query)}${spamTrash(query)}`)
   for (const { id } of list.threads ?? []) {
     const t = await api<Thread>(token, `/threads/${id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Date`)
     const msgs = t.messages ?? []
@@ -138,6 +213,59 @@ async function search(query: string, max: number, out: Out): Promise<void> {
     out(`${id} | ${header(last, 'date')} | ${header(last, 'from')} | ${header(msgs[0], 'subject')} | ${msgs.length}\n`)
   }
   if (!list.threads?.length) out('no threads\n')
+}
+
+const AUDIT_CAP = 2000
+
+// Gmail meters per minute; a quota answer waits 5 seconds and tries again, up to 24 times.
+async function metered<T>(call: () => Promise<T>): Promise<T> {
+  for (let tries = 0; ; tries++) {
+    try { return await call() } catch (e) {
+      if (tries >= 24 || !(e instanceof MailError) || !/answered (403|429)/u.test(e.message)) throw e
+      await new Promise((r) => setTimeout(r, 5000))
+    }
+  }
+}
+
+async function audit(month: string, out: Out): Promise<void> {
+  const t: unknown = C.load()['mail']
+  const qs = typeof t === 'object' && t !== null ? (t as Record<string, unknown>)['audit_queries'] : undefined
+  if (qs !== undefined && !(Array.isArray(qs) && qs.every((q) => typeof q === 'string'))) throw new MailError('key mail.audit_queries must be a list of strings')
+  if (!qs?.length) { out('No audit searches are set (mail.audit_queries).\n'); return }
+  const [y, m] = month.split('-').map(Number)
+  const day = (yy: number, mm: number): string => `${yy}/${String(mm).padStart(2, '0')}/01`
+  const range = `after:${day(y, m)} before:${m === 12 ? day(y + 1, 1) : day(y, m + 1)}`
+  const token = await accessToken()
+  for (const search of qs as string[]) {
+    const q = `${search} ${range}`
+    const ids: string[] = []
+    let page = ''
+    do {
+      const r = await metered(() => api<{ messages?: { id: string }[]; nextPageToken?: string }>(token, `/messages?maxResults=500&q=${encodeURIComponent(q)}${spamTrash(q)}${page}`))
+      ids.push(...(r.messages ?? []).map((x) => x.id))
+      page = r.nextPageToken ? `&pageToken=${r.nextPageToken}` : ''
+    } while (page && ids.length < AUDIT_CAP)
+    const cut = ids.length > AUDIT_CAP || (ids.length === AUDIT_CAP && page !== '')
+    ids.length = Math.min(ids.length, AUDIT_CAP)
+    const by = new Map<string, { n: number; newest: number; date: string }>()
+    let next = 0
+    const worker = async (): Promise<void> => {
+      while (next < ids.length) {
+        const id = ids[next++]
+        const msg = await metered(() => api<Message & { internalDate?: string }>(token, `/messages/${id}?format=metadata&metadataHeaders=From`))
+        const from = address(header(msg, 'from'))
+        const at = Number(msg.internalDate ?? 0)
+        const e = by.get(from) ?? { n: 0, newest: 0, date: '' }
+        e.n++
+        if (at >= e.newest) { e.newest = at; e.date = new Date(at).toISOString().slice(0, 10) }
+        by.set(from, e)
+      }
+    }
+    await Promise.all(Array.from({ length: 10 }, worker))
+    out(`## ${search} (${month})\n${ids.length} messages from ${by.size} senders\n`)
+    if (cut) out(`The count was cut at ${AUDIT_CAP} messages for this search.\n`)
+    for (const [a, e] of [...by].sort((x, y2) => y2[1].n - x[1].n || (x[0] < y2[0] ? -1 : 1))) out(`${e.n} | ${a} | ${e.date}\n`)
+  }
 }
 
 async function attachment(id: string, dir: string, out: Out): Promise<void> {
@@ -316,13 +444,22 @@ export async function main(argv: string[], out: Out = (s) => { process.stdout.wr
       out(`signed in as ${profile.emailAddress}\n`)
     } else if (cmd === 'search' && (rest.length === 1 || (rest.length === 3 && rest[1] === '--max' && /^\d+$/u.test(rest[2])))) {
       await search(rest[0], rest.length === 3 ? Math.min(Number(rest[2]), 100) : 25, out)
+    } else if (cmd === 'audit' && (!rest.length || (rest.length === 2 && rest[0] === '--month'))) {
+      const d = new Date()
+      const last = new Date(d.getFullYear(), d.getMonth() - 1, 1)
+      const month = rest[1] ?? `${last.getFullYear()}-${String(last.getMonth() + 1).padStart(2, '0')}`
+      if (!/^\d{4}-(0[1-9]|1[0-2])$/u.test(month)) throw new MailError('usage: engine.ts mail audit [--month <yyyy-mm>]')
+      await audit(month, out)
     } else if (cmd === 'thread' && rest.length === 1 && /^[0-9a-f]+$/iu.test(rest[0])) {
-      out(threadMarkdown(await api<Thread>(await accessToken(), `/threads/${rest[0]}?format=full`)))
+      const token = await accessToken()
+      const t = await api<Thread>(token, `/threads/${rest[0]}?format=full`)
+      await fetchCalendars(token, t)
+      out(threadMarkdown(t))
     } else if (cmd === 'attachment' && rest.length === 3 && rest[1] === '--out' && /^[0-9a-f]+$/iu.test(rest[0])) {
       await attachment(rest[0], rest[2], out)
     } else if (cmd === 'send' && rest[0] === '--item' && /^\d+$/u.test(rest[1] ?? '') && (rest.length === 2 || (rest.length === 3 && rest[2] === '--dry-run'))) {
       await send(Number(rest[1]), rest.length === 3, out)
-    } else throw new MailError('expected login, status, search, thread, attachment or send, as the usage says')
+    } else throw new MailError('expected login, status, search, audit, thread, attachment or send, as the usage says')
     return 0
   } catch (e) {
     const offline = e instanceof TypeError && e.message === 'fetch failed'

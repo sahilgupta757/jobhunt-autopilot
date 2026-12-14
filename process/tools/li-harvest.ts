@@ -1,30 +1,57 @@
-// The two LinkedIn harvest lanes without the sweep-source agent: plain Node fetch on LinkedIn's guest endpoints. No browser, no sign-in.
-// `sweep --out <dir>` is read-only: it writes the sweep JSON and JD files into <dir> and nothing else, and it runs `dedupe check` only.
+// The two LinkedIn harvest lanes without the sweep-source agent. The main route is a signed-in search in the Easy Apply script's
+// Chrome profile at .playwright/linkedin, headless through Playwright: one sweep serves both lanes, each card is Easy Apply or external by its
+// label, and each kept row's JD is read from its signed-in job page. The guest endpoints, by plain fetch, are the fallback when that profile
+// is in use, cannot launch, is signed out or reads no results page. stated 2026-11-28
+// Every signed-in results page runs `outreach search-tick --kind jobs` first and every job page `outreach view-tick --kind job`, and a refusal
+// ends that part of the sweep cleanly. Both routes wait a random 30 to 60 s before each page and JD open. stated 2026-11-28
+// `sweep --out <dir>` writes the sweep JSON and JD files into <dir> only, runs `dedupe check` only, and on the signed-in route logs its searches and views.
 // `hunt-sweep --session <R>` is what step 2 of a hunt runs. It writes R/.stage/sweep/ and the JD files, as the sweep-source agent did.
-// Exit codes: 0 done, 1 failed, 2 usage, 3 timeout, 4 a wall (429, 999, authwall, checkpoint), for `sweep` only. `hunt-sweep` exits 0 even on a wall, and the parent reads its lines, not the code. Result lines start `LH-SWEEP`, a wall also prints `LH-OFF`.
-// In `hunt-sweep` a 429, a 999 or an authwall hands that lane to the sweep-source agent (`fallback`), and the other lane then falls back without a request. Only a checkpoint is `security`: it runs `outreach stop` and closes both lanes. A checkpoint during the JD reads keeps that lane's rows: it prints `LH-SWEEP <lane> ok <n>`, then `LH-OFF`, runs `outreach stop`, and the next lane prints `security`.
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+// Exit codes: 0 done, 1 failed, 2 usage, 3 timeout, 4 a wall (429, 999, authwall, checkpoint), for `sweep` only. `hunt-sweep` exits 0 even on a wall,
+// and the parent reads its lines, not the code. Result lines start `LH-SWEEP`, the route line `LH-ROUTE`, and a wall also prints `LH-OFF`.
+// A sweep stopped partway, by a throttle, a budget, a search pause or the time budget, keeps every row it found and is `partial` with the reason. stated 2026-11-28
+// A checkpoint, a captcha or a security page on either route keeps the rows, runs `outreach stop` and prints `security` for every lane.
+import { spawnSync } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import type { Page } from 'playwright-core'
 import * as C from '../constants.ts'
 import { engine } from './ea-apply.ts'
+import { canon, readCsv } from './ingest.ts'
+import { launch, profileBusy } from './li-msg.ts'
+import { liJdSaved } from './session.ts'
 
 const SEARCH = 'https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search'
 const JOB = 'https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/'
+const SIGNED_SEARCH = 'https://www.linkedin.com/jobs/search/'
 const LANES = ['linkedin-ea', 'linkedin-ex'] as const
 type Lane = (typeof LANES)[number]
 const PAGES_MAX = 10 // the runner's cap per keyword
 const AL_PAGES_MAX = 20 // shortcut: the runner walks the Easy Apply pass to a zero-length 200 or 100 pages. 20 keeps the run short and the evidence is written as weak when it is hit. Raise it if the weak caveat hides real Easy Apply roles.
+const SIGNED_PAGE = 25 // cards on a signed-in results page
+const SIGNED_PAGES_MAX = 4 // shortcut: 4 pages of 25 is the guest route's 100 cards a keyword. Raise it if a fourth page still holds on-phrase titles.
 const LITTLE = 10 // GUESS: the runner says "when the primaries return little". Under this many kept rows from the primaries adds the rotation.
 const ADJACENT_MAX = 5 // shortcut: the agent judged how many adjacent titles to recover. Five per keyword matches the last hunt (1 to 5). Raise it if the matcher queue starves.
-const BUDGET_S = 400 // the parent's Bash call has 480 s. The whole run stops reading at this many seconds and writes what it has.
-const WAIT_MIN = 1200 // ms between requests, plus a random 0 to 2300 ms. The runner's 300 ms gave no 429s, a person is slower.
-const WAIT_SPAN = 2300
+const BUDGET_S = 1800 // at 30 to 60 s a request, 1800 s is about 40 requests. The whole run stops reading at this many seconds and writes what it has.
+const GAP_MIN = 30_000 // a random 30 to 60 s before each page and JD open, on both routes. stated 2026-11-28
+const GAP_SPAN = 30_000
+const LANE_GAP_MIN = 120_000 // guest fallback only: a random 2 to 4 minutes between the two lanes. stated 2026-11-28
+const LANE_GAP_SPAN = 120_000
+const GRACE_MS = 150_000 // the hard timeout's room past the budget: one gap, one slow page load and the clean-up
+const RETRY_429_MS = 65_000 // a 65 s wait let the search pages through after a 429 on 26 Nov 2026
+const RETRIES_429 = 2 // per run, so the hard timeout below needs at most 2 x 65 s more
+// shortcut: a backlog row found more than 3 days ago is not read again by a sweep, so a posting that never loads stops costing a view each run. Raise it if old Easy Apply rows still apply well.
+const BACKLOG_DAYS = 3
+// The least a run may read when the day is nearly spent: about one results page of the newest on-phrase cards. view-tick still holds the day cap. stated 2026-12-01
+const SHARE_FLOOR = 5
+const RUN_GRACE_MIN = 30 // a cron fires up to 30 minutes late or a few early, so a run time within 30 minutes of now is this run, not one still to come
 
 class Stop extends Error {}
-// kind: throttle is a 429 or 999, authwall a sign-in redirect or page, checkpoint a security challenge.
+// kind: throttle is a 429 or 999, authwall a sign-in redirect or page, checkpoint a security challenge, searchpause LinkedIn's
+// "search activity on your account has been paused" notice, budget a search-tick or view-tick refusal or the run's own view cap.
+type OffKind = 'throttle' | 'authwall' | 'checkpoint' | 'searchpause' | 'budget'
 class Off extends Error {
-  kind: 'throttle' | 'authwall' | 'checkpoint'
-  constructor(kind: 'throttle' | 'authwall' | 'checkpoint', msg: string) { super(msg); this.kind = kind }
+  kind: OffKind
+  constructor(kind: OffKind, msg: string) { super(msg); this.kind = kind }
 }
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
@@ -34,24 +61,52 @@ const nrm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '')
 
 // ---- requests --------------------------------------------------------------------------------------------------
 
-const ctx = { reqs: 0, deadline: 0, lastAt: 0 }
-const over = () => Date.now() > ctx.deadline
+const ctx = { reqs: 0, views: 0, maxViews: 0, pagesOk: 0, deadline: 0, lastAt: 0, waits: 0, waitedMs: 0, maxReqs: 0, throttle: undefined as undefined | { status: number; retry_after: string; body: string } }
+const over = () => Date.now() > ctx.deadline || (ctx.maxReqs > 0 && ctx.reqs >= ctx.maxReqs)
+const pace = async () => { const w = GAP_MIN + Math.random() * GAP_SPAN - (Date.now() - ctx.lastAt); if (ctx.lastAt && w > 0) await sleep(w) }
+
+// The guest endpoint throttles the IP address, so a 429 is remembered between runs: the next sweep inside prospect.guest_backoff_hours makes no
+// guest request, and the hunt applies the queue with no new sweep. It never sends the harvest to the signed-in Chrome. stated 2026-11-27
+// The file holds one `<lane> <ISO time>` line for each lane, so one lane's 429 never stops the other. An old single-timestamp line has no lane and is ignored. stated 2026-11-28
+const BACKOFF = join(C.LEDGER, 'linkedin-guest-429.txt')
+const backoffLines = () => (existsSync(BACKOFF) ? readFileSync(BACKOFF, 'utf8').split('\n').filter((l) => /^linkedin-e[ax] /.test(l)) : [])
+const stampBackoff = (lane: Lane) => writeFileSync(BACKOFF, [...backoffLines().filter((l) => !l.startsWith(lane + ' ')), `${lane} ${new Date().toISOString()}`].join('\n') + '\n')
+function backoffUntil(lane: Lane): Date | null {
+  const line = backoffLines().find((l) => l.startsWith(lane + ' '))
+  if (!line) return null
+  const at = Date.parse(line.slice(lane.length + 1).trim())
+  if (Number.isNaN(at)) return null
+  const until = at + C.cfg().guest_backoff_hours * 3_600_000
+  return until > Date.now() ? new Date(until) : null
+}
 
 // One request at a time, a random wait before each. Returns the body, or null for a 404 or 410.
 async function get(url: string): Promise<string | null> {
-  const gap = WAIT_MIN + Math.random() * WAIT_SPAN - (Date.now() - ctx.lastAt)
-  if (ctx.reqs > 0 && gap > 0) await sleep(gap)
-  ctx.reqs++
+  await pace()
   let r: Response | undefined
-  for (let a = 0; a < 2 && !r; a++) {
-    try {
-      r = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(30_000) })
-    } catch (e) {
-      if (a === 1) throw new Stop('network: ' + (e as Error).message.split('\n')[0])
-      await sleep(5000)
+  for (;;) {
+    ctx.reqs++
+    r = undefined
+    for (let a = 0; a < 2 && !r; a++) {
+      try {
+        r = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(30_000) })
+      } catch (e) {
+        if (a === 1) throw new Stop('network: ' + (e as Error).message.split('\n')[0])
+        await sleep(5000)
+      }
     }
+    ctx.lastAt = Date.now()
+    if (r!.status === 429 || r!.status === 999) { // keep what LinkedIn said, for the sweep summary
+      const body = await r!.clone().text().catch(() => '')
+      ctx.throttle = { status: r!.status, retry_after: r!.headers.get('retry-after') ?? '', body: body.slice(0, 300) }
+    }
+    if (r!.status !== 429 || !url.startsWith(SEARCH) || ctx.waits >= RETRIES_429) break
+    if (Number(r!.headers.get('retry-after')) > RETRY_429_MS / 1000) break // a longer Retry-After would outrun the parent's 600 s Bash call, so the lane ends throttled and is stamped
+    const waitMs = RETRY_429_MS
+    ctx.waits++; ctx.waitedMs += waitMs; ctx.deadline += waitMs
+    console.error(`429 on a search page, waiting ${waitMs / 1000} s, retry ${ctx.waits} of ${RETRIES_429}`)
+    await sleep(waitMs)
   }
-  ctx.lastAt = Date.now()
   const s = r!.status
   if (s === 429 || s === 999) throw new Off('throttle', `status ${s}`)
   if (s >= 300 && s < 400) {
@@ -82,7 +137,8 @@ const local = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.
 
 // ---- cards -----------------------------------------------------------------------------------------------------
 
-type Card = { id: string; title: string; company: string; location: string; postedAt: string; postedNote: string }
+// ea is the signed-in card's Easy Apply label, true or false. A guest card has none, so its lane comes from the Easy Apply pass.
+type Card = { id: string; title: string; company: string; location: string; postedAt: string; postedNote: string; ea?: boolean }
 const CARD = /data-entity-urn="urn:li:jobPosting:(\d+)"[\s\S]*?base-search-card__title">([\s\S]*?)<\/h3>[\s\S]*?base-search-card__subtitle">([\s\S]*?)<\/h4>[\s\S]*?job-search-card__location">([\s\S]*?)<\/span>/g
 const UNITS: Record<string, number> = { minute: 60e3, hour: 3600e3, day: 86400e3, week: 7 * 86400e3, month: 30 * 86400e3 }
 
@@ -148,176 +204,399 @@ function lastQueries(lane: Lane, skip: string | null): Set<string> {
   return new Set()
 }
 
-// ---- one lane --------------------------------------------------------------------------------------------------
+// ---- the two routes --------------------------------------------------------------------------------------------
+
+type Jd = { head: string[]; body: string; ea: boolean | null; ctl: string }
+// One results page: its cards and whether a next page may hold more, or null when the page is empty.
+type Src = {
+  guest: boolean; cap: number
+  page(q: string, n: number, alOnly: boolean): Promise<{ cards: Card[]; more: boolean } | null>
+  jd(id: string): Promise<Jd | null>
+}
+
+function guestSrc(window: string): Src {
+  const geo = C.cfg().linkedin_geo_id
+  return {
+    guest: true, cap: PAGES_MAX,
+    async page(q, n, alOnly) {
+      const html = await get(`${SEARCH}?keywords=${encodeURIComponent(q)}&geoId=${geo}&f_TPR=${window}${alOnly ? '&f_AL=true' : ''}&start=${n * 10}`)
+      if (!html || !html.trim()) return null
+      const cards = parseCards(html, Date.now())
+      return cards.length ? { cards, more: true } : null
+    },
+    async jd(id) {
+      const html = await get(JOB + id)
+      const body = html && /show-more-less-html__markup[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1]
+      if (!html || !body) return null
+      const crit = [...html.matchAll(/description__job-criteria-subheader">([\s\S]*?)<\/h3>[\s\S]*?description__job-criteria-text[^>]*>([\s\S]*?)<\/span>/g)].map((m) => `${tidy(m[1])}: ${tidy(m[2])}`)
+      const ctl = /public_jobs_apply-link-(\w+)/.exec(html)?.[1] ?? ''
+      return { head: [...crit, ctl && `Apply control: public_jobs_apply-link-${ctl}`].filter(Boolean), body: toText(body), ea: ctl ? /onsite|simple/.test(ctl) : null, ctl }
+    },
+  }
+}
+
+// The account's search and view counters. '' when allowed, else the refusal line.
+function tick(cmd: 'search-tick' | 'view-tick', kind: string): string {
+  const r = spawnSync('node', [join(C.PROCESS, 'engine.ts'), 'outreach', cmd, '--kind', kind], { cwd: C.REPO, encoding: 'utf8' })
+  return r.status === 0 ? '' : first((r.stderr || r.stdout || '').trim()) || `${cmd} exited ${r.status}`
+}
+
+// A checkpoint, a captcha or security text is a security stop. LinkedIn's search-pause notice is its own state. A sign-in page or
+// control is signed out. On /jobs/ pages the title and the h1 name a job, so neither is searched there.
+async function signedWall(p: Page) {
+  const path = new URL(p.url()).pathname
+  if (/^\/checkpoint/.test(path)) throw new Off('checkpoint', 'checkpoint page ' + path)
+  if (/^\/(login|uas|authwall|signup)/.test(path)) throw new Off('authwall', 'signed out: redirected to ' + path)
+  if (await p.locator('iframe[src*="captcha" i]:visible, [id*="captcha" i]:visible').count().catch(() => 0)) throw new Off('checkpoint', 'a visible captcha element at ' + path)
+  const dialogs = (await p.getByRole('dialog').filter({ hasNot: p.locator('input, select, textarea') }).allInnerTexts().catch(() => [])).join(' ').slice(0, 3000)
+  const head = /^\/jobs\//.test(path) ? '' : (await p.title().catch(() => '')) + ' ' + (await p.locator('h1').allInnerTexts().catch(() => [])).join(' ')
+  const hit = /security verification|security check|captcha|verify you.re human|account (is )?restricted|unusual activity/i.exec(dialogs + ' ' + head)
+  if (hit) throw new Off('checkpoint', `the words "${hit[0]}" at ${path}`)
+  const top = (await p.locator('main').first().innerText({ timeout: 5000 }).catch(() => '')).slice(0, 4000)
+  if (/unusual search traffic|search activity on your account has been paused/i.test(dialogs + ' ' + top)) throw new Off('searchpause', 'LinkedIn says search activity on the account is paused')
+  if (await p.getByRole('link', { name: /^sign in$/i }).or(p.getByRole('button', { name: /^sign in$/i })).count().catch(() => 0)) throw new Off('authwall', 'signed out: the page shows a sign-in control')
+}
+
+// The signed-in card markup as of 28 Nov 2026: hashed classes and one element per card with componentkey="job-card-component-ref-<job id>".
+// Its first <p> is the title, with the visible title in an aria-hidden span beside a hidden "<title> (Verified job)" one, the next two are
+// the company and the location, and later ones are labels such as "Posted 4 hours ago", "Easy Apply", "Applied", "Saved" or "Viewed". artefact 2026-11-28
+const CARD_SEL = '[componentkey^="job-card-component-ref-"]'
+// Runs in the page, so it uses nothing from this module. textContent, because the hidden title span has no layout of its own.
+function readCards() {
+  const seen = new Set<string>()
+  const out: { id: string; title: string; company: string; location: string; text: string; dt: string }[] = []
+  for (const el of Array.from(document.querySelectorAll('[componentkey^="job-card-component-ref-"]'))) {
+    const id = (el.getAttribute('componentkey') ?? '').replace('job-card-component-ref-', '')
+    if (!/^\d+$/.test(id) || seen.has(id)) continue
+    seen.add(id)
+    const ps = Array.from(el.querySelectorAll('p'))
+    const shown = ps[0]?.querySelector(':scope > span[aria-hidden="true"]')
+    const title = ((shown ?? ps[0])?.textContent ?? '').replace(/\s+\(Verified job\)$/, '').replace(/^Selected, /, '').trim()
+    const lines = ps.map((p) => (p.textContent ?? '').trim()).filter(Boolean)
+    out.push({ id, title, company: lines[1] ?? '', location: lines[2] ?? '', text: lines.join('\n'), dt: el.querySelector('time')?.getAttribute('datetime') ?? '' })
+  }
+  return out
+}
+
+// The JD is the block under the "About the job" heading, the same on a job page and in the search's detail pane. Runs in the page.
+function readAbout(): string {
+  const h = Array.from(document.querySelectorAll('h2, h3')).find((x) => /^\s*about the job\s*$/i.test((x as HTMLElement).innerText)) as HTMLElement | undefined
+  let box: HTMLElement | null = h?.parentElement ?? null
+  while (h && box && box.innerText.length < h.innerText.length + 100) box = box.parentElement
+  const old = document.querySelector('#job-details, .jobs-description__content, .jobs-box__html-content') as HTMLElement | null // the older markup
+  return ((box ?? old)?.innerText ?? '').replace(/^\s*about the job\s*/i, '').trim()
+}
+
+function signedSrc(page: Page, window: string): Src {
+  const geo = C.cfg().linkedin_geo_id
+  let shots = 0
+  const capture = async (name: string) => { // LH_CAPTURE=<dir> keeps the first pages' HTML, to fix a selector without another live run
+    const d = process.env.LH_CAPTURE
+    if (!d || shots++ >= 4) return
+    mkdirSync(d, { recursive: true }); writeFileSync(join(d, name), await page.content().catch(() => ''))
+  }
+  const firstId = () => page.locator(CARD_SEL).first().getAttribute('componentkey', { timeout: 2000 }).catch(() => null)
+  return {
+    guest: false, cap: SIGNED_PAGES_MAX,
+    // Page 1 is a URL load. A later page clicks the results' own "Page <n>" button, because the new results page has no page links.
+    async page(q, n, alOnly) {
+      const next = n ? page.locator(`button[aria-label="Page ${n + 1}"]`).first() : null
+      if (next && !(await next.count().catch(() => 0))) return null
+      await pace()
+      const t = tick('search-tick', 'jobs')
+      if (t) throw new Off('budget', t)
+      ctx.reqs++
+      const was = n ? await firstId() : null
+      if (next) {
+        await next.click({ timeout: 15_000 })
+        for (let i = 0; i < 40 && (await firstId()) === was; i++) await page.waitForTimeout(500)
+      } else await page.goto(`${SIGNED_SEARCH}?keywords=${encodeURIComponent(q)}&geoId=${geo}&f_TPR=${window}${alOnly ? '&f_AL=true' : ''}`, { waitUntil: 'domcontentloaded', timeout: 45_000 })
+      ctx.lastAt = Date.now()
+      const cardsAt = page.locator(CARD_SEL)
+      await cardsAt.first().waitFor({ timeout: 20_000 }).catch(() => {})
+      await signedWall(page)
+      await capture(`search-${ctx.reqs}.html`)
+      if (!(await cardsAt.count())) {
+        const main = await page.locator('main').first().innerText({ timeout: 5000 }).catch(() => '')
+        if (/no matching jobs|no results|couldn.t find|no jobs found/i.test(main)) { ctx.pagesOk++; return null } // GUESS: the empty-results wording
+        throw new Stop('no job cards on a signed-in results page: suspect the selectors before LinkedIn')
+      }
+      if (next && (await firstId()) === was) throw new Stop(`the Page ${n + 1} button did not change the results`)
+      ctx.pagesOk++
+      const raw = await page.evaluate(readCards)
+      const at = Date.now()
+      let blank = 0, applied = 0
+      const cards: Card[] = []
+      for (const x of raw) {
+        if (!x.title) { blank++; continue }
+        if (/(^|\n)\s*Applied(\s+\d+\s+\w+\s+ago)?\s*(\n|$)/.test(x.text)) { applied++; continue } // LinkedIn's own record that the account applied
+        const p = posted(x.text + (x.dt ? ` datetime="${x.dt}"` : ''), at)
+        const company = /apply now|\bago\b/i.test(x.company) || x.company.length > 70 || !x.company ? 'UNPARSED' : x.company // never guess a name
+        cards.push({ id: x.id, title: x.title, company, location: x.location, postedAt: p.when, postedNote: p.note, ea: alOnly || /(^|\n)\s*Easy Apply\s*(\n|$)/.test(x.text) })
+      }
+      if (blank || applied) console.error(`signed-in results page: ${blank} card(s) had no title, ${applied} already applied`)
+      return raw.length ? { cards, more: raw.length >= SIGNED_PAGE } : null
+    },
+    async jd(id) {
+      if (ctx.maxViews && ctx.views >= ctx.maxViews) throw new Off('budget', `this run's ${ctx.maxViews} job views are spent`)
+      await pace()
+      const t = tick('view-tick', 'job')
+      if (t) throw new Off('budget', t)
+      ctx.reqs++; ctx.views++
+      await page.goto(`https://www.linkedin.com/jobs/view/${id}/`, { waitUntil: 'domcontentloaded', timeout: 45_000 })
+      ctx.lastAt = Date.now()
+      await page.getByRole('heading', { name: /^about the job$/i }).or(page.locator('#job-details, .jobs-description__content')).first().waitFor({ timeout: 20_000 }).catch(() => {})
+      await signedWall(page)
+      await capture(`job-${id}.html`)
+      const body = await page.evaluate(readAbout).catch(() => '')
+      if (!body) return null
+      const easy = await page.locator('button[aria-label^="Easy Apply"], a[aria-label^="Easy Apply"]').count().catch(() => 0)
+      const ext = easy ? 0 : await page.locator('[aria-label^="Apply on company website"]').or(page.getByRole('button', { name: /^apply\b/i })).count().catch(() => 0)
+      const ctl = easy ? 'easy_apply' : ext ? 'external' : ''
+      return { head: ctl ? [`Apply control: ${easy ? 'Easy Apply' : 'Apply on company website'}`] : [], body, ea: easy ? true : ext ? false : null, ctl }
+    },
+  }
+}
+
+// ---- one sweep -------------------------------------------------------------------------------------------------
 
 type Row = Record<string, string | null>
 type PerQuery = { q: string; pages: number; kept: number; discarded: number; discarded_titles: string[] }
 type Summary = {
-  status: string; reason: string; lane: string; firing: string; window: string; windowFromLast: boolean; seconds: number; requests: number
-  cards_seen: number; kept: number; dropped: number; jd_expected: number; jd_saved: number; jd_failed: number; over_cap: number; truncated: boolean; off: string; offKind: string
+  status: string; reason: string; lane: string; route: string; firing: string; window: string; windowFromLast: boolean; seconds: number; requests: number; views: number
+  cards_seen: number; kept: number; dropped: number; jd_expected: number; known: number; backlog: number; backlog_read: number; jd_saved: number; jd_failed: number; over_cap: number; truncated: boolean; off: string; offKind: string; throttle?: { status: number; retry_after: string; body: string }
   alPass: { q: string; ids: number; pages: number; complete: boolean }[]; perQuery: PerQuery[]; collapsed: string[]
 }
+type Res = { sum: Summary; files: string[] }
+type RunOut = { res: Map<Lane, Res> }
 
-async function laneSweep(lane: Lane, out: string, jdDir: string, deadline: number, ledgerDirs: boolean): Promise<{ code: number; sum: Summary; files: string[] }> {
-  mkdirSync(out, { recursive: true }); mkdirSync(jdDir, { recursive: true })
+const secs = (w: string) => Number(w.slice(1)) || 0
+function windowFor(lane: Lane): { window: string; fromLast: boolean } {
+  if (lane === 'linkedin-ea') return { window: engine('session', 'ea-window').out, fromLast: false }
+  // the shared runner's rule: a last hunt over 24 hours ago widens the window to the time since it, up to a week
+  const at = Date.parse(engine('session', 'last-started').out)
+  if (!Number.isNaN(at) && Date.now() - at > 86400e3) return { window: 'r' + Math.min(604800, Math.floor((Date.now() - at) / 1000)), fromLast: true }
+  return { window: C.cfg().linkedin_ex_posted_within, fromLast: false }
+}
+
+// One sweep for the lanes given. The guest route sweeps one lane a call, the signed-in route both at once in the wider window, and each
+// card goes to the lane its label names. A stop during the search keeps the rows found so far and makes every lane `partial`.
+async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l: Lane) => string, jdDir: string, deadline: number, skipDir: string | null): Promise<RunOut> {
+  mkdirSync(jdDir, { recursive: true }); for (const l of lanes) mkdirSync(outOf(l), { recursive: true })
   const t0 = Date.now()
   const conf = C.cfg()
   const firing = ist().slice(0, 13).replace('T', '-')
-  const ex = lane === 'linkedin-ex'
-  let window = ex ? conf.linkedin_ex_posted_within : engine('session', 'ea-window').out
-  let windowFromLast = false
-  if (ex) { // the shared runner's rule: a last hunt over 24 hours ago widens the window to the time since it, up to a week
-    const last = engine('session', 'last-started').out
-    const at = Date.parse(last)
-    if (!Number.isNaN(at) && Date.now() - at > 86400e3) { window = 'r' + Math.min(604800, Math.floor((Date.now() - at) / 1000)); windowFromLast = true }
-  }
-  const sum: Summary = { status: 'ok', reason: '', lane, firing, window, windowFromLast, seconds: 0, requests: 0, cards_seen: 0, kept: 0, dropped: 0, jd_expected: 0, jd_saved: 0, jd_failed: 0, over_cap: 0, truncated: false, off: '', offKind: '', alPass: [], perQuery: [], collapsed: [] }
-  ctx.deadline = deadline
-  const reqs0 = ctx.reqs
-  const channel = ex ? 'external_ats' : 'easy_apply'
-  const rows: (Row & { _page: string; _q: string; _id: string })[] = []
-  const seen = new Set<string>() // ids already judged in this lane
-  const al = new Set<string>() // ids the Easy Apply pass found (ex lane)
+  const wins = new Map(lanes.map((l) => [l, windowFor(l)] as const))
+  const window = [...wins.values()].map((w) => w.window).reduce((a, b) => (secs(b) > secs(a) ? b : a))
+  const src = mkSrc(window)
+  const eaOnly = lanes.length === 1 && lanes[0] === 'linkedin-ea'
+  const exIn = lanes.includes('linkedin-ex')
+  const sums = new Map<Lane, Summary>(lanes.map((l) => [l, { status: 'ok', reason: '', lane: l, route: src.guest ? 'guest' : 'signed', firing, window, windowFromLast: wins.get(l)!.fromLast, seconds: 0, requests: 0, views: 0,
+    cards_seen: 0, kept: 0, dropped: 0, jd_expected: 0, known: 0, backlog: 0, backlog_read: 0, jd_saved: 0, jd_failed: 0, over_cap: 0, truncated: false, off: '', offKind: '', alPass: [], perQuery: [], collapsed: [] }]))
+  ctx.deadline = deadline; ctx.throttle = undefined
+  const reqs0 = ctx.reqs, views0 = ctx.views
+  type R = Row & { _page: string; _q: string; _id: string; _lane: Lane }
+  const rows: R[] = []
+  const seen = new Set<string>() // ids already judged in this sweep
+  const al = new Set<string>() // ids the guest Easy Apply pass found (ex lane)
   const spent = new Map<string, boolean>()
-  const url = (q: string, start: number, alOnly: boolean) =>
-    `${SEARCH}?keywords=${encodeURIComponent(q)}&geoId=${conf.linkedin_geo_id}&f_TPR=${window}${alOnly || !ex ? '&f_AL=true' : ''}&start=${start}`
-  let pageNo = 0
+  let halt: Off | Stop | null = null
+  let searchCut = false, jdCut = false
 
-  // Walk one pass: pages until a zero-length 200, two pages under 30% on-phrase, or the cap. Returns the cards and whether it ended on a zero-length 200.
-  const walk = async (q: string, re: RegExp, alOnly: boolean, cap: number) => {
-    const cards: { c: Card; page: number; on: boolean }[] = []
-    let low = 0, pages = 0, complete = false
+  // Walk one pass: pages until an empty page, two pages under 30% on-phrase, or the cap. Each page's cards go to `take` at once,
+  // so a stop on a later page keeps them.
+  const walk = async (q: string, re: RegExp, alOnly: boolean, cap: number, take: (cs: Card[], page: number) => void) => {
+    let low = 0, pages = 0, ids = 0, complete = false
     for (let n = 0; n < cap; n++) {
-      if (over()) { sum.truncated = true; break }
-      const html = await get(url(q, n * 10, alOnly))
+      // the search takes at most half of --max-requests, so the JD reads keep the rest
+      if (over() || (ctx.maxReqs > 0 && ctx.reqs >= Math.ceil(ctx.maxReqs / 2))) { searchCut = true; break }
+      const got = await src.page(q, n, alOnly)
       pages++
-      if (!html || !html.trim()) { complete = true; break }
-      const cs = parseCards(html, Date.now())
-      if (!cs.length) { complete = true; break }
-      const on = cs.filter((c) => re.test(c.title)).length
-      for (const c of cs) cards.push({ c, page: n + 1, on: re.test(c.title) })
-      low = on / cs.length < 0.3 ? low + 1 : 0
+      if (!got) { complete = true; break }
+      take(got.cards, n + 1); ids += got.cards.length
+      if (!got.more) { complete = true; break }
+      const on = got.cards.filter((c) => re.test(c.title)).length
+      low = got.cards.length && on / got.cards.length < 0.3 ? low + 1 : 0
       if (low >= 2) break
     }
-    return { cards, pages, complete }
+    return { pages, ids, complete }
   }
 
   const runQuery = async (q: string) => {
-    const rec: PerQuery = { q, pages: 0, kept: 0, discarded: 0, discarded_titles: [] }
-    sum.perQuery.push(rec)
+    const recs = new Map(lanes.map((l) => { const r: PerQuery = { q, pages: 0, kept: 0, discarded: 0, discarded_titles: [] }; sums.get(l)!.perQuery.push(r); return [l, r] as const }))
     const re = onPhrase(q)
     let alComplete = false
-    if (ex) {
-      const a = await walk(q, re, true, AL_PAGES_MAX)
-      for (const x of a.cards) al.add(x.c.id)
+    if (src.guest && exIn) {
+      const a = await walk(q, re, true, AL_PAGES_MAX, (cs) => { for (const c of cs) al.add(c.id) })
       alComplete = a.complete
-      sum.alPass.push({ q, ids: a.cards.length, pages: a.pages, complete: a.complete })
+      sums.get('linkedin-ex')!.alPass.push({ q, ids: a.ids, pages: a.pages, complete: a.complete })
     }
-    const p = await walk(q, re, false, PAGES_MAX)
-    rec.pages = p.pages
-    let adj = 0
-    for (const { c, page, on } of p.cards) {
-      if (seen.has(c.id)) continue
-      const adjacent = !on && adj < ADJACENT_MAX && ADJ_AI.test(c.title) && ADJ_ROLE.test(c.title) && !JUNIOR.test(c.title)
-      if (!on && !adjacent) { rec.discarded++; if (rec.discarded_titles.length < 50) rec.discarded_titles.push(c.title); continue }
-      seen.add(c.id); sum.cards_seen++
-      if (ex && al.has(c.id)) continue // an Easy Apply role belongs to the other lane. Re-checked at the end for ids a later keyword finds.
-      const link = `https://www.linkedin.com/jobs/view/${c.id}/`
-      if (!spent.has(c.id)) spent.set(c.id, engine('dedupe', 'check', c.company, c.title, link).code === 2)
-      if (spent.get(c.id)) continue
-      if (adjacent) adj++
-      const caveat = ex ? `external_ats: absent from the Easy Apply pass for this keyword, which ${alComplete ? 'ended on a zero-length page, so firm evidence' : 'did not reach its end, so weak evidence'}` : ''
-      const junior = JUNIOR.test(c.title)
-      rows.push({
-        _page: `${q}\u0000${page}`, _q: q, _id: c.id,
-        source: 'linkedin', channel, company: c.company, role: c.title, location: c.location, link, posted_at: c.postedAt,
-        notes: [adjacent && 'adjacent', c.company === 'UNPARSED' && 'company name did not parse', c.postedNote, caveat].filter(Boolean).join('; '),
-        drop_reason: junior ? 'internship, trainee or fresher role, by its title' : null,
-      })
-      rec.kept++
-    }
+    const adj = new Map<Lane, number>()
+    await walk(q, re, eaOnly, src.cap, (cs, page) => {
+      for (const r of recs.values()) r.pages++
+      for (const c of cs) {
+        if (seen.has(c.id)) continue
+        // the lane: a signed-in card's label, else the guest lane, and an id the guest Easy Apply pass found belongs to the other lane
+        const to: Lane | null = c.ea === undefined ? (exIn && al.has(c.id) ? null : lanes[0]) : c.ea ? 'linkedin-ea' : 'linkedin-ex'
+        const lane = to && lanes.includes(to) ? to : null
+        const rec = recs.get(lane ?? lanes[0])!
+        const on = re.test(c.title)
+        const adjacent = !on && (adj.get(lane ?? lanes[0]) ?? 0) < ADJACENT_MAX && ADJ_AI.test(c.title) && ADJ_ROLE.test(c.title) && !JUNIOR.test(c.title)
+        if (!on && !adjacent) { rec.discarded++; if (rec.discarded_titles.length < 50) rec.discarded_titles.push(c.title); continue }
+        seen.add(c.id)
+        if (!lane) continue // a lane this sweep does not work
+        sums.get(lane)!.cards_seen++
+        const link = `https://www.linkedin.com/jobs/view/${c.id}/`
+        if (!spent.has(c.id)) spent.set(c.id, engine('dedupe', 'check', c.company, c.title, link).code === 2)
+        if (spent.get(c.id)) continue
+        if (adjacent) adj.set(lane, (adj.get(lane) ?? 0) + 1)
+        const ex = lane === 'linkedin-ex'
+        const caveat = !ex ? '' : src.guest ? `external_ats: absent from the Easy Apply pass for this keyword, which ${alComplete ? 'ended on a zero-length page, so firm evidence' : 'did not reach its end, so weak evidence'}` : 'external_ats: the signed-in card shows no Easy Apply label'
+        rows.push({
+          _page: `${q}\u0000${page}`, _q: q, _id: c.id, _lane: lane,
+          source: 'linkedin', channel: ex ? 'external_ats' : 'easy_apply', company: c.company, role: c.title, location: c.location, link, posted_at: c.postedAt,
+          notes: [adjacent && 'adjacent', c.company === 'UNPARSED' && 'company name did not parse', c.postedNote, caveat].filter(Boolean).join('; '),
+          drop_reason: JUNIOR.test(c.title) ? 'internship, trainee or fresher role, by its title' : null,
+        })
+        rec.kept++
+      }
+    })
   }
 
   try {
     for (const q of conf.search_primary) await runQuery(q)
-    const kept0 = rows.filter((r) => !r.drop_reason).length
-    if (kept0 < LITTLE) { // shortcut: rotation is three keywords the last hunt did not run, in file order
-      const ran = lastQueries(lane, ledgerDirs ? out.replace(/[\\/]\.li[\\/].*$/, '') : null)
+    if (!searchCut && rows.filter((r) => !r.drop_reason).length < LITTLE) { // shortcut: rotation is three keywords the last hunt did not run, in file order
+      const ran = new Set(lanes.flatMap((l) => [...lastQueries(l, skipDir)]))
       const rest = conf.search_rotation.filter((q) => !ran.has(normKw(q)))
       for (const q of (ran.size ? rest : conf.search_rotation).slice(0, 3)) await runQuery(q)
     }
-    // R2 step 2: collapse one role posted in several places to one row, and name the variants. Distinct titles stay distinct, so seniority and requisition numbers hold.
-    const byKey = new Map<string, number>()
-    const keep: typeof rows = []
-    for (const r of rows) {
-      if (ex && al.has(r._id)) continue
-      const k = normCompany(r.company ?? '') + '|' + nrm(r.role ?? '')
-      const at = byKey.get(k)
-      if (at === undefined) { byKey.set(k, keep.length); keep.push(r); continue }
-      const v = `${r.location} (${r._id})`
-      keep[at].notes = [keep[at].notes, `also posted: ${v}`].filter(Boolean).join('; ')
-      sum.collapsed.push(`${r._id} into ${keep[at]._id}`)
-    }
-    // A lane keeps at most budgets.find rows, so every kept row is scored in its hunt. The rows are taken in turns across the
-    // queries, each query's newest posting first, so one busy query cannot fill the cap. The rest are left out. `stated` 2026-12-14
-    const live = keep.filter((r) => !r.drop_reason)
-    if (live.length > conf.find) {
-      const postedMs = (r: Row) => Date.parse(String(r.posted_at ?? '').replace(' ', 'T')) || 0
-      const byQ = new Map<string, typeof keep>()
-      for (const r of live) { const a = byQ.get(r._q) ?? []; a.push(r); byQ.set(r._q, a) }
-      for (const a of byQ.values()) a.sort((x, y) => postedMs(y) - postedMs(x))
-      const take = new Set<(typeof keep)[number]>()
-      while (take.size < conf.find) for (const a of byQ.values()) { const r = a.shift(); if (r && take.size < conf.find) take.add(r) }
-      for (let i = keep.length - 1; i >= 0; i--) if (!keep[i].drop_reason && !take.has(keep[i])) keep.splice(i, 1)
-      sum.over_cap = live.length - conf.find
-    }
-    sum.kept = keep.filter((r) => !r.drop_reason).length
-    sum.dropped = keep.length - sum.kept
+  } catch (e) { halt = e instanceof Off || e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message)) }
+  if (halt instanceof Off && halt.kind === 'throttle' && src.guest) for (const l of lanes) stampBackoff(l)
 
-    // The JD of every kept row, by the per-job guest endpoint. A wall here ends the JD reads and keeps the rows.
-    const need = keep.filter((r) => !r.drop_reason)
-    sum.jd_expected = need.length
-    let jdOff = '', jdOffKind = ''
-    for (const r of need) {
-      if (over()) { sum.truncated = true; break }
-      try {
-        const html = await get(JOB + r._id)
-        const body = html && /show-more-less-html__markup[^>]*>([\s\S]*?)<\/div>/.exec(html)?.[1]
-        if (!html || !body) { sum.jd_failed++; continue }
-        const crit = [...html.matchAll(/description__job-criteria-subheader">([\s\S]*?)<\/h3>[\s\S]*?description__job-criteria-text[^>]*>([\s\S]*?)<\/span>/g)].map((m) => `${tidy(m[1])}: ${tidy(m[2])}`)
-        const ctl = /public_jobs_apply-link-(\w+)/.exec(html)?.[1]
-        const head = [`${r.role} at ${r.company}`, r.location, ...crit, ctl && `Apply control: public_jobs_apply-link-${ctl}`].filter(Boolean).join('\n')
-        writeFileSync(join(jdDir, `linkedin-${r._id}.jd.md`), `<!-- source: ${r.link}, read ${ist().slice(0, 10)} -->\n${head}\n\n${toText(body)}\n`)
-        sum.jd_saved++
-        if (ctl) r.notes = [r.notes, `JD apply control: ${ctl}`, ex && /onsite|simple/.test(ctl) && 'JD APPLY CONTROL SAYS EASY APPLY'].filter(Boolean).join('; ')
-      } catch (e) {
-        if (e instanceof Off) { jdOff = `${e.kind} on a JD read: ${e.message}`; jdOffKind = e.kind; break }
-        sum.jd_failed++
+  // R2 step 2: collapse one role posted in several places to one row, and name the variants. Distinct titles stay distinct, so seniority and requisition numbers hold.
+  const byKey = new Map<string, number>()
+  const keep: R[] = []
+  for (const r of rows) {
+    if (src.guest && r._lane === 'linkedin-ex' && al.has(r._id)) continue // re-checked for ids a later keyword's Easy Apply pass found
+    const k = r._lane + '|' + normCompany(r.company ?? '') + '|' + nrm(r.role ?? '')
+    const at = byKey.get(k)
+    if (at === undefined) { byKey.set(k, keep.length); keep.push(r); continue }
+    keep[at].notes = [keep[at].notes, `also posted: ${r.location} (${r._id})`].filter(Boolean).join('; ')
+    sums.get(r._lane)!.collapsed.push(`${r._id} into ${keep[at]._id}`)
+  }
+
+  // The JD of every kept row, external rows first. A wall here ends the JD reads and keeps the rows. A budget refusal or a search pause
+  // during the search still lets the JDs be read, because views have their own budget.
+  // A hunt sweep drops rows the ledger already holds before their JD read, using ingest's own duplicate_link key, because each read is an account job view. stated 2026-11-30
+  const held = skipDir !== null && existsSync(C.PROSPECTS) ? new Set(readCsv(C.PROSPECTS)[1].filter((r) => r['link']).map((r) => canon(r['link'] as string))) : null
+  if (held) for (let i = keep.length - 1; i >= 0; i--) if (held.has(canon(keep[i].link!))) { sums.get(keep[i]._lane)!.known++; keep.splice(i, 1) }
+  // The backlog: ledger rows an earlier sweep kept but had no view left to read, still `new` with no saved JD. Their JDs queue with this
+  // sweep's cards and every row is read newest first, so a fresh Easy Apply card is never behind an older one. stated 2026-12-01
+  const backlog: R[] = []
+  if (held) {
+    const ids = new Set(keep.map((r) => r._id))
+    const since = Date.now() - BACKLOG_DAYS * 86400e3
+    for (const p of readCsv(C.PROSPECTS)[1]) {
+      const id = /\/jobs\/view\/(\d+)/.exec(p['link'] ?? '')?.[1]
+      const lane: Lane = p['channel'] === 'easy_apply' ? 'linkedin-ea' : 'linkedin-ex'
+      if (!id || ids.has(id) || p['source'] !== 'linkedin' || p['status'] !== 'new' || !lanes.includes(lane)) continue
+      if (Date.parse(p['date_found'] ?? '') < since || liJdSaved(p)) continue
+      ids.add(id)
+      backlog.push({ _page: '', _q: '', _id: id, _lane: lane, _backlog: 'yes', link: p['link'] ?? '', role: p['role'] ?? '', company: p['company'] ?? '', location: p['location'] ?? '', posted_at: p['posted_at'] ?? '', notes: '' })
+      sums.get(lane)!.backlog++
+    }
+  }
+  const postedMs = (r: R) => Date.parse(String(r.posted_at ?? '').replace(' ', 'T')) || 0
+  // A run keeps at most min(budgets.find, its job-view share) rows, so every kept row is scored in its hunt and has a view left for its
+  // JD. The rows are taken in turns across the queries, each query's newest posting first, so one busy query cannot fill the cap. The rest
+  // are left out and counted as over_cap on their lane. `stated` 2026-12-14
+  const cap = ctx.maxViews > 0 ? Math.min(conf.find, ctx.maxViews) : conf.find
+  const live = keep.filter((r) => !r.drop_reason)
+  if (live.length > cap) {
+    const byQ = new Map<string, R[]>()
+    for (const r of live) { const a = byQ.get(r._q) ?? []; a.push(r); byQ.set(r._q, a) }
+    for (const a of byQ.values()) a.sort((x, y) => postedMs(y) - postedMs(x) || Number(y._id) - Number(x._id))
+    const take = new Set<R>()
+    while (take.size < cap) for (const a of byQ.values()) { const r = a.shift(); if (r && take.size < cap) take.add(r) }
+    for (let i = keep.length - 1; i >= 0; i--) if (!keep[i].drop_reason && !take.has(keep[i])) { sums.get(keep[i]._lane)!.over_cap++; keep.splice(i, 1) }
+  }
+  const need = [...keep.filter((r) => !r.drop_reason), ...backlog].sort((a, b) => (a._lane !== b._lane ? (a._lane === 'linkedin-ex' ? -1 : 1) : postedMs(b) - postedMs(a) || Number(b._id) - Number(a._id)))
+  for (const r of keep) if (!r.drop_reason) sums.get(r._lane)!.jd_expected++
+  let jdHalt: Off | null = null
+  if (!halt || (halt instanceof Off ? halt.kind === 'budget' || halt.kind === 'searchpause' : !src.guest)) for (const r of need) {
+    if (over()) { jdCut = true; break }
+    const sum = sums.get(r._lane)!
+    try {
+      const j = await src.jd(r._id)
+      if (!j) { sum.jd_failed++; continue }
+      const head = [`${r.role} at ${r.company}`, r.location, ...j.head].filter(Boolean).join('\n')
+      writeFileSync(join(jdDir, `linkedin-${r._id}.jd.md`), `<!-- source: ${r.link}, read ${ist().slice(0, 10)} -->\n${head}\n\n${j.body}\n`)
+      if (r._backlog) { sum.backlog_read++; continue } // its ledger row already exists, so only the JD file is new
+      sum.jd_saved++
+      const said: Lane | null = j.ea === null ? null : j.ea ? 'linkedin-ea' : 'linkedin-ex'
+      const notes = [r.notes, j.ctl && `JD apply control: ${j.ctl}`]
+      if (said && said !== r._lane && src.guest) notes.push(r._lane === 'linkedin-ex' && j.ea ? 'JD APPLY CONTROL SAYS EASY APPLY' : '')
+      else if (said && said !== r._lane) { // the job page's apply control wins over the card label
+        r.channel = j.ea ? 'easy_apply' : 'external_ats'
+        notes.push('channel set from the job page, which disagreed with the card')
+        if (lanes.includes(said)) r._lane = said
       }
+      r.notes = notes.filter(Boolean).join('; ')
+    } catch (e) {
+      if (e instanceof Off) { jdHalt = e; break }
+      sum.jd_failed++
     }
-    if (jdOff) { sum.off = jdOff; sum.offKind = jdOffKind; if (!(ledgerDirs && jdOffKind === 'checkpoint')) console.log(`LH-OFF ${lane} ${jdOff}`) } // hunt-sweep prints a checkpoint itself, after its LH-SWEEP line
+  }
 
-    // One file per results page that kept a row, as the agent wrote them.
+  // One file per results page that kept a row, as the agent wrote them, and one summary for each lane.
+  const res = new Map<Lane, Res>()
+  for (const lane of lanes) {
+    const sum = sums.get(lane)!
+    const mine = keep.filter((r) => r._lane === lane)
+    sum.kept = mine.filter((r) => !r.drop_reason).length
+    sum.dropped = mine.length - sum.kept
+    if (halt) {
+      sum.status = 'partial'
+      sum.reason = halt instanceof Off ? `${halt.kind}: ${halt.message}` : halt.message
+      sum.off = halt.message; sum.offKind = halt instanceof Off ? halt.kind : ''
+    } else if (searchCut) { sum.status = 'partial'; sum.reason = 'the time or request budget ran out during the search' }
+    if (jdHalt && (!sum.offKind || jdHalt.kind === 'checkpoint' || jdHalt.kind === 'searchpause')) { sum.off = jdHalt.message; sum.offKind = jdHalt.kind }
+    sum.truncated = searchCut || jdCut
+    sum.seconds = +((Date.now() - t0) / 1000).toFixed(1); sum.requests = ctx.reqs - reqs0; sum.views = ctx.views - views0
+    if (ctx.throttle) sum.throttle = ctx.throttle
     const files: string[] = []
-    const pages = new Map<string, typeof rows>()
-    for (const r of keep) { const a = pages.get(r._page) ?? []; a.push(r); pages.set(r._page, a) }
+    const pages = new Map<string, R[]>()
+    for (const r of mine) { const a = pages.get(r._page) ?? []; a.push(r); pages.set(r._page, a) }
     for (const [key, list] of pages) {
-      const name = `${firing}-${lane}-${++pageNo}.json`
-      const clean = list.map(({ _page, _q, _id, ...row }) => row)
-      writeFileSync(join(out, name), JSON.stringify({ source: 'linkedin', firing, queries: [key.split('\u0000')[0]], rows: clean }, null, 1) + '\n')
+      const name = `${firing}-${lane}-${files.length + 1}.json`
+      const clean = list.map(({ _page, _q, _id, _lane, ...row }) => row)
+      writeFileSync(join(outOf(lane), name), JSON.stringify({ source: 'linkedin', firing, queries: [key.split('\u0000')[0]], rows: clean }, null, 1) + '\n')
       files.push(name)
     }
-    sum.seconds = +((Date.now() - t0) / 1000).toFixed(1); sum.requests = ctx.reqs - reqs0
-    writeFileSync(join(out, `li-sweep-summary-${lane}.json`), JSON.stringify(sum, null, 1) + '\n')
-    return { code: 0, sum, files }
-  } catch (e) {
-    sum.status = 'failed'
-    sum.seconds = +((Date.now() - t0) / 1000).toFixed(1); sum.requests = ctx.reqs - reqs0
-    let code = 1
-    if (e instanceof Off) { code = 4; sum.reason = `${e.kind}: ${e.message}`; sum.off = e.kind; console.log(`LH-OFF ${lane} ${sum.reason}`) } else sum.reason = e instanceof Stop ? e.message : 'ERROR: ' + (e as Error).message.split('\n')[0]
-    writeFileSync(join(out, `li-sweep-summary-${lane}.json`), JSON.stringify(sum, null, 1) + '\n')
-    return { code, sum, files: [] }
+    writeFileSync(join(outOf(lane), `li-sweep-summary-${lane}.json`), JSON.stringify(sum, null, 1) + '\n')
+    res.set(lane, { sum, files })
   }
+  return { res }
+}
+
+// The signed-in route, or the reason it cannot run. It cannot run when the profile is in use, Chrome does not launch, or the sweep read no
+// results page for any reason but a checkpoint, such as signed out or a spent search budget. A search pause is logged here whichever way it ends.
+async function signedRun(lanes: Lane[], outOf: (l: Lane) => string, jdDir: string, deadline: number, S: string | null): Promise<RunOut | { fallback: string }> {
+  if (profileBusy()) return { fallback: 'the .playwright/linkedin profile is in use' }
+  let b: Awaited<ReturnType<typeof launch>>
+  try { b = await launch(true) } catch (e) { return { fallback: 'launch failed: ' + first((e as Error).message) } }
+  try {
+    const page = b.pages()[0] ?? (await b.newPage())
+    const ok0 = ctx.pagesOk
+    const r = await sweepRun(lanes, (w) => signedSrc(page, w), outOf, jdDir, deadline, S)
+    const s = r.res.get(lanes[0])!.sum
+    if (s.offKind === 'searchpause') {
+      if (S) engine('--session', S, 'outreach', 'stop', '--kind', 'search', '--reason', s.off)
+      else console.error('SEARCH PAUSE. Log it: node process/engine.ts --session <run> outreach stop --kind search --reason "' + s.off + '"')
+    }
+    if (ctx.pagesOk === ok0 && s.offKind !== 'checkpoint') return { fallback: `signed-in search read no results page${s.reason ? ': ' + s.reason : ''}${s.offKind === 'authwall' ? '; run node process/tools/ea-apply.ts login' : ''}` }
+    return r
+  } finally { await Promise.race([b.close(), sleep(15_000)]) }
 }
 
 // ---- commands --------------------------------------------------------------------------------------------------
@@ -326,67 +605,111 @@ function lanesFor(arg: string | undefined): Lane[] | null {
   if (arg) return (LANES as readonly string[]).includes(arg) ? [arg as Lane] : null
   return LANES.filter((l) => C.cfg().live_sources.includes(l))
 }
+const exFirst = (lanes: Lane[]) => [...lanes].sort((a, b) => (a === b ? 0 : a === 'linkedin-ex' ? -1 : 1)) // a full hunt works the external lane first. stated 2026-11-28
+const laneGap = () => sleep(LANE_GAP_MIN + Math.random() * LANE_GAP_SPAN)
+const hardMs = (budgetS: number) => budgetS * 1000 + GRACE_MS + RETRIES_429 * RETRY_429_MS
 
-// Read-only. Both lanes share one run budget, and each lane gets an equal share of what is left.
-async function sweep(out: string, lanes: Lane[], budgetS: number): Promise<number> {
+// Writes only into <out>, plus the account's search and view logs on the signed-in route. Exit 4 on a wall.
+async function sweep(out: string, lanesIn: Lane[], budgetS: number): Promise<number> {
+  const lanes = exFirst(lanesIn)
   const t0 = Date.now()
-  const hard = setTimeout(() => { console.log('LH-SWEEP timeout'); process.exit(3) }, (budgetS + 40) * 1000)
+  const hard = setTimeout(() => { console.log('LH-SWEEP timeout'); process.exit(3) }, hardMs(budgetS))
   let worst = 0
+  const say = ({ sum: s }: Res) => {
+    console.log(`${s.status} ${s.lane} (${s.route})${s.reason ? ': ' + s.reason : ''}. cards seen ${s.cards_seen}, kept ${s.kept}, dropped ${s.dropped}, requests ${s.requests}, views ${s.views}, JDs ${s.jd_saved} of ${s.jd_expected}, known ${s.known}, backlog read ${s.backlog_read} of ${s.backlog}, over cap ${s.over_cap}, ${s.seconds}s, window ${s.window}${s.truncated ? ', stopped at the time or request budget' : ''}${s.off && s.status === 'ok' ? ', JD reads stopped: ' + s.off : ''}`)
+    if (['checkpoint', 'throttle', 'authwall'].includes(s.offKind)) worst = 4
+    if (s.offKind === 'checkpoint') console.log(`LH-OFF ${s.lane} checkpoint: ${s.off}. Start the cooldown: node process/engine.ts --session <run> outreach stop --reason "${s.off}"`)
+  }
   try {
+    if (engine('outreach', 'cooldown').code === 2) { console.log('LH-SWEEP paused'); return 4 }
+    const signed = await signedRun(lanes, () => out, out, t0 + budgetS * 1000, null)
+    if (!('fallback' in signed)) { console.log('LH-ROUTE signed'); for (const l of lanes) say(signed.res.get(l)!); return worst }
+    console.log(`LH-ROUTE guest ${signed.fallback}`)
+    const bo = lanes.map((l) => backoffUntil(l)).find(Boolean)
+    if (bo) { console.log(`LH-SWEEP backoff until ${bo.toISOString()}`); return 4 }
     for (let i = 0; i < lanes.length; i++) {
-      const left = t0 + budgetS * 1000 - Date.now()
-      const r = await laneSweep(lanes[i], out, out, Date.now() + left / (lanes.length - i), false)
-      console.log(`${r.sum.status} ${lanes[i]}${r.sum.reason ? ': ' + r.sum.reason : ''}. cards kept ${r.sum.kept}, dropped ${r.sum.dropped}, requests ${r.sum.requests}, JDs ${r.sum.jd_saved} of ${r.sum.jd_expected}, over cap ${r.sum.over_cap}, ${r.sum.seconds}s, window ${r.sum.window}${r.sum.truncated ? ', stopped at the time budget' : ''}`)
-      if (r.code) worst = worst || r.code
-      if (r.code === 4) break // a wall closes both LinkedIn lanes
+      if (i) await laneGap()
+      const left = t0 + budgetS * 1000 + ctx.waitedMs - Date.now()
+      say((await sweepRun([lanes[i]], guestSrc, () => out, out, Date.now() + left / (lanes.length - i), null)).res.get(lanes[i])!)
+      if (worst) break // a wall closes both LinkedIn lanes
     }
   } finally { clearTimeout(hard) }
   return worst
 }
 
-// The sweep of a live /hunt: stdout has one LH-SWEEP line per lane. The sweep JSON is staged only on success.
-async function huntSweep(S: string, lanes: Lane[], budgetS: number): Promise<number> {
-  const eng = (...a: string[]) => engine('--session', S, ...a)
+// The sweep of a live /hunt: stdout has one LH-ROUTE line and one LH-SWEEP line per lane. Every row a lane found is staged, even when it stopped partway.
+async function huntSweep(S: string, lanesIn: Lane[], budgetS: number): Promise<number> {
+  process.env.JOBHUNT_SESSION = S   // ticks and dedupe log against this run
+  const lanes = exFirst(lanesIn)
   const out = (s: string) => console.log(s)
+  const eng = (...a: string[]) => engine('--session', S, ...a)
   const t0 = Date.now()
-  const hard = setTimeout(() => { out('LH-SWEEP timeout'); process.exit(3) }, (budgetS + 40) * 1000)
+  const hard = setTimeout(() => { out('LH-SWEEP timeout'); process.exit(3) }, hardMs(budgetS))
+  const work = (l: Lane) => join(S, '.li', 'sweep', l)
   let wall = ''
-  let soft = '' // throttle or authwall seen on an earlier lane
+  const report = (lane: Lane, { sum, files }: Res) => {
+    mkdirSync(join(S, '.stage/sweep'), { recursive: true })
+    for (const f of files) { copyFileSync(join(work(lane), f), join(S, '.stage/sweep', f + '.tmp')); renameSync(join(S, '.stage/sweep', f + '.tmp'), join(S, '.stage/sweep', f)) } // a tick may ingest while this runs in the background, and it reads only whole .json files
+    sum.perQuery.forEach((q, n) => eng('session', 'sweep', lane, `query=${q.q}`, `pages=${q.pages}`, `kept=${q.kept}`, ...(n === 0 && sum.windowFromLast ? [`window=${sum.window}`] : [])))
+    // the engine adds up only pages and kept, so the discard count goes in once as a lane total. The titles are in li-sweep-summary-<lane>.json under .li/sweep/<lane>/ in the session
+    eng('session', 'sweep', lane, `discarded=${sum.perQuery.reduce((a, q) => a + q.discarded, 0)}`)
+    if (sum.offKind === 'checkpoint') { // the rows stay staged, the cooldown starts and both lanes end
+      if (!wall) { eng('outreach', 'stop', '--reason', `LinkedIn ${sum.route} search: ${sum.off}`); wall = sum.off }
+      eng('session', 'sweep', lane, `status=${sum.status === 'ok' ? 'ok' : 'partial'}`, `reason=security: ${sum.off}`)
+      out(`LH-OFF ${lane} checkpoint: ${sum.off}`.slice(0, 200)); out(`LH-SWEEP ${lane} security`)
+      return
+    }
+    if (sum.status === 'partial') { eng('session', 'sweep', lane, 'status=partial', `reason=${sum.reason}`); out(`LH-SWEEP ${lane} partial ${sum.kept} (known ${sum.known}, backlog read ${sum.backlog_read} of ${sum.backlog}${sum.over_cap ? `, ${sum.over_cap} over the find cap left out` : ''}): ${sum.reason}`.slice(0, 200)); return }
+    eng('session', 'sweep', lane, 'status=ok')
+    out(`LH-SWEEP ${lane} ok ${sum.kept} (known ${sum.known}, backlog read ${sum.backlog_read} of ${sum.backlog})${sum.truncated ? ' (time budget reached)' : ''}${sum.over_cap ? ` (${sum.over_cap} over the find cap left out)` : ''}`)
+    if (sum.off) out(`LH-OFF ${lane} ${sum.offKind} on a JD read: ${sum.off}`.slice(0, 200))
+  }
   try {
-    for (let i = 0; i < lanes.length; i++) {
-      const lane = lanes[i]
-      if (wall) { eng('session', 'sweep', lane, 'status=failed', 'reason=login wall'); out(`LH-SWEEP ${lane} security`); continue }
-      if (engine('outreach', 'cooldown').code === 2) { out(`LH-SWEEP ${lane} paused`); continue }
+    if (engine('outreach', 'cooldown').code === 2) { for (const l of lanes) out(`LH-SWEEP ${l} paused`); return 0 }
+    const live: Lane[] = []
+    for (const lane of lanes) {
       const s0 = eng('session', 'started', `s-${lane}`)
-      if (s0.code !== 0) { out(`LH-SWEEP ${lane} fallback session started failed: ${first(s0.out)}`); continue }
-      if (soft) { out(`LH-SWEEP ${lane} fallback ${soft}: after the other lane's ${soft === 'throttle' ? '429' : 'authwall'}`); continue }
-      const work = join(S, '.li', 'sweep', lane)
-      rmSync(work, { recursive: true, force: true })
-      const left = t0 + budgetS * 1000 - Date.now()
-      const r = await laneSweep(lane, work, C.ROLES, Date.now() + left / (lanes.length - i), true)
-      if (r.code === 4 && r.sum.off) {
-        const why = r.sum.reason
-        if (r.sum.off !== 'checkpoint') { out(`LH-SWEEP ${lane} fallback ${r.sum.off}: ${why}`.slice(0, 200)); soft = r.sum.off; continue } // the tag stays registered and no sweep line is written, so the agent's run records the lane itself
-        eng('outreach', 'stop', '--reason', `LinkedIn guest endpoint: ${why}`)
-        eng('session', 'sweep', lane, 'status=failed', 'reason=login wall')
-        out(`LH-SWEEP ${lane} security`); wall = why
-        continue
-      }
-      if (r.code !== 0) { out(`LH-SWEEP ${lane} fallback ${r.sum.reason || 'sweep exited ' + r.code}`.slice(0, 200)); continue }
-      mkdirSync(join(S, '.stage/sweep'), { recursive: true })
-      for (const f of r.files) copyFileSync(join(work, f), join(S, '.stage/sweep', f))
-      r.sum.perQuery.forEach((q, n) => eng('session', 'sweep', lane, `query=${q.q}`, `pages=${q.pages}`, `kept=${q.kept}`, ...(n === 0 && r.sum.windowFromLast ? [`window=${r.sum.window}`] : [])))
-      // the engine adds up only pages and kept, so the discard count goes in once as a lane total. The titles are in li-sweep-summary-<lane>.json under .li/sweep/<lane>/ in the session
-      eng('session', 'sweep', lane, `discarded=${r.sum.perQuery.reduce((a, q) => a + q.discarded, 0)}`)
-      eng('session', 'sweep', lane, 'status=ok')
-      out(`LH-SWEEP ${lane} ok ${r.sum.kept}${r.sum.truncated ? ' (time budget reached)' : ''}${r.sum.over_cap ? ` (${r.sum.over_cap} over the find cap left out)` : ''}`)
-      if (r.sum.offKind === 'checkpoint') { // a checkpoint during the JD reads: the rows stay staged, the cooldown starts and the other lane gets no request
-        eng('outreach', 'stop', '--reason', `LinkedIn guest endpoint: ${r.sum.off}`)
-        out(`LH-OFF ${lane} ${r.sum.off}`.slice(0, 200)); wall = r.sum.off
-      }
+      if (s0.code !== 0) out(`LH-SWEEP ${lane} fallback session started failed: ${first(s0.out)}`)
+      else { live.push(lane); rmSync(work(lane), { recursive: true, force: true }) }
+    }
+    if (!live.length) return 0
+    const signed = await signedRun(live, work, C.ROLES, t0 + budgetS * 1000, S)
+    if (!('fallback' in signed)) { out('LH-ROUTE signed'); for (const l of live) report(l, signed.res.get(l)!); return 0 }
+    out(`LH-ROUTE guest ${signed.fallback}`.slice(0, 300))
+    eng('session', 'log', `li-harvest: the signed-in search did not run (${signed.fallback}), so the guest route sweeps`)
+    let soft = '' // an authwall on the first guest lane
+    let asked = false
+    for (let i = 0; i < live.length; i++) {
+      const lane = live[i]
+      if (wall) { eng('session', 'sweep', lane, 'status=failed', 'reason=login wall'); out(`LH-SWEEP ${lane} security`); continue }
+      if (backoffUntil(lane)) { eng('session', 'sweep', lane, 'status=failed', 'reason=guest 429 backoff'); out(`LH-SWEEP ${lane} backoff`); continue }
+      if (soft) { out(`LH-SWEEP ${lane} fallback ${soft}: after the other lane's authwall`); continue }
+      if (engine('outreach', 'cooldown').code === 2) { out(`LH-SWEEP ${lane} paused`); continue }
+      if (asked) await laneGap()
+      rmSync(work(lane), { recursive: true, force: true })
+      const reqs0 = ctx.reqs
+      const left = t0 + budgetS * 1000 + ctx.waitedMs - Date.now()
+      const r = (await sweepRun([lane], guestSrc, work, C.ROLES, Date.now() + left / (live.length - i), S)).res.get(lane)!
+      asked = ctx.reqs > reqs0
+      // an authwall before any row hands the lane to the sweep-source agent: the tag stays registered and no sweep line is written
+      if (r.sum.status === 'partial' && r.sum.offKind === 'authwall' && !r.files.length) { out(`LH-SWEEP ${lane} fallback authwall: ${r.sum.reason}`.slice(0, 200)); soft = 'authwall'; continue }
+      report(lane, r)
     }
   } finally { clearTimeout(hard) }
   return 0
+}
+
+// R9's fair share: floor((day cap - job views used today) / LinkedIn runs left today, this one included), never under SHARE_FLOOR.
+// The runs are prospect.linkedin_run_times. Applying a scored row may still go past the share, because view-tick checks only the day cap. stated 2026-12-01
+function viewShare(now = new Date()): { views: number; why: string } {
+  const m = /job views today\s+(\d+)\/(\d+)/.exec(engine('outreach', 'budget').out)
+  const used = m ? Number(m[1]) : 0, cap = m ? Number(m[2]) : C.cfg().job_views_per_day
+  const ist = new Date(now.getTime() + 5.5 * 3600_000)
+  const mins = ist.getUTCHours() * 60 + ist.getUTCMinutes()
+  const later = C.cfg().linkedin_run_times.filter((t) => { const [h, mm] = t.split(':').map(Number); return h * 60 + (mm || 0) > mins + RUN_GRACE_MIN }).length
+  const left = Math.max(0, cap - used)
+  const views = Math.max(SHARE_FLOOR, Math.floor(left / (later + 1)))
+  return { views, why: `floor((${cap} - ${used} used) / ${later + 1} runs left today) = ${Math.floor(left / (later + 1))}, floor ${SHARE_FLOOR}` }
 }
 
 async function main(argv: string[]): Promise<number> {
@@ -395,12 +718,18 @@ async function main(argv: string[]): Promise<number> {
   const lanes = lanesFor(val('--lane'))
   const budget = Number(val('--budget') ?? BUDGET_S)
   if (!lanes || !lanes.length) { console.error('usage: --lane must be linkedin-ea or linkedin-ex, and be live in search.live_sources'); return 2 }
+  // R9: without --max-views a run reads its fair share of the day's job views. A request is a results page or a JD read, so the default
+  // request cap is the share plus searches_per_hour, the most results pages a run can load in its hour. stated 2026-12-01
+  const share = val('--max-views') === undefined ? viewShare() : null
+  ctx.maxViews = share ? share.views : Number(val('--max-views'))
+  ctx.maxReqs = Number(val('--max-requests') ?? (share ? share.views + C.cfg().searches_per_hour : 0))
+  if (share) console.log(`LH-SHARE views ${ctx.maxViews} requests ${ctx.maxReqs}: ${share.why}`)
   if (cmd === 'sweep' && val('--out')) return sweep(val('--out')!, lanes, budget)
   if (cmd === 'hunt-sweep' && val('--session')) {
     if (!existsSync(val('--session')!)) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
     return huntSweep(val('--session')!, lanes, budget)
   }
-  console.error('usage: li-harvest.ts sweep --out <dir> [--lane linkedin-ea|linkedin-ex] [--budget <s>] | hunt-sweep --session <S> [--lane ...] [--budget <s>]')
+  console.error('usage: li-harvest.ts sweep --out <dir> [--lane linkedin-ea|linkedin-ex] [--budget <s>] [--max-requests <n>] [--max-views <n>] | hunt-sweep --session <S> [--lane ...] [--budget <s>] [--max-requests <n>] [--max-views <n>]')
   return 2
 }
 

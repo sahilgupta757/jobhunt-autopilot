@@ -3,6 +3,7 @@ import { CalendarDays, CircleDashed, Columns3, Gauge, Rows3, Search, SlidersHori
 import type { SessionInfo, Tally } from '../data/types.ts'
 import { StateLabel } from './Chip.tsx'
 import { label } from './format.ts'
+import { CAMPAIGNS } from '../data/campaigns.ts'
 import { Menu } from './Menu.tsx'
 import { FilterRow } from './ui.tsx'
 import { NO_FILTERS, SORT_LABELS, defaultDir, type Filters, type Sort, type SortKey } from './rows.ts'
@@ -14,6 +15,10 @@ const MIN_MATCH = [null, 40, 50, 60, 70, 80] as const
 const SORT_KEYS: SortKey[] = ['match', 'company', 'role', 'column', 'dateFound', 'appliedDate']
 
 const toggle = (list: string[], v: string) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v])
+// The count beside a menu option: applied first and strong, then everything processed.
+const Counts = ({ applied, count }: { applied: number; count: number }) => <span className="muted num" title={`${applied} applied of ${count} processed`}><b>{applied}</b> ({count})</span>
+// A lane is named as Campaigns names it, so the dashboard has one name per channel.
+const laneName = (k: string): string => CAMPAIGNS.find((c) => c.key === k)?.title ?? label(k)
 const Check = ({ on }: { on: boolean }) => <span className="check" aria-hidden="true">{on ? '✓' : ''}</span>
 // One chosen value names itself on the chip; several show a count.
 const chosen = (base: string, picked: string[], name: (v: string) => string): string =>
@@ -24,7 +29,7 @@ interface FilterProps {
   filters: Filters
   onFilters: (f: Filters) => void
   hunts: SessionInfo[]
-  allCount: number
+  allCount: { count: number; applied: number }
   hunt: string
   onHunt: (h: string) => void
   sources: Tally[]
@@ -60,20 +65,20 @@ export function HuntFilters(p: FilterProps) {
   return (
     <FilterRow cap="Roles" count={p.shown} right={search}>
       <Menu trigger="fchip" active={p.hunt !== 'all'} label={<><CalendarDays size={12} aria-hidden="true" />{p.hunt === 'all' ? 'Every hunt' : huntName}</>}>
-        {(close) => [{ name: 'all', label: 'Every hunt', count: p.allCount }, ...p.hunts].map((h) => (
+        {(close) => [{ name: 'all', label: 'Every hunt', ...p.allCount }, ...p.hunts].map((h) => (
           <button key={h.name} role="menuitemradio" aria-checked={p.hunt === h.name} className="menu-item" title={h.name} onClick={() => { p.onHunt(h.name); close() }}>
             <Check on={p.hunt === h.name} />
             <span className="grow">{h.label}</span>
-            <span className="muted num">{h.count}</span>
+            <Counts applied={h.applied} count={h.count} />
           </button>
         ))}
       </Menu>
-      <Menu trigger="fchip" active={f.sources.length > 0} label={<><Signal size={12} aria-hidden="true" />{chosen('Sources', f.sources, label)}</>}>
+      <Menu trigger="fchip" active={f.sources.length > 0} label={<><Signal size={12} aria-hidden="true" />{chosen('Sources', f.sources, laneName)}</>}>
         {() => p.sources.map((s) => (
           <label key={s.name} className="menu-item">
             <input type="checkbox" checked={f.sources.includes(s.name)} onChange={() => p.onFilters({ ...f, sources: toggle(f.sources, s.name) })} />
-            <span className="grow">{label(s.name)}</span>
-            <span className="muted num">{s.count}</span>
+            <span className="grow">{laneName(s.name)}</span>
+            <Counts applied={s.applied ?? 0} count={s.count} />
           </label>
         ))}
       </Menu>

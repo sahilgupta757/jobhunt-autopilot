@@ -21,7 +21,7 @@ const LANE_CHANNEL: Record<string, string> = { 'easy_apply': 'easy_apply', 'exte
 
 type Prow = Record<string, string>
 type Usage = { tokens: number; seconds: number; calls: number }
-class Fallback extends Error {}
+class Fallback extends Error { raw = '' } // raw: the last reply, kept so a dry run can show why it fell back
 const fb = (m: string) => new Fallback(m.replace(/\s+/g, ' ').slice(0, 160))
 const first = (s: string) => s.split('\n')[0]
 const ist = () => new Date(Date.now() + 5.5 * 3600_000).toISOString()
@@ -185,7 +185,8 @@ function check(j: Record<string, unknown>, row: Prow, jd: string, vs: Variant[],
   const parts = Object.entries(PARTS).map(([k, max]) => [k, int(j[k], max)] as const)
   const sem = int(j['semantic'], 100)
   const match = parts.reduce((a, [, v]) => a + v, 0)
-  const evidence = str(j['evidence'])
+  // the model returns the quotes as a list about as often as a string, so a list is joined. A list read as '' was the "no evidence" fallback of 1 Dec 2026.
+  const evidence = Array.isArray(j['evidence']) ? (j['evidence'] as unknown[]).map(str).filter(Boolean).map((q) => `"${q.replace(/^"|"$/g, '')}"`).join(' ') : str(j['evidence'])
   if (!evidence) throw fb('no evidence')
   const why = (typeof j['why'] === 'object' && j['why'] !== null ? j['why'] : {}) as Record<string, unknown>
   for (const [k] of parts) if (!str(why[k])) throw fb('no why for ' + k)
@@ -322,7 +323,7 @@ async function score(id: string, ctx: Ctx, dry: boolean): Promise<{ s: Scored; j
       return { s, jdFile, u, raw, prompt: p }
     } catch (e) { last = (e as Error).message }
   }
-  throw fb(last)
+  const f = fb(last); f.raw = raw; throw f
 }
 
 const j1 = (o: unknown) => JSON.stringify(o, null, 1) + '\n'
@@ -381,6 +382,7 @@ async function dry(id: string, out: string, budgetS: number): Promise<number> {
     return 0
   } catch (e) {
     if (!(e instanceof Fallback)) { console.error((e as Error).message); return 1 }
+    if (e.raw) { mkdirSync(out, { recursive: true }); put(join(out, `${id}.raw.txt`), e.raw) }
     console.log(`LS-RESULT ${id} fallback ${e.message}`)
     return 0
   } finally { clearTimeout(hard) }

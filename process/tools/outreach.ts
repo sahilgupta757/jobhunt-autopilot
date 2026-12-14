@@ -23,18 +23,23 @@
 //     outreach drafted                    rows at status drafted, and sent rows with pending drafted, with post and session
 //     outreach inputs                     the [outreach] keys in inputs.toml; an absent quote is an open question
 //     outreach prospect-inputs            the [prospect] keys in inputs.toml
-//     outreach queries                    the post search URLs, pass first before pass all
+//     outreach queries                    one post search URL for each prospect.post_terms entry
 //     outreach lanes                      the live /outreach lanes from prospect.live_lanes, in run order
-//     outreach roles                      the applied or held roles the roles lane has not worked yet; reads only
+//     outreach roles                      the LinkedIn applied or held roles the roles lane has not worked yet; reads only
 //     outreach pending-connects           connect rows still sent, as <vanity> <last_date>, oldest first
 //     outreach budget                     invitations and InMails left, and requests due for withdrawal
 //     outreach tags                       unknown tags across every outreach run, with post counts
 //     outreach open [--kind retro|profile]   start a run folder and print its path; no kind is an outreach run
-//     outreach stop --reason X            log a LinkedIn security stop and a blocked finding (needs --session)
+//     outreach stop [--kind search] --reason X   log a LinkedIn security stop and a blocked finding, or with --kind search a search pause only (needs --session)
+//     outreach view-tick --kind job|profile      log one account job or profile view, or exit 2 when the day's budget refuses it
+//     outreach search-tick --kind K       log and pace one LinkedIn account search, or exit 2 when the day's budget refuses it
 //     outreach cooldown                   print clear, or until <iso> and exit 2 inside prospect.security_cooldown_hours
+//     outreach invite-limit --reason X    log that LinkedIn's weekly invitation limit is hit; no connect item is approved for 7 days (needs --session)
 //     outreach recent-sent                sent or accepted threads inside outreach.recheck_sent_days, for the inbox read to re-open
 //     outreach replied --thread T --date D [--vanity V] [--name N --company C]   set replied_date on the row
 //     outreach unsent                     approved items the contacted ledger does not show as sent (needs --session)
+//     outreach carrying                   the unsent drafts of earlier /outreach runs that would carry into the next one; reads only
+//     outreach carry                      copy those drafts into this run's stage folder, after its own (needs an /outreach --session)
 //     outreach list                       number the drafts for approval            (needs --session)
 //     outreach approve --body-file F      read an approval reply                    (needs --session)
 //     outreach pickup                     copy the connections lane's drafts into a retro run (needs --session, retro only)
@@ -45,7 +50,7 @@
 //     outreach jobs                       ingest the run's .stage/jobs.json as sweep rows, each under its own source (needs --session)
 //     outreach close                      count the run and close it                (needs --session)
 // --session names an outreach, retro, profile or hunt run folder (a hunt is named only for `stop`).
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, relative, resolve } from 'node:path'
 import * as C from '../constants.ts'
 import { readDicts, writeDicts, type CsvRow } from '../lib/csv.ts'
@@ -56,6 +61,7 @@ import { Help, UsageError, locked, normaliseCompany, parseSub } from './dedupe.t
 import { ingest, IngestError } from './ingest.ts'
 import { Exit, withLock, writeAtomic, type Out } from './io.ts'
 import { findingAdd, readFront } from './session.ts'
+import * as prospectLog from './prospects.ts'
 
 const NOTES = 'notes.md'
 const APPROVAL_JSON = 'approval.json'   // written by list: the numbered items
@@ -304,15 +310,21 @@ export interface ProspectInputs {
   location_order: string[]; recruiter_terms: string[]
   connect_only_per_run: number; connections_per_run: number; connections_per_week: number; connections_per_retro: number
   connections_refresh_days: number; connections_read_max: number   // optional in the file: 7 and 1000 when missing
+  account_searches_per_day: number; post_searches_per_day: number; people_searches_per_day: number; people_search_min_match: number
+  search_gap_min_seconds: number; search_gap_max_seconds: number; people_search_paused_until?: string; post_terms?: string[]
+  searches_per_hour: number; messages_per_day: number; profile_views_per_day: number; job_views_per_day: number
+  guest_backoff_hours: number; search_pause_hours: number; carry_days: number
 }
 
 const TAG_LISTS = ['hiring_tags', 'role_tags', 'place_tags', 'ignored_tags'] as const
 const POSTED_WITHIN = ['past-24h', 'past-week', 'past-month']
 const PROSPECT_COUNTS = ['max_search_pages', 'invites_per_day', 'invites_per_week', 'withdraw_after_days',
   'max_pending_invites', 'inmail_per_month', 'note_max_chars', 'security_cooldown_hours', 'max_sends_per_run', 'connect_only_per_run', 'connections_per_run',
-  'connections_per_week', 'connections_per_retro'] as const
+  'connections_per_week', 'connections_per_retro',
+  'account_searches_per_day', 'post_searches_per_day', 'people_searches_per_day', 'people_search_min_match', 'search_gap_min_seconds', 'search_gap_max_seconds',
+  'searches_per_hour', 'messages_per_day', 'profile_views_per_day', 'job_views_per_day', 'search_pause_hours', 'carry_days'] as const
 const PROSPECT_STRING_LISTS = ['location_order', 'recruiter_terms'] as const
-const ZERO_TURNS_OFF = new Set(['invites_per_day', 'invites_per_week', 'inmail_per_month'])   // 0 stops that channel
+const ZERO_TURNS_OFF = new Set(['invites_per_day', 'invites_per_week', 'inmail_per_month', 'people_searches_per_day', 'search_gap_min_seconds', 'messages_per_day', 'profile_views_per_day', 'job_views_per_day'])   // 0 stops that channel
 
 // The [prospect] keys, checked in the order the table lists them. It is not in SCHEMA, so a profile
 // without it can still run the inbox. The first missing or mistyped key exits 2.
@@ -340,6 +352,7 @@ export function prospectInputs(): ProspectInputs {
     if (!(typeof v === 'number' && Number.isInteger(v) && v >= 1)) inputsFail(`key prospect.${k} must be an integer of 1 or more`)
     return v as number
   }
+  if (!(typeof t['guest_backoff_hours'] === 'number' && t['guest_backoff_hours'] > 0)) inputsFail('key prospect.guest_backoff_hours must be a number above 0')
   return { ...(t as unknown as ProspectInputs), connections_refresh_days: opt('connections_refresh_days', 7), connections_read_max: opt('connections_read_max', 1000) }
 }
 
@@ -363,7 +376,8 @@ export function laneInputs(): LaneInputs {
   return t as unknown as LaneInputs
 }
 
-// Applied or held roles at or above the bar that no contacted row has worked, with the marks that put a role first.
+// LinkedIn applied or held roles at or above the bar that no contacted row has worked, with the marks that put a role first.
+// The ledger's source is `linkedin` for both lanes, linkedin-ea and linkedin-ex. stated 2026-11-26
 export function dueRoles(li: LaneInputs, prospects: CsvRow[], contacted: CsvRow[]): { row: CsvRow; first: string[] }[] {
   // A role is worked once a contacted row carries its id, except a skipped row that is not a no contact row: that role comes back.
   const worked = new Set(contacted.filter((r) => r['role_id'] && (r['status'] !== 'skipped' || /\bno contact:/u.test(r['notes'] ?? ''))).map((r) => r['role_id']))
@@ -371,7 +385,8 @@ export function dueRoles(li: LaneInputs, prospects: CsvRow[], contacted: CsvRow[
   for (const row of prospects) {
     const status = row['status'] ?? ''
     const match = row['match'] ?? ''
-    if (!(C.SPENT.has(status) || C.HELD_STATUSES.has(status) || (status === 'skipped' && ((row['notes'] ?? '').includes(C.EA_FLOOR_REASON) || (row['notes'] ?? '').includes(C.NS_FLOOR_REASON)))) || match === '' || !(Number(match) >= li.roles_match_min) || worked.has(row['id'])) continue
+    if (row['source'] !== 'linkedin') continue
+    if (!(C.SPENT.has(status) || C.WAITING_STATUSES.has(status) || (status === 'skipped' && ((row['notes'] ?? '').includes(C.EA_FLOOR_REASON) || (row['notes'] ?? '').includes(C.NS_FLOOR_REASON)))) || match === '' || !(Number(match) >= li.roles_match_min) || worked.has(row['id'])) continue
     const ext = /extract: [^|]*/u.exec(row['notes'] ?? '')?.[0] ?? ''
     const location = row['location'] ?? ''
     const first: string[] = []
@@ -390,23 +405,91 @@ function knownTags(p: ProspectInputs): Map<string, string> {
   return new Map(TAG_LISTS.flatMap((k) => p[k].map((tag): [string, string] => [tag.toLowerCase(), k])))
 }
 
-// [pass, url] for every post search, pass first before pass all. If LinkedIn ignores AND and OR with
-// hashtags, this is the one function to change, to one query per role and hiring tag pair.
+// [pass, url] for every post search: one plain keyword query per prospect.post_terms entry, with two filters,
+// datePosted and sortBy. There is one pass, `first`. No hashtag groups and no postedBy filter. stated 2026-11-26
+// The four tag lists stay in inputs.toml: `outreach tags`, `outreach tag`, prospectInputs and the retro-editor's tag_list still read them.
 export function queries(p: ProspectInputs): [string, string][] {
-  const out: [string, string][] = []
-  for (const pass of ['first', 'all']) {
-    for (const role of p.role_tags) {
-      const kw = p.hiring_tags.length ? `${role} AND (${p.hiring_tags.join(' OR ')})` : role
-      const url = `https://www.linkedin.com/search/results/content/?keywords=${encodeURIComponent(kw)}` +
-        `&sortBy=%22date_posted%22&datePosted=%22${p.posted_within}%22`
-      out.push([pass, pass === 'first' ? `${url}&postedBy=%5B%22first%22%5D` : url])
-    }
-  }
-  return out
+  return (p.post_terms ?? []).map((term): [string, string] => ['first', `https://www.linkedin.com/search/results/content/?keywords=${encodeURIComponent(term)}` +
+    `&sortBy=%22date_posted%22&datePosted=%22${p.posted_within}%22`])
 }
 
-export interface Budget { today: number; week: number; pending: number; inmail: number; due: CsvRow[] }
+// ------------------------------------------------------------------ the account search budget
+// Every search page loaded in the candidate's account is logged here first. LinkedIn paused the account's search after 74 pages
+// in one day, the last 19 in 6 minutes. The unauthenticated guest API in li-harvest.ts is not account traffic and is not logged. stated 2026-11-26
+const SEARCH_LOG = join(C.LEDGER, 'linkedin-searches.csv')
+const SEARCH_KINDS = ['posts', 'people', 'jobs'] as const
+type SearchKind = typeof SEARCH_KINDS[number]
 
+function searchRows(): { at: number; day: string; kind: string }[] {
+  if (!existsSync(SEARCH_LOG)) return []
+  return readFileSync(SEARCH_LOG, 'utf8').split('\n').slice(1).filter(Boolean).map((l) => {
+    const [time, kind] = l.split(',')
+    return { at: Date.parse(time), day: time.slice(0, 10), kind }
+  })
+}
+
+function searchToday(): Record<string, number> {
+  const today = strftime('%Y-%m-%d')
+  const n: Record<string, number> = { posts: 0, people: 0, jobs: 0 }
+  for (const r of searchRows()) if (r.day === today) n[r.kind] = (n[r.kind] ?? 0) + 1
+  return n
+}
+
+// A search pause (LinkedIn's "unusual search traffic ... paused" notice) stops account searches only, for prospect.search_pause_hours.
+// Applications, messages and the hunt lanes carry on. For 7 days after it ends, every search cap is halved. stated 2026-11-27
+const SEARCH_PAUSE_KEY = 'search_pause'
+const HALF_BUDGET_DAYS = 7
+export function searchPauseUntil(p: { search_pause_hours: number }): Date | null {
+  const until = newestStamp(SEARCH_PAUSE_KEY) + p.search_pause_hours * 3_600_000
+  return until > Date.now() ? new Date(until) : null
+}
+const halfBudget = (p: { search_pause_hours: number }): boolean => {
+  const at = newestStamp(SEARCH_PAUSE_KEY)
+  return at > 0 && !searchPauseUntil(p) && Date.now() < at + p.search_pause_hours * 3_600_000 + HALF_BUDGET_DAYS * 86_400_000
+}
+
+// '' when allowed, else the one-line reason. Does not log.
+function searchRefusal(p: ProspectInputs, kind: SearchKind, n: Record<string, number>): string {
+  const total = n['posts'] + n['people'] + n['jobs']
+  const sec = cooldownUntil()
+  if (sec) return `the security cooldown runs until ${isoSeconds(sec)}`
+  const pause = searchPauseUntil(p)
+  if (pause) return `account search is paused until ${isoSeconds(pause)}`
+  const div = halfBudget(p) ? 2 : 1   // the half budget after a search pause
+  const cap = (x: number): number => Math.floor(x / div)
+  const hour = searchRows().filter((r) => r.at > Date.now() - 3_600_000).length
+  if (hour + 1 > cap(p.searches_per_hour)) return `hourly search budget spent: ${hour}/${cap(p.searches_per_hour)} in the last hour`
+  if (total + 1 > cap(p.account_searches_per_day)) return `account search budget spent: ${total}/${cap(p.account_searches_per_day)} today`
+  if (kind === 'posts' && n['posts'] + 1 > cap(p.post_searches_per_day)) return `post search budget spent: ${n['posts']}/${cap(p.post_searches_per_day)} today`
+  if (kind === 'people') {
+    const paused = Date.parse(p.people_search_paused_until ?? '')
+    if (paused > Date.now()) return `people search is paused until ${isoSeconds(new Date(paused))}`
+    if (n['people'] + 1 > cap(p.people_searches_per_day)) return `people search budget spent: ${n['people']}/${cap(p.people_searches_per_day)} today`
+  }
+  return ''
+}
+
+// ------------------------------------------------------------------ the account view budget
+// Job views (/jobs/view/ and Voyager) and profile views (/in/) loaded in the candidate's account. Each is logged here first,
+// and a view past the day's cap is refused. Guest requests are not account traffic and are not counted. stated 2026-11-27
+const VIEW_LOG = join(C.LEDGER, 'linkedin-views.csv')
+const VIEW_KINDS = ['job', 'profile'] as const
+type ViewKind = typeof VIEW_KINDS[number]
+function viewsToday(): Record<string, number> {
+  const n: Record<string, number> = { job: 0, profile: 0 }
+  if (!existsSync(VIEW_LOG)) return n
+  const today = strftime('%Y-%m-%d')
+  for (const l of readFileSync(VIEW_LOG, 'utf8').split('\n').slice(1).filter(Boolean)) {
+    const [time, kind] = l.split(',')
+    if (time.slice(0, 10) === today) n[kind] = (n[kind] ?? 0) + 1
+  }
+  return n
+}
+const viewCap = (p: ProspectInputs, kind: ViewKind): number => Math.floor((kind === 'job' ? p.job_views_per_day : p.profile_views_per_day) / (halfBudget(p) ? 2 : 1))
+
+export interface Budget { today: number; week: number; pending: number; inmail: number; messages: number; due: CsvRow[] }
+
+const WITHDRAW_PER_DAY = 10
 const INVITED = new Set(['sent', ...ANSWERED])   // a connect row whose request went out
 // The IST date `n` days before now. IST has no daylight saving, so whole days are exact.
 const daysAgo = (n: number): string => strftime('%Y-%m-%d', new Date(Date.now() - n * 86_400_000))
@@ -421,8 +504,12 @@ export function budget(p: ProspectInputs, rows: CsvRow[] = load()): Budget {
     today: invites.filter((r) => r['last_date'] === today).length,
     week: invites.filter((r) => (r['last_date'] ?? '') >= daysAgo(6)).length,
     pending: pending.length,
-    inmail: rows.filter((r) => r['channel'] === 'inmail' && r['status'] === 'sent' && (r['last_date'] ?? '').startsWith(today.slice(0, 7))).length,
-    due: pending.filter((r) => (r['last_date'] ?? '') <= daysAgo(p.withdraw_after_days)),
+    // InMails first sent this calendar month with no reply: an answered InMail is credited back. The billing date is not known, so the
+    // composer's credit line is the true balance. stated 2026-11-27
+    inmail: rows.filter((r) => r['channel'] === 'inmail' && r['status'] === 'sent' && (r['first_date'] ?? '').startsWith(today.slice(0, 7)) && !r['replied_date']).length,
+    messages: rows.filter((r) => r['channel'] === 'message' && wentOut(r) && r['last_date'] === today && (r['session'] ?? '').endsWith('-' + C.OUTREACH_SUFFIX)).length,
+    // At most 10 listed, and R14 withdraws once a day, so a run never withdraws in a burst. Withdrawn rows carry no withdrawal date to count by. stated 2026-11-27
+    due: pending.filter((r) => (r['last_date'] ?? '') <= daysAgo(p.withdraw_after_days)).slice(0, WITHDRAW_PER_DAY),
   }
 }
 
@@ -430,8 +517,11 @@ export function budget(p: ProspectInputs, rows: CsvRow[] = load()): Budget {
 // but not yet recorded as sent.
 function overBudget(channel: string, b: Budget, p: ProspectInputs, extra: number): string {
   const caps: [string, number, number][] = channel === 'inmail' ? [['inmail this month', b.inmail, p.inmail_per_month]]
+    : channel === 'message' ? [['first messages today', b.messages, p.messages_per_day]]
     : [['invites today', b.today, p.invites_per_day], ['invites this week', b.week, p.invites_per_week],
        ['pending', b.pending, p.max_pending_invites]]
+  const limit = channel === 'inmail' || channel === 'message' ? null : inviteLimitUntil()
+  if (limit) return `over budget: LinkedIn invitation limit until ${isoSeconds(limit)}`
   const hit = caps.find(([, used, cap]) => used + extra >= cap)
   return hit ? `over budget: ${hit[0]} ${hit[1] + extra}/${hit[2]}` : ''
 }
@@ -444,23 +534,47 @@ const STOP_KEY = 'security_stop'
 // profile or hunt run records a stop as `security_stop: <iso>` in its front-matter, because LinkedIn's check
 // covers the whole account.
 export function cooldownUntil(): Date | null {
-  const hours = prospectInputs().security_cooldown_hours
+  // A run's optional `cooldown_until: <iso>` replaces its stamp plus hours, so the candidate can end a stop early. stated 2026-11-26
+  const hours = prospectInputs().security_cooldown_hours * 3_600_000
+  let until = 0
+  for (const kind of STOP_KINDS) {
+    for (const dir of C.sessionFolders(null, kind)) {
+      const f = readFront(join(dir, NOTES))
+      const stop = Date.parse(String(f[STOP_KEY] ?? ''))
+      if (!(stop > 0)) continue
+      const set = Date.parse(String(f['cooldown_until'] ?? ''))
+      until = Math.max(until, set > 0 ? set : stop + hours)
+    }
+  }
+  return until > Date.now() ? new Date(until) : null
+}
+
+// The newest `key: <iso>` stamp in the front-matter of any outreach, retro, profile or hunt run, or 0.
+function newestStamp(key: string): number {
   let last = 0
   for (const kind of STOP_KINDS) {
     for (const dir of C.sessionFolders(null, kind)) {
-      const at = Date.parse(String(readFront(join(dir, NOTES))[STOP_KEY] ?? ''))   // NaN for a missing or unreadable time
+      const at = Date.parse(String(readFront(join(dir, NOTES))[key] ?? ''))   // NaN for a missing or unreadable time
       if (at > last) last = at
     }
   }
-  const until = last + hours * 3_600_000
+  return last
+}
+
+// LinkedIn's weekly invitation limit. It stops connection requests only, so messages, InMail and applications carry on,
+// and it is not the security cooldown. The stamp is `invite_limit: <iso>` and lasts 7 days.
+const LIMIT_KEY = 'invite_limit'
+const LIMIT_DAYS = 7
+export function inviteLimitUntil(): Date | null {
+  const until = newestStamp(LIMIT_KEY) + LIMIT_DAYS * 86_400_000
   return until > Date.now() ? new Date(until) : null
+}
+export function limitRun(run: string, reason: string): void {
+  editNotes(run, { [LIMIT_KEY]: isoSeconds() }, 'Log', [`- ${logStamp()}  LinkedIn invitation limit: ${oneLine(reason)}`])
 }
 
 const isLane = (x: string): boolean => (C.OUTREACH_LANES as readonly string[]).includes(x)
 const laneChoice = (x: string): string => `argument --lane: invalid choice: '${x}' (choose from ${C.OUTREACH_LANES.join(', ')})`
-const LIMIT_KEY = 'invite_limit'
-const LIMIT_DAYS = 7
-
 // The newest `invite_limit: <iso>` in an outreach or retro run's notes.md within the last 7 days, as written, or
 // null. LinkedIn's weekly invitation limit stops every run, so the budget shows it.
 export function inviteLimitAt(): string | null {
@@ -915,6 +1029,62 @@ interface Sent {
 const sendLine = (s: Sent): string =>
   `  ${s.n}  ${s.thread_id ? `thread ${s.thread_id}` : `${s.channel} to ${s.vanity || s.name}`}  text ${s.text_file}${s.attach ? `  attach ${s.attach}` : ''}${s.role_id ? `  role ${s.role_id}` : ''}\n`
 
+// ------------------------------------------------------------------ drafts that carry into the next /outreach run
+
+const CARRIED = 'zcarried-'   // a copy sorts after the run's own drafts, so `list` numbers it last and the caps reach it last
+const CARRY_CHANNELS = new Set(['connect', 'message', 'inmail'])   // first contacts that /outreach sends with no approval
+
+// The prospect drafts an earlier /outreach run left at `drafted` that a later run may still send. A draft carries when its row is
+// still drafted, is a first contact, began inside prospect.carry_days, and its draft file is in the row's own run folder with no
+// pressed marker or pressed result in any run folder, copies included. `current` is the run to exclude, or null. stated 2026-11-28
+export function carryable(current: string | null): { row: CsvRow; run: string; file: string }[] {
+  const from = daysAgo(prospectInputs().carry_days)
+  const rows = load()
+  const runs = C.sessionFolders(null, C.OUTREACH_SUFFIX)
+  const pressed = new Set<CsvRow>()   // by person: role and post file names repeat across runs for different people
+  for (const dir of runs) {
+    const sd = stageDir(dir)
+    const ap = join(sd, APPROVAL_JSON)
+    if (!existsSync(ap)) continue
+    for (const it of (JSON.parse(readFileSync(ap, 'utf8')) as { items: Item[] }).items) {
+      const base = join(sd, 'send', String(it.n))
+      let hit = existsSync(base + '.pressed')
+      if (!hit && existsSync(base + '.result.json')) {
+        try { hit = (JSON.parse(readFileSync(base + '.result.json', 'utf8')) as { pressed?: boolean }).pressed === true } catch { hit = true }   // unreadable: assume it was pressed
+      }
+      const pf = join(sd, it.file)
+      if (hit && existsSync(pf)) { const d = readDraft(pf); const [r] = match(whoOf(frontKeys(d)), rows); if (r) pressed.add(r) }
+    }
+  }
+  const mine = current && existsSync(stageDir(current)) ? readdirSync(stageDir(current)).filter((f) => f.endsWith('.md')).map((f) => readDraft(join(stageDir(current), f))) : []
+  const own = new Set(mine.map((d) => match(whoOf(frontKeys(d)), rows)[0]).filter((r) => r))
+  const out: { row: CsvRow; run: string; file: string }[] = []
+  for (const dir of runs) {
+    if (current && basename(dir) === basename(current)) continue
+    const sd = stageDir(dir)
+    for (const file of existsSync(sd) ? readdirSync(sd).filter((f) => f.endsWith('.md') && !f.startsWith(CARRIED)).sort() : []) {
+      const d = readDraft(join(sd, file))
+      if (d.errors.length || !isProspect(d.front)) continue
+      const [row] = match(whoOf(frontKeys(d)), rows)
+      if (!row || stateOf(row) !== 'drafted' || row['session'] !== basename(dir) || !CARRY_CHANNELS.has(row['channel'] ?? '') ||
+          (row['first_date'] ?? '') < from || pressed.has(row) || own.has(row) || out.some((o) => o.row === row)) continue
+      out.push({ row, run: dir, file })
+    }
+  }
+  return out
+}
+
+const frontKeys = (d: Draft): Keys => ({ thread_id: d.front['thread_id'] ?? '', post_url: normalisePost(d.front['post_url']), role_id: d.front['role_id'] ?? '',
+                                          vanity: d.front['vanity'] ?? '', name: d.front['name'] ?? '', company: d.front['company'] ?? '' })
+
+// Copy each carryable draft into run R's stage folder as one more draft, before `list`. Only an /outreach run carries.
+export function carryInto(run: string): string {
+  const got = carryable(run)
+  mkdirSync(stageDir(run), { recursive: true })
+  for (const c of got) copyFileSync(join(stageDir(c.run), c.file), join(stageDir(run), CARRIED + c.file))
+  return `carried ${got.length}\n` + got.map((c) => `  ${c.file}  from ${basename(c.run)}\n`).join('')
+}
+
 // A contacted person who must not get a prospect message: they declined, or the person was skipped or withdrawn.
 const NO_PROSPECT = new Set(['declined', 'skipped', 'withdrawn'])
 
@@ -966,10 +1136,10 @@ export function approveRun(run: string, reply: string): string {
   let spend: { b: Budget; p: ProspectInputs; extra: Record<string, number> } | null = null
   const spendOf = (): NonNullable<typeof spend> => {
     if (spend) return spend
-    const extra: Record<string, number> = { connect: 0, inmail: 0 }
+    const extra: Record<string, number> = { connect: 0, inmail: 0, message: 0 }
     for (const s of prior) {
       const [h] = match(whoOf(s), rows)
-      if (Object.hasOwn(extra, s.channel) && !(h && INVITED.has(h['status'] ?? ''))) extra[s.channel]++
+      if (Object.hasOwn(extra, s.channel) && (s.channel !== 'message' || isProspect(s)) && !(h && (INVITED.has(h['status'] ?? '') || (s.channel === 'message' && wentOut(h))))) extra[s.channel]++
     }
     const p = prospectInputs()
     return (spend = { b: budget(p, rows), p, extra })
@@ -1001,7 +1171,7 @@ export function approveRun(run: string, reply: string): string {
       held.push({ n: it.n, thread_id: it.thread_id, missing: [], over: 'the security cooldown is running' })
       continue
     }
-    const spends = channel === 'connect' || channel === 'inmail'   // email and message spend no prospect budget
+    const spends = channel === 'connect' || channel === 'inmail' || (channel === 'message' && isProspect(it))   // email and an inbox reply spend no prospect budget
     if (isProspect(it) || spends) {
       const sp = spendOf()
       const [hit] = match(whoOf(it), rows)
@@ -1189,26 +1359,40 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
     opts: [...KEY_OPTS, '--status', '--channel', '--lane', '--date', '--notes'],
     text: 'Upsert one row in contacted.csv. --date defaults to today and sets last_date, and first_date on a new row. --channel sets the channel of a new row, default message, or of a row not yet sent. --lane names the /outreach lane writing the row and is set on a new row and on every update. A sent row stays sent: drafted and declined set its pending column, sent clears it, and skipped clears a pending drafted. A sent connect row may move to accepted or withdrawn, and keeps its send date in last_date. An accepted row takes drafted, sent and skipped like a sent row and stays accepted, and sent leaves its last_date alone. Any other status on an accepted row, or any on a withdrawn one, exits 2. Status sent needs the global --session flag naming a run whose approved.json has a send item for this person, and exits 2 without it. --by-candidate replaces that check for a message the candidate typed themselves, which no run sent, and adds the note "sent by the candidate". A repeat send to a connect or inmail row keeps its first last_date.',
   },
+  carrying: { usage: 'usage: engine.ts outreach carrying [-h]\n', opts: [], text: 'List the unsent prospect drafts of earlier /outreach runs that would carry into the next run: status drafted, a connect, message or inmail first contact, first_date inside prospect.carry_days, the draft file still in its run folder, and no send/<n>.pressed marker or pressed result. Reads only.' },
+  carry: { usage: 'usage: engine.ts --session R outreach carry [-h]\n', opts: [], text: 'Copy the drafts that outreach carrying lists into the stage folder of /outreach run R, as zcarried-<file>, so list numbers them after the run\'s own drafts. Exits 2 for a retro or profile run. Writes no ledger row.' },
   drafted: { usage: `usage: engine.ts outreach drafted [-h] [--lane {${C.OUTREACH_LANES.join(',')}}]\n`, opts: ['--lane'], text: 'Print every row at status drafted and every sent row with pending drafted, with its lane. --lane prints only the rows of that lane.' },
   inputs: { usage: 'usage: engine.ts outreach inputs [-h]\n', opts: [], text: 'Print the [outreach] keys. An absent quote prints as an open question.' },
   'prospect-inputs': { usage: 'usage: engine.ts outreach prospect-inputs [-h]\n', opts: [], text: 'Print the [prospect] keys. Exit 2 naming the first missing or mistyped key.' },
-  queries: { usage: 'usage: engine.ts outreach queries [-h]\n', opts: [], text: 'Print one line per post search: the pass, first or all, then the URL. Every first line comes before every all line.' },
-  budget: { usage: 'usage: engine.ts outreach budget [-h]\n', opts: [], text: 'Print invitations sent today and this week, pending requests and InMails this month against [prospect], then each request due for withdrawal.' },
+  queries: { usage: 'usage: engine.ts outreach queries [-h]\n', opts: [], text: 'Print one line per post search, the URL, built from prospect.post_terms with the datePosted and sortBy filters only.' },
+  budget: { usage: 'usage: engine.ts outreach budget [-h]\n', opts: [], text: 'Print invitations sent today and this week, pending requests and InMails this month against [prospect], LinkedIn account searches today by kind against the caps, then each request due for withdrawal.' },
+  'search-tick': {
+    usage: 'usage: engine.ts [--session R] outreach search-tick [-h] --kind {posts,people,jobs}\n', opts: ['--kind'],
+    text: 'Run immediately before loading any linkedin.com search page in the candidate\'s account. Exit 2 with a one-line reason when the day\'s account cap, the kind\'s own cap, a people search pause or the security cooldown refuses it. Otherwise it waits until a random prospect.search_gap_min_seconds to search_gap_max_seconds have passed since the previous logged search, logs this one in ledger/linkedin-searches.csv and prints ok KIND N/CAP. An exit 2 ends that lane\'s searching for the run.',
+  },
+  'view-tick': {
+    usage: 'usage: engine.ts outreach view-tick [-h] --kind {job,profile}\n', opts: ['--kind'],
+    text: 'Run immediately before loading a LinkedIn job page (/jobs/view/, or the Voyager job call) or a profile page (/in/) in the candidate\'s account. Exit 2 with a one-line reason when the day\'s prospect.job_views_per_day or profile_views_per_day, or the security cooldown, refuses it. Otherwise it logs the view in ledger/linkedin-views.csv and prints ok KIND N/CAP. A search pause does not stop views. Guest requests are not counted.',
+  },
   tags: { usage: 'usage: engine.ts outreach tags [-h]\n', opts: [], text: 'List every tag in the outreach runs\' tags.json that is in none of the four [prospect] lists, with how many kept posts carried it.' },
   open: {
     usage: 'usage: engine.ts outreach open [-h] [--kind {retro,profile}]\n', opts: ['--kind'],
     text: 'Create <sessions>/<DDMonYYYY-HHMM>-<kind>/ and print its path. With no --kind it is an outreach run, which exits 2 with a STOP: line only during the security cooldown, and prints a WARN: line for an open retro run. --kind retro prints the same cooldown line but opens (or continues the retro run already open), and prints a WARN: line for each open hunt or outreach run. --kind profile has no such check.',
   },
   stop: {
-    usage: 'usage: engine.ts --session R outreach stop [-h] --reason REASON\n', opts: ['--reason'],
-    text: 'Log a LinkedIn security stop in R: security_stop in the front-matter, a line under ## Log and a blocked finding for /retro. outreach open and the LinkedIn lanes of a hunt then wait prospect.security_cooldown_hours. R may be a hunt run.',
+    usage: 'usage: engine.ts --session R outreach stop [-h] [--kind {security,search}] --reason REASON\n', opts: ['--reason', '--kind'],
+    text: 'With --kind search, log a search pause in R (search_pause in the front-matter): only outreach search-tick refuses, for prospect.search_pause_hours, then every search cap is halved for 7 days. Applications, messages and the hunt lanes carry on. Without it, log a LinkedIn security stop in R: security_stop in the front-matter, a line under ## Log and a blocked finding for /retro. outreach open and the LinkedIn lanes of a hunt then wait prospect.security_cooldown_hours. R may be a hunt run.',
   },
   limit: {
     usage: 'usage: engine.ts --session R outreach limit [-h] --reason REASON\n', opts: ['--reason'],
-    text: 'Log that LinkedIn refused an invitation for the weekly limit: invite_limit in the front-matter of R, an outreach or retro run, and a line under ## Log. outreach budget then shows the time for 7 days.',
+    text: 'Log that LinkedIn refused an invitation for the weekly limit: invite_limit in the front-matter of R, an outreach or retro run, and a line under ## Log. For 7 days outreach budget prints the invites as spent and outreach approve holds every connect item, as invite-limit does.',
   },
   'pending-connects': { usage: 'usage: engine.ts outreach pending-connects [-h]\n', opts: [], text: 'List each connect row still at status sent as "<vanity> <last_date>", oldest first, or none. A row with no vanity is left out. The acceptance check in li-msg.ts accepted reads this list. Reads only.' },
   cooldown: { usage: 'usage: engine.ts outreach cooldown [-h]\n', opts: [], text: 'Print clear, or until <iso> and exit 2 while the cooldown after the newest security stop in an outreach, retro, profile or hunt run is running.' },
+  'invite-limit': {
+    usage: 'usage: engine.ts --session R outreach invite-limit [-h] --reason REASON\n', opts: ['--reason'],
+    text: 'Log in R that LinkedIn showed its invitation limit: invite_limit in the front-matter and a line under ## Log. For 7 days outreach budget prints the invites as spent and outreach approve holds every connect item as over budget. Messages, InMail and applications are not affected, and it is not the security cooldown.',
+  },
   'recent-sent': { usage: 'usage: engine.ts outreach recent-sent [-h]\n', opts: [], text: 'Print the sent or accepted rows that have a thread id and a last_date inside outreach.recheck_sent_days. The inbox read re-opens these threads to find replies.' },
   replied: {
     usage: 'usage: engine.ts outreach replied [-h] [--thread THREAD] [--vanity VANITY] [--name NAME] [--company COMPANY] --date YYYY-MM-DD\n',
@@ -1237,8 +1421,10 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
   },
   jobs: { usage: 'usage: engine.ts --session S outreach jobs [-h]\n', opts: [], text: 'Ingest the sweep rows in S/.stage/jobs.json into prospects.csv, through ingest sweep. Each row goes in under its own source. A row with no known source becomes source linkedin, and a linkedin row with no channel gets channel unknown, which is lane linkedin-ex.' },
   close: { usage: 'usage: engine.ts --session S outreach close [-h]\n', opts: [], text: 'Count the run in contacted.csv and set phase closed.' },
+  pause: { usage: 'usage: engine.ts --session R outreach pause [-h]\n', opts: [], text: 'Set the /retro run R to phase paused and log it. A paused run is not open, so a /hunt, an /outreach run and the dashboard may run, and it is never swept as left open. Its folder, drafts and stage files stay as they are.' },
+  resume: { usage: 'usage: engine.ts --session R outreach resume [-h]\n', opts: [], text: 'Set the paused /retro run R back to phase running and log it. Exits 2 with a STOP: line while a hunt, outreach or other retro run is open, so two runs never work the ledger or the pinned Chrome at once.' },
   lanes: { usage: 'usage: engine.ts outreach lanes [-h]\n', opts: [], text: 'Print the live /outreach lanes from prospect.live_lanes, one per line, in the order a bare /outreach works them. Exit 2 naming the first missing or mistyped key.' },
-  roles: { usage: 'usage: engine.ts outreach roles [-h]\n', opts: [], text: 'List the applied or held roles at or above prospect.roles_match_min that no contacted row has worked. Remote and contract roles come first, then by match, then newest. Prints at most prospect.roles_per_run. Reads only.' },
+  roles: { usage: 'usage: engine.ts outreach roles [-h]\n', opts: [], text: 'List the LinkedIn applied or held roles at or above prospect.roles_match_min that no contacted row has worked. Remote and contract roles come first, then by match, then newest. Prints at most prospect.roles_per_run. Reads only.' },
   connections: { usage: 'usage: engine.ts outreach connections [-h]\n', opts: [], text: 'List the existing LinkedIn connections the connections lane should draft to, from my-profile/linkedin/Connections.csv, which li-msg.ts connections writes from the Connections page: accepted people first, then people at a company with an applied or held role, then recruiters. Capped by prospect.connections_per_run and prospect.connections_per_week. Exit 2 when the list is missing. Warns when it is older than prospect.connections_refresh_days. Reads only.' },
 }
 
@@ -1328,13 +1514,20 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     out(`recorded ${keyOf(r.row)}  ${status}  ${r.created ? 'new' : `updated via ${r.via}`}\n`)
     return 0
   }
+  if (cmd === 'carrying') {
+    const got = carryable(null)
+    if (!got.length) { out('nothing carries\n'); return 0 }
+    for (const c of got) out(`carries  ${c.file}  ${c.row['channel']}  ${c.row['name'] || '-'} / ${c.row['company'] || '-'}  first ${c.row['first_date']}  from ${basename(c.run)}\n`)
+    return 0
+  }
   if (cmd === 'drafted') {
+    const carries = new Set(carryable(null).map((c) => c.row))
     const lane = v('--lane')
     if (lane && !isLane(lane)) return fail(laneChoice(lane))
     const rows = load().filter((r) => stateOf(r) === 'drafted' && (!lane || laneOf(r) === lane))
     if (!rows.length) { out('no drafted rows\n'); return 0 }
     for (const r of rows) {
-      out(`${keyOf(r)}${r['pending'] ? '  (follow-up)' : ''}  name ${r['name'] || '-'}  company ${r['company'] || '-'}  vanity ${r['vanity'] || '-'}  last ${r['last_date']}` +
+      out(`${keyOf(r)}${r['pending'] ? '  (follow-up)' : ''}${carries.has(r) ? '  (carries)' : ''}  name ${r['name'] || '-'}  company ${r['company'] || '-'}  vanity ${r['vanity'] || '-'}  last ${r['last_date']}` +
           `${r['post_url'] ? `  post ${r['post_url']}` : ''}${r['role_id'] ? `  role ${r['role_id']}` : ''}  lane ${laneOf(r) || '-'}${r['session'] ? `  session ${r['session']}` : ''}\n`)
     }
     return 0
@@ -1394,17 +1587,63 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     return 0
   }
   if (cmd === 'queries') {
-    for (const [pass, url] of queries(prospectInputs())) out(`${pass.padEnd(5)} ${url}\n`)
+    for (const [, url] of queries(prospectInputs())) out(`${url}\n`)
+    return 0
+  }
+  if (cmd === 'view-tick') {
+    const kind = v('--kind') as ViewKind
+    if (!VIEW_KINDS.includes(kind)) return fail(`argument --kind: must be one of ${VIEW_KINDS.join(', ')}`)
+    const p = prospectInputs()
+    const sec = cooldownUntil()
+    const used = viewsToday()[kind]
+    const cap = viewCap(p, kind)
+    const why = sec ? `the security cooldown runs until ${isoSeconds(sec)}` : used + 1 > cap ? `${kind} view budget spent: ${used}/${cap} today` : ''
+    if (why) { process.stderr.write(`view-tick refused: ${why}\n`); return 2 }
+    if (!existsSync(VIEW_LOG)) writeFileSync(VIEW_LOG, 'time,kind,session\n')
+    const sess = runFolder()
+    appendFileSync(VIEW_LOG, `${isoSeconds()},${kind},${sess ? basename(sess) : ''}\n`)
+    out(`ok ${kind} ${used + 1}/${cap}\n`)
+    return 0
+  }
+  if (cmd === 'search-tick') {
+    const kind = v('--kind') as SearchKind
+    if (!SEARCH_KINDS.includes(kind)) return fail(`argument --kind: must be one of ${SEARCH_KINDS.join(', ')}`)
+    const p = prospectInputs()
+    const n = searchToday()
+    const why = searchRefusal(p, kind, n)
+    if (why) { process.stderr.write(`search-tick refused: ${why}\n`); return 2 }
+    const last = Math.max(0, ...searchRows().map((r) => r.at).filter((x) => x > 0))
+    const gap = p.search_gap_min_seconds + Math.random() * (p.search_gap_max_seconds - p.search_gap_min_seconds)
+    const wait = last + gap * 1000 - Date.now()
+    if (wait > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait)   // a synchronous sleep, because main is synchronous
+    if (!existsSync(SEARCH_LOG)) writeFileSync(SEARCH_LOG, 'time,kind,session\n')
+    const sess = runFolder()
+    appendFileSync(SEARCH_LOG, `${isoSeconds()},${kind},${sess ? basename(sess) : ''}\n`)
+    out(`ok ${kind} ${n[kind] + 1}/${kind === 'posts' ? p.post_searches_per_day : kind === 'people' ? p.people_searches_per_day : p.account_searches_per_day}\n`)
     return 0
   }
   if (cmd === 'budget') {
     const p = prospectInputs()
     const b = budget(p)
+    const limit = inviteLimitUntil()
+    if (limit) out(`invite limit       reached, no connection request until ${isoSeconds(limit)}; invites count as spent\n`)
     out(`invites today      ${b.today}/${p.invites_per_day}\n`)
     out(`invites this week  ${b.week}/${p.invites_per_week}\n`)
     out(`pending            ${b.pending}/${p.max_pending_invites}\n`)
-    out(`inmail this month  ${b.inmail}/${p.inmail_per_month}\n`)
-    out(`invite limit       ${inviteLimitAt() ?? 'none'}\n`)
+    out(`inmail this month  ${b.inmail}/${p.inmail_per_month} (first sent this month, replies credited back; the composer's credit line is the true balance)\n`)
+    out(`messages today     ${b.messages}/${p.messages_per_day}\n`)
+    const vn = viewsToday()
+    out(`job views today    ${vn['job']}/${viewCap(p, 'job')}\n`)
+    out(`profile views today ${vn['profile']}/${viewCap(p, 'profile')}\n`)
+    const sp = searchPauseUntil(p)
+    if (sp) out(`search pause       account searches closed until ${isoSeconds(sp)}\n`)
+    else if (halfBudget(p)) out('search pause       over, search caps at half budget for 7 days\n')
+    const sn = searchToday()
+    out(`searches today     ${sn['posts'] + sn['people'] + sn['jobs']}/${p.account_searches_per_day} account, ${searchRows().filter((r) => r.at > Date.now() - 3_600_000).length}/${p.searches_per_hour} this hour\n`)
+    out(`  posts            ${sn['posts']}/${p.post_searches_per_day}\n`)
+    const paused = Date.parse(p.people_search_paused_until ?? '') > Date.now() ? ` (paused until ${p.people_search_paused_until})` : ''
+    out(`  people           ${sn['people']}/${p.people_searches_per_day}${paused}\n`)
+    out(`  jobs             ${sn['jobs']}\n`)
     if (!b.due.length) out('withdraw due       none\n')
     for (const r of b.due) out(`withdraw due       ${r['vanity'] || '-'} ${r['post_url'] || '-'} ${r['last_date']}\n`)
     return 0
@@ -1462,6 +1701,9 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
       return 2
     }
     if (reuse) process.stderr.write(`NOTE: the retro run ${basename(reuse)} is already open, so this sitting continues it.\n`)
+    // Worded apart from the NOTE above, which server/held.ts reads as a reused folder.
+    const paused = kind === C.RETRO_SUFFIX && !reuse ? C.pausedRuns([C.RETRO_SUFFIX]).at(-1) : undefined
+    if (paused) process.stderr.write(`NOTE: a paused retro sitting waits in ${basename(paused)}. To continue it, close this new run and run engine.ts --session ${display(paused)} outreach resume.\n`)
     out(`${display(reuse ?? openRun(kind || C.OUTREACH_SUFFIX))}\n`)
     return 0
   }
@@ -1491,20 +1733,52 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     return 0
   }
 
-  const run = runFolder(cmd === 'stop' ? STOP_KINDS : cmd === 'limit' ? [C.OUTREACH_SUFFIX, C.RETRO_SUFFIX] : cmd === 'queue' ? [C.OUTREACH_SUFFIX] : RUN_KINDS)
+  const run = runFolder(cmd === 'stop' ? STOP_KINDS : cmd === 'limit' || cmd === 'invite-limit' ? [C.OUTREACH_SUFFIX, C.RETRO_SUFFIX] : cmd === 'queue' ? [C.OUTREACH_SUFFIX] : RUN_KINDS)
   if (run === null && cmd === 'queue') return fail('queue runs only in an outreach run: give the global --session flag naming it, as in engine.ts --session my-sessions/<run> outreach queue')
   if (run === null) return fail('needs the global --session flag naming an outreach, retro or profile run, or a hunt for stop, as in engine.ts --session my-sessions/<run> outreach ' + cmd)
   if (cmd === 'stop') {
     const reason = oneLine(v('--reason'))
     if (!reason) return fail('the following arguments are required: --reason')
+    const sk = v('--kind') || 'security'
+    if (sk !== 'security' && sk !== 'search') return fail('argument --kind: must be one of security, search')
+    if (sk === 'search') {
+      editNotes(run, { [SEARCH_PAUSE_KEY]: isoSeconds() }, 'Log', [`- ${logStamp()}  search pause: ${reason}`])
+      out(`search pause logged in ${display(run)}. Account searches stay closed until ${isoSeconds(searchPauseUntil(prospectInputs()) ?? new Date())}, then at half budget for ${HALF_BUDGET_DAYS} days\n`)
+      return 0
+    }
     out(`security stop logged in ${display(run)} as ${stopRun(run, reason)}. /outreach stays closed until ${isoSeconds(cooldownUntil() ?? new Date())}\n`)
     return 0
   }
   if (cmd === 'limit') {
     const reason = oneLine(v('--reason'))
     if (!reason) return fail('the following arguments are required: --reason')
-    editNotes(run, { [LIMIT_KEY]: isoSeconds() }, 'Log', [`- ${logStamp()}  invite limit: ${reason}`])
+    limitRun(run, reason)
     out(`invite limit logged in ${display(run)}\n`)
+    return 0
+  }
+  if (cmd === 'invite-limit') {
+    const reason = oneLine(v('--reason'))
+    if (!reason) return fail('the following arguments are required: --reason')
+    limitRun(run, reason)
+    out(`invitation limit logged in ${display(run)}. No connection request until ${isoSeconds(inviteLimitUntil() ?? new Date())}\n`)
+    return 0
+  }
+  if (cmd === 'pause' || cmd === 'resume') {
+    if (kindOf(run) !== C.RETRO_SUFFIX) return fail('only a /retro run pauses and resumes')
+    const phase = /^phase:\s*(\S+)\s*$/mu.exec(readFileSync(join(run, NOTES), 'utf8'))?.[1] ?? ''
+    const [from, to] = cmd === 'pause' ? ['running', 'paused'] : ['paused', 'running']
+    if (phase !== from) return fail(`${basename(run)} is at phase ${phase || '-'}, and ${cmd} needs phase ${from}`)
+    if (cmd === 'resume') {
+      const live = C.liveRuns([C.SESSION_SUFFIX, C.OUTREACH_SUFFIX, C.RETRO_SUFFIX])
+      if (live.length) {
+        process.stderr.write(`STOP: ${live.map((d) => basename(d)).join(', ')} is open, so ${basename(run)} stays paused. Resume it when that run closes.\n`)
+        return 2
+      }
+    }
+    editNotes(run, { phase: to }, 'Log', [`- ${logStamp()}  ${cmd === 'pause' ? 'paused' : 'resumed'}`])
+    out(cmd === 'pause'
+      ? `paused: ${display(run)}. A hunt, /outreach or the dashboard may run now. Resume with engine.ts --session ${display(run)} outreach resume\n`
+      : `resumed: ${display(run)}\n`)
     return 0
   }
   if (cmd === 'unsent') {
@@ -1550,6 +1824,11 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     out(`${added ? 'queued' : 'already queued'} ${e.vanity} in ${display(f)}\n`)
     return 0
   }
+  if (cmd === 'carry') {
+    if (kindOf(run) !== C.OUTREACH_SUFFIX) return fail('only an /outreach run carries drafts')
+    out(carryInto(run))
+    return 0
+  }
   if (cmd === 'list') { out(listRun(run)); return 0 }
   if (cmd === 'approve') {
     const body = v('--body-file')
@@ -1589,5 +1868,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   }
   if (cmd === 'jobs') return ingestJobs(run, out)
   out(closeRun(run) + '\n')
+  // The prospect log follows every close, as in session.ts. A failure is a warning and never changes the close.
+  try { prospectLog.main(['sync'], out) } catch (e) { process.stderr.write(`warning: prospects sync failed: ${(e as Error).message}\n`) }
   return 0
 }

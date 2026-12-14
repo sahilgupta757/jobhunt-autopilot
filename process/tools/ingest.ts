@@ -83,6 +83,26 @@ export function ledgerInit(): string[] {
   return created
 }
 
+// `ledger migrate`: each row the account wall skipped before 26 Nov 2026 moves to `account`, with its reason copied
+// into an `account:` note and no `held_on`, so its held-on date is its date_found. Caller holds the lock. Returns the ids.
+// A Naukri or Hirist "session lapsed" reason stays skipped (SITE_LAPSED).
+function accountMigrate(): string[] {
+  if (!existsSync(C.PROSPECTS)) return []
+  const [fields, rows] = loadLocked('ledger migrate')
+  const moved: string[] = []
+  for (const r of rows) {
+    if (r['status'] !== 'skipped') continue
+    const frags = (r['notes'] || '').split(' | ').map((f) => f.trim())
+    const i = frags.findLastIndex((f) => f.startsWith('skipped: ') && /(^|;\s*)ACCOUNT:/u.test(f.slice('skipped: '.length)))
+    if (i < 0 || SITE_LAPSED.test(frags[i]) || frags.slice(i + 1).some((f) => /^(?:reopened |extract: |triage)/u.test(f))) continue
+    r['status'] = 'account'
+    note(r, `account: ${frags[i].slice('skipped: '.length)}`)
+    moved.push(r['id'] as string)
+  }
+  if (moved.length) rewriteLocked(fields, rows, 'ledger migrate', false)
+  return moved
+}
+
 // `ledger migrate`: adds each column a file lacks, empty, and creates each missing file. A file holding a column the
 // engine does not know, or a row longer than its header, is refused before anything is written. A second run changes nothing.
 function ledgerMigrate(out: Out): number {
@@ -107,6 +127,13 @@ function ledgerMigrate(out: Out): number {
       out(`migrated ${path}: added ${added.join(', ')}\n`)
       changed = true
     }
+    let moved: string[]
+    try { moved = accountMigrate() } catch (exc) {
+      if (!(exc instanceof IngestError)) throw exc
+      problems(exc)
+      return 1
+    }
+    for (const id of moved) { out(`migrated ${id}: skipped -> account\n`); changed = true }
     if (!changed) out('ledger already up to date, nothing changed\n')
     return 0
   })
@@ -266,7 +293,7 @@ const today = (): string => strftime('%Y-%m-%d')
 
 // ------------------------------------------------------------------ stages
 
-const canon = (link: string): string => dedupe.identify(link)[2]
+export const canon = (link: string): string => dedupe.identify(link)[2]
 
 // urlparse(url).netloc
 function netloc(urlIn: string): string {
@@ -470,6 +497,9 @@ function applyTriage(rows: Row[], dataFiles: Loaded[], counts: Counts): string[]
 }
 
 const ATTEMPTS = /attempts=(\p{Nd}+)/gu
+// The note `release` writes for an account row. A second wall after it is a question, so the row never loops.
+const ACCOUNT_MADE = /released (\d{4}-\d{2}-\d{2}), account created/gu
+const SITE_LAPSED = /ACCOUNT: (Naukri|Hirist) session lapsed/u   // own Playwright profile: the login command fixes it, not an account
 const CHANNEL_IS = /CHANNEL IS ([\p{L}\p{N}_]+)/u
 const FAILED_OR_HELD: ReadonlySet<string> = new Set([...C.HELD_OUTCOMES, 'failed'])
 
@@ -519,7 +549,23 @@ function applyApply(rows: Row[], dataFiles: Loaded[], counts: Counts): string[] 
       r['status'] = 'applied'
       r['applied_date'] = date
       if (out === 'already_applied') note(r, 'already applied before this run')
-    } else if (C.HELD_OUTCOMES.has(out)) {                  // not clean, or an account wall: held for /retro with every reason (R6)
+    } else if (C.HELD_OUTCOMES.has(out) && /(^|;\s*)ACCOUNT:/u.test(session_.heldReasons(d))) {
+      const why = session_.heldReasons(d)
+      const made = [...(r['notes'] || '').matchAll(ACCOUNT_MADE)].pop()?.[1]
+      if (SITE_LAPSED.test(why)) {                          // the login command fixes it, not an account: held for /retro, as the branch did (c406aab)
+        r['status'] = 'held'
+        note(r, 'held: ' + why)
+        note(r, `held_on ${today()}`)
+      } else if (made) {                                    // the candidate made the account and the wall came back: it is a question
+        r['status'] = 'held'
+        note(r, `held: ${why}, again after the account was created on ${made}`)
+        note(r, `held_on ${today()}`)
+      } else {                                              // account wall: the candidate makes the account (R6, stated 2026-11-26)
+        r['status'] = 'account'
+        note(r, `account: ${why}`)
+        note(r, `held_on ${today()}`)
+      }
+    } else if (C.HELD_OUTCOMES.has(out)) {                  // not clean: held for /retro with every reason
       r['status'] = 'held'
       note(r, 'held: ' + session_.heldReasons(d))
       note(r, `held_on ${today()}`)
@@ -745,7 +791,7 @@ function loadLocked(stage: string): [string[], Row[]] {
   return [fields, rows]
 }
 
-const OPEN_STATUSES: ReadonlySet<string> = new Set(['new', 'extracted', 'ready', 'scored', 'queued', ...C.HELD_STATUSES])
+const OPEN_STATUSES: ReadonlySet<string> = new Set(['new', 'extracted', 'ready', 'scored', 'queued', ...C.WAITING_STATUSES])
 
 // Apply `change(row, today)` to each named row whose status is in `allowed`. Writes nothing when
 // any id is missing or at another status. Then moves the session's board rows to match.
@@ -776,6 +822,28 @@ function setStatus(cmd: string, idsIn: string[], allowed: ReadonlySet<string>,
   return ids.length
 }
 
+// `ingest contact`: fill the hiring or poster part of one row's `contact` when it has none. A part already saved is never changed,
+// and an empty part writes nothing. Each value is "<name> <url>". Any status is allowed, because the person is a fact about the role.
+export function contact(id: string, hiring: string, poster: string, out?: Out): number {
+  let added: string[] = []
+  locked(() => {
+    const [fields, rows] = loadLocked('contact')
+    const r = byId(rows).get(id)
+    if (!r) throw new IngestError('contact', [`${id}: no such row`])
+    const parts = pyStrip(r['contact'] || '').split(';').map((x) => pyStrip(x)).filter(Boolean)
+    const add = (label: string, v: string): void => {
+      const val = pyStrip(v).replace(/[?#]\S*$/u, '').replace(/;/gu, ',')
+      if (val && !parts.some((x) => x.startsWith(label + ':'))) { parts.push(`${label}: ${val}`); added.push(label) }
+    }
+    add('hiring', hiring); add('poster', poster)
+    if (!added.length) return
+    r['contact'] = [...parts.filter((x) => x.startsWith('hiring:')), ...parts.filter((x) => !x.startsWith('hiring:'))].join('; ')
+    rewriteLocked(fields, rows, 'contact', false)
+  })
+  if (out) out(`contact: ${id} ${added.length ? 'added ' + added.join(', ') : 'unchanged'}\n`)
+  return added.length
+}
+
 // Set each named open row to held, for /retro to settle.
 export function hold(ids: string[], reason: string, session: string | null = null, out?: Out): number {
   return setStatus('hold', ids, new Set([...OPEN_STATUSES].filter((s) => s !== 'held')), (r, day) => {
@@ -785,16 +853,17 @@ export function hold(ids: string[], reason: string, session: string | null = nul
   }, session, out)
 }
 
-// Set each named held row to ready, or to scored with PENDING_TAILOR so a tailor picks its resume variant again.
+// Set each named held or account row to ready, or to scored with PENDING_TAILOR so a tailor picks its resume variant again.
 export function release(ids: string[], retailor = false, session: string | null = null, out?: Out): number {
-  return setStatus('release', ids, C.HELD_STATUSES, (r, day) => {
+  return setStatus('release', ids, C.WAITING_STATUSES, (r, day) => {
+    const tag = r['status'] === 'account' ? `released ${day}, account created` : `released ${day}`   // applyApply reads ACCOUNT_MADE
     if (retailor) {
       r['status'] = 'scored'
       r['resume_variant'] = 'PENDING_TAILOR'
-      note(r, `released ${day}, retailor`)
+      note(r, `${tag}, retailor`)
     } else {
       r['status'] = 'ready'
-      note(r, `released ${day}`)
+      note(r, tag)
     }
   }, session, out)
 }
@@ -990,9 +1059,9 @@ export function age(dryRun = false, out?: Out, huntSession: string | null = null
 // ------------------------------------------------------------------ the command line
 
 const INGEST_USAGE = "usage: engine.ts ingest [-h] [--dry-run] [--session SESSION] [--reason REASON]\n                        [--retailor] [--company COMPANY] [--role ROLE] [--id ID] [--date DATE]\n                        [--word WORD]\n                        sweep|extract|triage|apply|all|hold|release|skip|reopen|unblock|age|sent|response [sweep|extract|triage|apply|all|hold|release|skip|reopen|unblock|age|sent|response ...]\n"
-const INGEST_HELP = "usage: engine.ts ingest [-h] [--dry-run] [--session SESSION] [--reason REASON]\n                        [--retailor] [--company COMPANY] [--role ROLE] [--id ID] [--date DATE]\n                        [--word WORD]\n                        sweep|extract|triage|apply|all|hold|release|skip|reopen|unblock|age|sent|response [sweep|extract|triage|apply|all|hold|release|skip|reopen|unblock|age|sent|response ...]\n\nFold the open session's stage files into the ledger's prospects.csv.\n\n    node process/engine.ts ingest <sweep|extract|triage|apply|all> [--dry-run] [--session DIR]\n    node process/engine.ts ingest hold <id> [<id> ...] --reason R\n    node process/engine.ts ingest release <id> [<id> ...] [--retailor]\n    node process/engine.ts ingest skip <id> [<id> ...] --reason R\n    node process/engine.ts ingest reopen <id> [<id> ...] --reason R\n    node process/engine.ts ingest unblock <id> [<id> ...]       (the older name for release)\n    node process/engine.ts ingest sent <id> [<id> ...] --reason R\n    node process/engine.ts ingest age [--dry-run]\n    node process/engine.ts ingest response --company C [--role R] [--id ID] --date D --word W\n    node process/engine.ts ledger init\n\nAgents write one JSON file each under `<session>/.stage/<stage>/`. This module is the only writer of\nprospects.csv for that work. It applies the files one at a time to the rows in memory and runs\n`validate.prospects()` after each. A file that is malformed, or that would leave the rows invalid, is\nmoved alone to `<session>/.stage/<stage>/rejected/` with a `<file>.reason` beside it and a `REJECTED`\nline printed. The rest settle: the file is replaced once and they move to `.stage/<stage>/done/`.\nIngestError (exit 1) is kept for a ledger that is already invalid or has the wrong header; then\nnothing changes and every file stays pending.\n\nIt never writes the `override` column. After a real write it calls `syncAfterIngest` in session.ts, which\nmoves the session's board rows to match. The whole write holds a lock on `LEDGER/.ingest.lock`, taken by making the folder `LEDGER/.ingest.lock.d`,\nbecause the hunt loop ingests after every agent returns.\n\n`hold` sets each named open row to `held` with the note `held: <reason>` and a colon-free `held_on <date>` fragment that `age` reads. `release` sets each named\n`held` or `blocked_info` row to `ready`, or with --retailor to `scored` with the variant PENDING_TAILOR\nso a tailor picks the fixed resume variant again. `skip` sets each named open row to `skipped` with the note\n`candidate skip: <reason>`. Each exits 1 naming any id that is missing or at the wrong status, and\nwrites nothing then. Each then moves the open session's board rows to match. These are how /retro and\nthe parent change a row; nobody edits prospects.csv by hand.\n\n`sent` sets each named `held`, `blocked_info`, `ready` or `scored` row to `applied` with today's `applied_date` and the note\n`sent by hand <date>: <reason>`. It first records the opening with `dedupe record` when it is not recorded yet. It is for\na form the candidate submitted themselves, as after a captcha, and it exits 1 and writes nothing for an id at another status. It then files the application folder in degraded mode; a filing failure is printed and does not undo the send.\n\n`reopen` sets each named `skipped` row to `extracted`, empties `match`, `semantic` and the five part scores, and appends\nthe note `reopened <date>: <reason>`. The next hunt's matcher scores it again under the current rubric. It exits 1 and\nwrites nothing for any id that is missing or not `skipped`.\n\n`age`, run for a hunt session, first sets every `new`, `extracted`, `scored` or `ready` row whose `posted_at` is more than `budgets.apply_posted_within_days` days old to `skipped`,\nwith the note `posting older than the apply cutoff, <n> days`; a row with no `posted_at`, an invite, a reserved row and a row whose notes say\n`released <date>` or `reopened <date>` are left alone, and the hunt's board is moved to match. It then sets every `new` row whose `date_found` is more than `budgets.stale_days` days old to `skipped`, with\nthe note `aged out, never reached`. It also sets every `held` or `blocked_info` row to `skipped` when its newest `held_on` date (else its\n`date_found`) is more than `budgets.held_max_age_days` days old, with the note `held too long, <n> days: <last reason>`, led by `HELD:` when the row has none, because `validate` needs it on a skipped row at the match floor. A row whose\nhold reason holds `STOPPED:` stays, because that form may have gone out. Rows with `override=yes` are left alone. It prints the three\ncounts separately, and `--dry-run` lists the ids of each and writes nothing.\n\n`response` records that an employer replied. It takes --company and --word (one of the application statuses) and --date, and\n--role or --id to pick one row. With no --role it needs exactly one applied row at that company, and otherwise it prints the\ncandidates and exits 2. It writes the word to `response`, keeps the first reply's date in `response_date`, and sets the status\nin my-applications/index.json.\nBoth take the same lock and the same validation as a stage ingest, then replace prospects.csv atomically.\n\n`ledger init` creates the ledger folders and header-only CSVs where they are missing. It never overwrites.\nNode built-ins only.\n\npositional arguments:\n  sweep|extract|triage|apply|all|hold|release|skip|reopen|unblock|age|sent|response\n\noptions:\n  -h, --help            show this help message and exit\n  --dry-run\n  --session SESSION     session folder; default is the open session\n  --reason REASON       hold, skip, reopen and sent: why, in one line\n  --retailor            release: send the row back to re-pick its resume variant\n  --company COMPANY     response: the employer\n  --role ROLE           response: the role, to pick one row at that company\n  --id ID               response: the row id, instead of company and role\n  --date DATE           response: the date of the reply, YYYY-MM-DD\n  --word WORD           response: the new status, one of the application statuses\n"
+const INGEST_HELP = "usage: engine.ts ingest [-h] [--dry-run] [--session SESSION] [--reason REASON]\n                        [--retailor] [--company COMPANY] [--role ROLE] [--id ID] [--date DATE]\n                        [--word WORD]\n                        sweep|extract|triage|apply|all|hold|release|skip|reopen|unblock|age|sent|response [sweep|extract|triage|apply|all|hold|release|skip|reopen|unblock|age|sent|response|contact ...]\n\nFold the open session's stage files into the ledger's prospects.csv.\n\n    node process/engine.ts ingest <sweep|extract|triage|apply|all> [--dry-run] [--session DIR]\n    node process/engine.ts ingest hold <id> [<id> ...] --reason R\n    node process/engine.ts ingest release <id> [<id> ...] [--retailor]\n    node process/engine.ts ingest skip <id> [<id> ...] --reason R\n    node process/engine.ts ingest reopen <id> [<id> ...] --reason R\n    node process/engine.ts ingest unblock <id> [<id> ...]       (the older name for release)\n    node process/engine.ts ingest sent <id> [<id> ...] --reason R\n    node process/engine.ts ingest age [--dry-run]\n    node process/engine.ts ingest contact <id> [--hiring \"<name> <url>\"] [--poster \"<name> <url>\"]\n    node process/engine.ts ingest response --company C [--role R] [--id ID] --date D --word W\n    node process/engine.ts ledger init\n\nAgents write one JSON file each under `<session>/.stage/<stage>/`. This module is the only writer of\nprospects.csv for that work. It applies the files one at a time to the rows in memory and runs\n`validate.prospects()` after each. A file that is malformed, or that would leave the rows invalid, is\nmoved alone to `<session>/.stage/<stage>/rejected/` with a `<file>.reason` beside it and a `REJECTED`\nline printed. The rest settle: the file is replaced once and they move to `.stage/<stage>/done/`.\nIngestError (exit 1) is kept for a ledger that is already invalid or has the wrong header; then\nnothing changes and every file stays pending.\n\nIt never writes the `override` column. After a real write it calls `syncAfterIngest` in session.ts, which\nmoves the session's board rows to match. The whole write holds a lock on `LEDGER/.ingest.lock`, taken by making the folder `LEDGER/.ingest.lock.d`,\nbecause the hunt loop ingests after every agent returns.\n\n`hold` sets each named open row to `held` with the note `held: <reason>` and a colon-free `held_on <date>` fragment that `age` reads. `release` sets each named\n`held`, `blocked_info` or `account` row to `ready`, or with --retailor to `scored` with the variant PENDING_TAILOR\nso a tailor picks the fixed resume variant again. On an `account` row the note reads `released <date>, account created`. `skip` sets each named open row to `skipped` with the note\n`candidate skip: <reason>`. Each exits 1 naming any id that is missing or at the wrong status, and\nwrites nothing then. Each then moves the open session's board rows to match. These are how /retro and\nthe parent change a row; nobody edits prospects.csv by hand.\n\n`sent` sets each named `held`, `blocked_info`, `ready` or `scored` row to `applied` with today's `applied_date` and the note\n`sent by hand <date>: <reason>`. It first records the opening with `dedupe record` when it is not recorded yet. It is for\na form the candidate submitted themselves, as after a captcha, and it exits 1 and writes nothing for an id at another status. It then files the application folder in degraded mode; a filing failure is printed and does not undo the send.\n\n`reopen` sets each named `skipped` row to `extracted`, empties `match`, `semantic` and the five part scores, and appends\nthe note `reopened <date>: <reason>`. The next hunt's matcher scores it again under the current rubric. It exits 1 and\nwrites nothing for any id that is missing or not `skipped`.\n\n`age`, run for a hunt session, first sets every `new`, `extracted`, `scored` or `ready` row whose `posted_at` is more than `budgets.apply_posted_within_days` days old to `skipped`,\nwith the note `posting older than the apply cutoff, <n> days`; a row with no `posted_at`, an invite, a reserved row and a row whose notes say\n`released <date>` or `reopened <date>` are left alone, and the hunt's board is moved to match. It then sets every `new` row whose `date_found` is more than `budgets.stale_days` days old to `skipped`, with\nthe note `aged out, never reached`. It also sets every `held` or `blocked_info` row to `skipped` when its newest `held_on` date (else its\n`date_found`) is more than `budgets.held_max_age_days` days old, with the note `held too long, <n> days: <last reason>`, led by `HELD:` when the row has none, because `validate` needs it on a skipped row at the match floor. A row whose\nhold reason holds `STOPPED:` stays, because that form may have gone out. Rows with `override=yes` are left alone. It prints the three\ncounts separately, and `--dry-run` lists the ids of each and writes nothing.\n\n`response` records that an employer replied. It takes --company and --word (one of the application statuses) and --date, and\n--role or --id to pick one row. With no --role it needs exactly one applied row at that company, and otherwise it prints the\ncandidates and exits 2. It writes the word to `response`, keeps the first reply's date in `response_date`, and sets the status\nin my-applications/index.json.\nBoth take the same lock and the same validation as a stage ingest, then replace prospects.csv atomically.\n\n`contact` fills the `hiring:` or `poster:` part of one row's `contact` value when the row has no such part, in the same format extract writes. It never changes a part already saved, and an empty value writes nothing.\n\n`ledger init` creates the ledger folders and header-only CSVs where they are missing. It never overwrites.\nNode built-ins only.\n\npositional arguments:\n  sweep|extract|triage|apply|all|hold|release|skip|reopen|unblock|age|sent|response\n\noptions:\n  -h, --help            show this help message and exit\n  --dry-run\n  --session SESSION     session folder; default is the open session\n  --reason REASON       hold, skip, reopen and sent: why, in one line\n  --retailor            release: send the row back to re-pick its resume variant\n  --company COMPANY     response: the employer\n  --role ROLE           response: the role, to pick one row at that company\n  --id ID               response: the row id, instead of company and role\n  --date DATE           response: the date of the reply, YYYY-MM-DD\n  --word WORD           response: the new status, one of the application statuses\n"
 const LEDGER_USAGE = "usage: engine.ts ledger [-h] {init,migrate}\n"
-const LEDGER_HELP = "usage: engine.ts ledger [-h] {init,migrate}\n\nCreate the ledger folders and header-only CSVs where they are missing. Never\noverwrites.\nmigrate adds each column a file lacks, empty, and creates each missing file.\nIt refuses a file holding a column the engine does not know.\n\npositional arguments:\n  {init,migrate}  init: create the ledger; migrate: add the columns and files a newer engine expects\n\noptions:\n  -h, --help  show this help message and exit\n"
+const LEDGER_HELP = "usage: engine.ts ledger [-h] {init,migrate}\n\nCreate the ledger folders and header-only CSVs where they are missing. Never\noverwrites.\nmigrate adds each column a file lacks, empty, and creates each missing file.\nIt refuses a file holding a column the engine does not know.\nIt also moves each row the account wall skipped to `account`.\n\npositional arguments:\n  {init,migrate}  init: create the ledger; migrate: add the columns and files a newer engine expects\n\noptions:\n  -h, --help  show this help message and exit\n"
 
 class Usage extends Error {}
 class Help extends Error {}
@@ -1002,7 +1071,7 @@ const NEGATIVE_NUMBER = /^-\p{Nd}+$|^-\p{Nd}*\.\p{Nd}+$/u
 const isFlag = (t: string): boolean => t.length > 1 && t.startsWith('-') && !NEGATIVE_NUMBER.test(t) && !t.includes(' ')
 
 const TARGETS = 'sweep|extract|triage|apply|all|hold|release|skip|reopen|unblock|age|sent|response'
-const LONGS = ['--help', '--dry-run', '--session', '--reason', '--retailor', '--company', '--role', '--id', '--date', '--word']
+const LONGS = ['--help', '--dry-run', '--session', '--reason', '--retailor', '--company', '--role', '--id', '--date', '--word', '--hiring', '--poster']
 
 interface Parsed {
   target: string[]; dryRun: boolean; session: string | null; reason: string | null; retailor: boolean
@@ -1124,6 +1193,14 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
       if (exc instanceof IngestError) { problems(exc); return 1 }
       throw exc
     }
+  }
+  if (cmd === 'contact') {
+    if (a.target.length !== 2) return err('contact takes one row id')
+    try { contact(a.target[1], a.fields['hiring'] ?? '', a.fields['poster'] ?? '', out) } catch (exc) {
+      if (exc instanceof IngestError) { problems(exc); return 1 }
+      throw exc
+    }
+    return 0
   }
   if (['hold', 'release', 'skip', 'reopen', 'unblock', 'age', 'sent'].includes(cmd)) {
     const ids = a.target.slice(1)

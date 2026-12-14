@@ -88,6 +88,9 @@ A JD that asks for a CV or details by email still gets Apply. The hunt never sen
 - A screening step can hold a mandatory question that sends the applicant to an outside Google Form at `forms.gle`, answered Yes (filled the form) or No (not interested). `faq.md` and `profile.md` cannot answer it, so step 7 of Apply already holds the row: quote the question verbatim, name the host, and file the `answer_gap` finding. Seen on 2026-12-07-HR-006, finding F-51. `artefact` 2026-12-08
 - The Applied Jobs list can hold older roles whose titles contain the new title, such as Senior Backend Engineer - Python Technologies for Senior Backend Engineer - Python, so a substring match gives a false "already applied". Seen on 2026-12-07-HR-008, finding F-69. `artefact` 2026-12-08
 - Once the lane is live again, the matcher drops a Hirist row whose match is below `scores.hirist_min_match`. `stated` 2026-12-09
+- On `hirist.com`, `page=1` is the first page and `page=0` repeats it. The pager links use `page=2` and `page=3`. Page 1 holds 20 job cards plus course adverts. `artefact` 2026-12-01 F-1
+- The result list is virtualised, so a `/j/` link exists only for a card that is on screen. Scroll in steps and run `read_page` with the interactive filter after each, or run `read_page` with a ref for each card. `artefact` 2026-12-01 F-1
+- Some postings open a screening form at `/job/<id>/screening` when Apply is pressed, and the application is sent only after that form is submitted. Job 1685323 opened an eight-question form and sent nothing. A press with no "submitted successfully" message may be this form, so check the page address before the Applied Jobs page. `artefact` 2026-11-26 F-496
 
 ## Open findings
 

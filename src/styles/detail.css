@@ -80,3 +80,68 @@
 /* Campaign Results: the people a campaign wrote to, one ghost button each */
 .comms { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin: 8px 0 0; padding: 0; list-style: none; }
 .comms .btn { gap: 10px; }
+
+/* Prospects: the timeline of one conversation, then where it stands */
+.pr-h { margin: 24px 0 4px; color: var(--ink); font-size: 17px; line-height: 24px; font-weight: var(--w-title); }
+.pr-tags-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 10px 0 0; }
+.pr-cap { margin: 0 0 4px; color: var(--text-3); font-size: 10.5px; line-height: 14px; font-weight: 500; letter-spacing: 0.12em; text-transform: uppercase; }
+.pr-brief { margin: 16px 0 0; }
+.pr-brief p:not(.pr-cap) { margin: 0 0 8px; color: var(--body); font-size: 14px; line-height: 1.55; overflow-wrap: anywhere; }
+.pr-people { display: flex; flex-wrap: wrap; gap: 8px 16px; margin: 12px 0 0; }
+.pr-person { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.pr-chip { position: relative; display: inline-flex; border-radius: var(--r-tag); }
+.pr-chip.has-tip { cursor: default; }
+.pr-tip { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; display: none; padding: 4px 8px; border-radius: var(--r-tag); background: var(--ink); color: var(--bg); font-size: 12px; white-space: nowrap; }
+.pr-chip.has-tip:hover .pr-tip, .pr-chip.has-tip:focus .pr-tip { display: block; }
+.pr-tl { margin: 8px 0 0; padding: 0; list-style: none; }
+.pr-step, .pr-quiet { position: relative; display: grid; grid-template-columns: 76px 14px minmax(0, 1fr); gap: 0 12px; }
+.pr-step::before, .pr-quiet::before { content: ''; position: absolute; top: 0; bottom: 0; left: 88px; width: 1px; background: var(--line); }
+.pr-step:first-child::before { top: 14px; }
+.pr-step:last-child::before { bottom: auto; height: 14px; }
+.pr-step > time { padding-top: 10px; color: var(--text-3); font-size: 12px; text-align: right; white-space: nowrap; }
+.pr-dot { position: relative; z-index: 1; box-sizing: border-box; width: 10px; height: 10px; margin: 14px 0 0 2px; border-radius: 50%; border: 1.5px solid var(--accent); background: var(--bg); }
+.pr-dot.in { background: var(--accent); }
+.pr-dot.both { background: linear-gradient(90deg, var(--accent) 50%, var(--bg) 50%); }
+.pr-dot.none { border-color: var(--text-3); }
+.pr-card { min-width: 0; padding: 4px 0 14px; }
+.pr-quiet { min-height: 28px; align-items: center; }
+.pr-quiet em { grid-column: 3; color: var(--text-3); font-size: 12px; font-style: normal; }
+.pr-ev { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; width: 100%; margin: 0; padding: 6px 8px; border: 0; background: none; color: inherit; font: inherit; font-size: 13px; line-height: 19px; text-align: left; }
+button.pr-ev { cursor: pointer; border-radius: var(--r-sm); }
+@media (hover: hover) { button.pr-ev:hover { background: var(--selected); } }
+.pr-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.pr-group { margin: 0; padding: 6px 8px 0; font-size: 13px; line-height: 19px; }
+.pr-group b, .pr-ev b { color: var(--ink); font-weight: 500; }
+.pr-lines { margin: 0; padding: 0; list-style: none; }
+.pr-lines .pr-ev { grid-template-columns: 52px minmax(0, 1fr); gap: 10px; }
+.pr-ev time { color: var(--text-3); font-size: 12px; white-space: nowrap; }
+.pr-sum { display: block; min-width: 0; color: var(--body); overflow-wrap: anywhere; }
+.pr-text, .pr-missing, .pr-link { margin: 0; padding: 0 8px 10px; font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.pr-lines .pr-text, .pr-lines .pr-missing, .pr-lines .pr-link { padding-left: 70px; }
+.pr-text { color: var(--body); white-space: pre-wrap; }
+.pr-missing { color: var(--text-3); }
+.pr-link a { color: var(--accent); }
+.pr-stale { margin: 4px 0 0; color: var(--text-3); font-size: 12px; line-height: 18px; }
+.pr-gap { margin-top: 16px; }
+.pr-qs { margin: 0; padding: 0; list-style: none; }
+.pr-qs li { padding: 6px 0; font-size: 13px; line-height: 19px; }
+.pr-qs .muted { margin: 2px 0 0; }
+
+/* Outreach: the conversation as a chat. Theirs on the left, the candidate's on the right. */
+.cv { display: flex; flex-direction: column; gap: 10px; margin: 0; padding: 16px 0 0; list-style: none; }
+.cv-day { align-self: center; margin: 6px 0 2px; color: var(--text-3); font-size: 11.5px; }
+.cv-row { display: flex; }
+.cv-row.out { justify-content: flex-end; }
+.cv-row.none { justify-content: center; }
+.cv-msg { box-sizing: border-box; max-width: min(34rem, 85%); padding: 10px 14px; border-radius: 12px; background: var(--sub); }
+.cv-row.out .cv-msg { background: var(--bg); box-shadow: 0 0 0 1px var(--line); }
+.cv-row.none .cv-msg { max-width: 100%; background: none; box-shadow: 0 0 0 1px var(--line); }
+.cv-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.cv-head b { color: var(--ink); font-size: 13px; line-height: 18px; font-weight: 500; }
+.cv-head time { margin-left: auto; color: var(--text-3); font-size: 11.5px; }
+.cv-sub { margin: 4px 0 0; color: var(--text-3); font-size: 12px; }
+.cv-msg .ob-pre { margin: 4px 0 0; color: var(--body); font-size: 13px; line-height: 1.55; overflow-wrap: anywhere; }
+.cv-more { margin: 4px 0 0; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: 12px; cursor: pointer; }
+.cv-stands { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--line); }
+.cv-stands > p { margin: 4px 0 0; font-size: 13px; line-height: 19px; }
+.cv-stands > .pr-link { padding: 0; }
