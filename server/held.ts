@@ -14,7 +14,7 @@ import { basename, join, relative, resolve } from 'node:path'
 import { readDicts } from '../process/lib/csv.ts'
 import { REPO, local } from '../process/tools/profiles.ts'
 import { HELD, NO_RERUN, maskPay, OPEN, OPEN_KINDS, RERUNNABLE, RERUN_SETTLES, RESUME, SPENT, UNREAD, classify, holdReasons, hostIn, urlFor, type Hold, type HoldKind } from '../src/data/holds.ts'
-import { cfg, isStaleRun, laneOf, profileDir as profileRoot, runnerPath } from '../process/constants.ts'
+import { cfg, INVITE_SOURCE, isStaleRun, laneOf, profileDir as profileRoot, runnerPath } from '../process/constants.ts'
 import { killGroup, resultText, runAgent, runSendAgent, stopOrphan, type AgentRun } from './claude.ts'
 import { appendFaqRow, draftAnswer } from './faq.ts'
 import { rowHistory } from './history.ts'
@@ -129,12 +129,25 @@ function laneLive(row: Row): boolean {
   } catch { return false } // a bad inputs.toml stops every run at preflight anyway
 }
 
-// `ingest age` skips a `new` row once Math.round(days since date_found) > stale_days, so at the first hunt on or after this date.
+// The first hunt on or after this date skips the row as too old. `ingest age` skips a `new` row once Math.round(days since
+// date_found) > stale_days, and, at a hunt's start, an open row once days since posted_at > apply_posted_within_days. The posting
+// cutoff leaves invites, reserved rows and rows the candidate released or reopened alone; a reservation is not visible here. `stated` 2026-12-14
+const POSTED_OPEN = new Set(['new', 'extracted', 'scored', 'ready'])
 function agesOut(row: Row): string | null {
-  if (row['status'] !== 'new' || (row['override'] ?? '').trim() === 'yes') return null
-  const found = Date.parse(`${(row['date_found'] ?? '').slice(0, 10)}T00:00:00Z`)
-  if (Number.isNaN(found)) return null
-  try { return new Date(found + (cfg().stale_days + 1) * 86_400_000).toISOString().slice(0, 10) } catch { return null }
+  if ((row['override'] ?? '').trim() === 'yes') return null
+  const after = (iso: string, days: number): number | null => {
+    const at = Date.parse(`${iso.trim().slice(0, 10)}T00:00:00Z`)
+    return Number.isNaN(at) ? null : at + (days + 1) * 86_400_000
+  }
+  const dates: number[] = []
+  try {
+    const c = cfg()
+    if (row['status'] === 'new') { const d = after(row['date_found'] ?? '', c.stale_days); if (d !== null) dates.push(d) }
+    if (POSTED_OPEN.has(row['status'] ?? '') && row['source'] !== INVITE_SOURCE && !/\b(released|reopened) \d{4}-\d{2}-\d{2}/u.test(row['notes'] ?? '')) {
+      const d = after(row['posted_at'] ?? '', c.apply_posted_within_days); if (d !== null) dates.push(d)
+    }
+  } catch { return null }
+  return dates.length ? new Date(Math.min(...dates)).toISOString().slice(0, 10) : null
 }
 
 type Trail = { session: string; lane: string; owner: string; updated: string; note: string; log: string[] }

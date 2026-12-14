@@ -12,7 +12,7 @@ export type HeldStatus = {
   live: string | null
   chromeProfile: string | null
   laneLive: boolean | null
-  agesOut: string | null // YYYY-MM-DD, for a new row without override
+  agesOut: string | null // YYYY-MM-DD: the stale_days rule for a new row, or the posting cutoff for an open row, whichever is first
   trail: Trail | null
 }
 // `at` is YYYY-MM-DD, or YYYY-MM-DD HH:MM in local time when a stage file dates the event.

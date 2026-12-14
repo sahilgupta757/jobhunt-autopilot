@@ -241,7 +241,7 @@ function NewLead({ st }: { st: HeldStatus | null }) {
     <p className="muted">{st.laneLive === false
       ? 'Its source is not live, so no hunt or Start now will work it.'
       : `The next hunt reads its JD and scores it. Start now does that at once and sends it if the form is clean. ${AFTER_MATCH}`}</p>
-    {st.agesOut && <p className="muted">If it is still new at the first hunt on or after {longDate(st.agesOut)}, that hunt drops it as too old.</p>}
+    {st.agesOut && <p className="muted">If it is not sent by the first hunt on or after {longDate(st.agesOut)}, that hunt drops it as too old.</p>}
   </>)
 }
 
