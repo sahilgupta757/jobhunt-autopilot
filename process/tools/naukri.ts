@@ -1,11 +1,11 @@
 // The naukri and naukri_search lanes without the sweep-source and applier agents. For `naukri`, code reads the inbox and presses
 // Apply or Not interested. For `naukri_search`, code searches Naukri's listings with the [search] terms and presses the job page's Apply.
-// `sweep` and `search-sweep` are read-only. `apply` presses only with --press. One text `claude -p` call (answerQuestions) fills a questions panel.
+// `sweep` and `search-sweep` are read-only. `apply` presses only with --press. `refresh` and `headline --set` write the profile's resume headline. One text `claude -p` call (answerQuestions) fills a questions panel.
 // Selectors the runner does not name are guesses. Each is marked GUESS, so a first run that fails points at it.
 import { cpus, tmpdir } from 'node:os'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { chromium, type Locator, type Page } from 'playwright-core'
 import * as C from '../constants.ts'
 import { readDicts } from '../lib/csv.ts'
@@ -974,6 +974,76 @@ async function hunt(id: string, S: string, line: string): Promise<number> {
   return 0
 }
 
+// ---- profile headline ------------------------------------------------------------------------------------------
+
+// The resume headline is the one profile field these commands write. `headline --set` saves the text /profile locked, and
+// `refresh` adds or removes one trailing full stop, so Naukri marks the profile as updated while the words stay the same.
+// Selectors read from the profile page on 13 Dec 2026: the card div#resumeHeadline, its pencil, the editor's textarea#resumeHeadline.
+const PROFILE_PAGE = 'https://www.naukri.com/mnjuser/profile'
+const HEADLINE_MAX = 250 // GUESS: the field's limit. A 249-character headline was saved on 7 Dec 2026.
+
+async function saveHeadline(next: (cur: string) => string): Promise<{ before: string; after: string }> {
+  const ctx = await launch(true)
+  try {
+    const p = ctx.pages()[0] ?? (await ctx.newPage())
+    await p.goto(PROFILE_PAGE, { waitUntil: 'domcontentloaded' })
+    await p.waitForTimeout(5000)
+    await checkWall(p)
+    const shown = () => p.locator('div#resumeHeadline [class*="prefill"]').first().innerText({ timeout: 10_000 }).then((s) => s.trim())
+    const before = await shown()
+    const after = next(before)
+    if (!after) throw new Stop('the new headline is empty')
+    if (after.length > HEADLINE_MAX) throw new Stop(`the new headline is ${after.length} characters, over ${HEADLINE_MAX}`)
+    await p.locator('div#resumeHeadline [aria-label="Edit Resume headline"]').click({ timeout: 10_000 })
+    const ta = p.locator('textarea#resumeHeadline')
+    await ta.waitFor({ state: 'visible', timeout: 10_000 })
+    if ((await ta.inputValue()).trim() !== before) throw new Stop('the editor shows a different headline from the card')
+    await ta.fill(after)
+    if ((await ta.inputValue()) !== after) throw new Stop('the editor did not take the new headline')
+    await p.locator('button[aria-label="Save"]').locator('visible=true').first().click({ timeout: 10_000 })
+    await p.waitForTimeout(4000)
+    await checkWall(p)
+    await p.reload({ waitUntil: 'domcontentloaded' })
+    await p.waitForTimeout(5000)
+    const saved = await shown()
+    if (saved !== after) throw new Stop(`the saved headline does not match, it ends "${saved.slice(-30)}"`)
+    return { before, after }
+  } finally {
+    await ctx.close().catch(() => {})
+  }
+}
+
+// `Naukri last changed:` under ## Sync surfaces in profile.md, which /profile reads to decide on a refresh.
+function markNaukriChanged(): boolean {
+  const f = resolve(C.REPO, C.profileDir(), 'profile.md')
+  const s = readFileSync(f, 'utf8')
+  if (!/^Naukri last changed: .*$/m.test(s)) return false
+  writeFileSync(f, s.replace(/^Naukri last changed: .*$/m, 'Naukri last changed: ' + ist().slice(0, 10)))
+  return true
+}
+
+// stdout holds one NK-PROFILE line. Exit 0 saved, 3 failed, 4 security check, 5 signed out.
+async function headlineWrite(mode: 'set' | 'refresh', S: string, line: string, text = ''): Promise<number> {
+  const log = (t: string) => engine('--session', S, 'outreach', 'log', t)
+  if (!line?.trim()) { console.log('NK-PROFILE failed no go-ahead line'); return 3 }
+  if (mode === 'set' && !text.trim()) { console.log('NK-PROFILE failed no headline text'); return 3 }
+  if (log(`naukri headline ${mode} under go-ahead: ${line}`).code !== 0) { console.log('NK-PROFILE failed go-ahead log failed'); return 3 }
+  try {
+    const r = await saveHeadline(mode === 'set' ? () => text.trim() : (cur) => (cur.endsWith('.') ? cur.slice(0, -1) : cur + '.'))
+    const marked = markNaukriChanged()
+    const what = mode === 'set' ? `headline set, ${r.after.length} characters` : r.after.endsWith('.') ? 'trailing full stop added' : 'trailing full stop removed'
+    log(`naukri ${what}${marked ? '; Naukri last changed set to today' : '; no Naukri last changed line in profile.md'}`)
+    console.log(`NK-PROFILE ok ${what}`)
+    return 0
+  } catch (e) {
+    const m = (e as Error).message.split('\n')[0]
+    const tag = wallSeen === 'security' ? 'security' : wallSeen === 'signedout' ? 'signed-out' : 'failed'
+    log(`naukri headline ${mode} ${tag}: ${m}`.slice(0, 300))
+    console.log(`NK-PROFILE ${tag} ${m}`.slice(0, 200))
+    return wallSeen === 'security' ? 4 : wallSeen === 'signedout' ? 5 : 3
+  }
+}
+
 async function main(argv: string[]): Promise<number> {
   const [cmd, arg] = argv
   const val = (n: string) => argv[argv.indexOf(n) + 1]
@@ -992,6 +1062,10 @@ async function main(argv: string[]): Promise<number> {
     if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
     return hunt(arg, val('--session'), val('--go-ahead'))
   }
+  if ((cmd === 'refresh' || (cmd === 'headline' && argv.includes('--set'))) && argv.includes('--session') && argv.includes('--go-ahead')) {
+    if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
+    return headlineWrite(cmd === 'refresh' ? 'refresh' : 'set', val('--session'), val('--go-ahead'), cmd === 'headline' ? val('--set') : '')
+  }
   if (cmd === 'sweep' && argv.includes('--out')) return sweep(val('--out'))
   if (cmd === 'apply' && arg && argv.includes('--out')) {
     const r = await apply(arg, { out: val('--out'), press: argv.includes('--press'), triage: argv.includes('--triage-reason') ? val('--triage-reason') : '' })
@@ -1000,7 +1074,7 @@ async function main(argv: string[]): Promise<number> {
     if (/SECURITY STOP/.test(why)) { console.error('SECURITY STOP. Tell the candidate; never retry.'); return 4 }
     return /SIGNED OUT/.test(why) ? 5 : 0
   }
-  console.error('usage: naukri.ts login | hunt-sweep --session <S> | search-sweep --session <S> | hunt <row-id> --session <S> --go-ahead "<line>" | sweep --out <dir> | search-sweep --out <dir> | apply <row-id> --out <dir> [--press] [--triage-reason "<matcher reason>"]')
+  console.error('usage: naukri.ts login | refresh --session <R> --go-ahead "<line>" | headline --set "<text>" --session <R> --go-ahead "<line>" | hunt-sweep --session <S> | search-sweep --session <S> | hunt <row-id> --session <S> --go-ahead "<line>" | sweep --out <dir> | search-sweep --out <dir> | apply <row-id> --out <dir> [--press] [--triage-reason "<matcher reason>"]')
   return 2
 }
 

@@ -114,7 +114,9 @@ Its rules are in `.claude/skills/setup/SKILL.md`. `stated` 2026-11-26
 `/profile` works on the profile with the candidate in chat. On an empty profile it runs in build mode. It asks first for a resume source, which is a LinkedIn link, an Overleaf project or a resume file. It extracts the facts and interviews the candidate only for the gaps. It writes `profile.md`, `work-portfolio.md`, `faq.md`, `inputs.toml` and `reply-rules.md`. It then builds interview prep with answers, links it to the Learn courses and says to run `/hunt --dry-run`. `stated` 2026-11-26 On a built profile it narrows and updates the resume variants. Each locked
 change flows to the `.tex`, a two-page Overleaf PDF and, for the default, the LinkedIn and Naukri
 profiles. Each run also offers a small Naukri refresh, because a small change bumps the profile for
-recent activity and that brings recruiter calls. The candidate runs it every three or four days. Its
+recent activity and that brings recruiter calls. The candidate runs it every three or four days. A scheduled task in the
+Claude app, `daily-naukri-refresh`, also runs `naukri.ts refresh` every morning. It adds or removes the trailing full stop on
+the Naukri resume headline and sets `Naukri last changed:`, so the run's offer seldom comes up. `stated` 2026-12-13 Its
 rules are in `.claude/skills/profile/SKILL.md`. `stated` 2026-11-02
 
 `/hunt` runs the whole hunt with no one present and never stops to ask. It submits every clean form and
@@ -163,7 +165,8 @@ These override convenience, and every agent follows them.
 6. Anything an outside reader sees follows the professional register in instructions.md R5.
 7. Use only the pinned Chrome from `process/local.json`. Never use the built-in browser. There are three
    exceptions. `process/tools/ea-apply.ts` drives its own Chrome profile at `.playwright/linkedin` for the
-   `linkedin-ea` lane, and `process/tools/naukri.ts` drives its own at `.playwright/naukri` for the `naukri` and `naukri_search` lanes.
+   `linkedin-ea` lane, and `process/tools/naukri.ts` drives its own at `.playwright/naukri` for the `naukri` and `naukri_search` lanes,
+   and to write the profile's resume headline with `refresh` and `headline --set`. `stated` 2026-12-13
    `process/tools/hirist.ts` drives its own at `.playwright/hirist` for the `hirist` lane. `process/tools/li-msg.ts`
    shares `.playwright/linkedin` to send LinkedIn replies, connection requests and first messages to connections, and to read the LinkedIn inbox and the Connections page.
    `stated` 2026-11-25, Hirist and li-msg 2026-11-26, first messages and the Connections page `ours` 2026-12-11

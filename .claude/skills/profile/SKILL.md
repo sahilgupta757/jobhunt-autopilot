@@ -33,7 +33,10 @@ usual model is Opus 5.5. `stated` 2026-11-02
    that many days, or the line is missing, offer a small Naukri change. A small change bumps the
    profile for recent activity, and that brings recruiter calls. Prepare the exact change as a before-and-after diff, such as one
    reworded summary sentence that changes no fact, and put it on this run's outward list. It goes only
-   on the candidate's yes, as "Outward writes" says. `stated` 2026-11-02
+   on the candidate's yes, as "Outward writes" says. `stated` 2026-11-02 The scheduled task `daily-naukri-refresh` runs
+   `node process/tools/naukri.ts refresh` each morning and keeps the date current, so this offer comes up only when that task
+   has missed days. A locked headline change goes out with `node process/tools/naukri.ts headline --set "<text>" --session R
+   --go-ahead "<the candidate's yes, verbatim, with the time>"`. `stated` 2026-12-13
 9. If the opening phrase names the work, start it. If it doesn't, ask what to work on in one line.
    Offer the options the table gives: a named variant, a new variant, a re-default or the FAQs.
 

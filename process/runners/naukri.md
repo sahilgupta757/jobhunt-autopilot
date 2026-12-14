@@ -106,7 +106,7 @@ A refresh is one small edit that changes no fact, such as rewording one sentence
 - The month list ignores the mouse wheel and arrow keys. Its options are real `<button>` elements, so click the wanted one directly once the list is open.
 - "Mark as current company" ignores a click on the checkbox. Click its wrapping `<label>`. It then swaps the end-date fields for location, joining date, salary, skills, job profile and notice period.
 - Run one Naukri applier at a time. Two at once have sent a keypress to the wrong role. `stated` 2026-11-25
-- The profile has no editable resume headline. The card line comes from the current employment, and the pencil next to the hashtags edits profile highlights. `artefact` 2026-10-22
+- The profile page has a Resume headline card, `div#resumeHeadline`. Its pencil, `[aria-label="Edit Resume headline"]`, opens `textarea#resumeHeadline`, and a visible `button[aria-label="Save"]` saves it. Playwright's `fill` takes the full text, and the card shows the saved text after a reload. A 249-character headline saved. `naukri.ts refresh` and `headline --set` drive it. `artefact` 2026-12-13 The October note that the profile had no editable headline no longer holds. `artefact` 2026-10-22
 - Only the current employment's edit form has a "skills used" field. `artefact` 2026-10-22
 - The company field's autocomplete may offer only an older company name. Typing free text saves, but it drops the company logo. `artefact` 2026-10-22
 - The page JavaScript tool is blocked and returns "[BLOCKED: Cookie/query string data]". Use read_page instead, and click "read more" and "+N more" to expand text. `artefact` 2026-10-22
