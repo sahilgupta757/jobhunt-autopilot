@@ -216,6 +216,11 @@ function check(j: Record<string, unknown>, row: Prow, jd: string, vs: Variant[],
       }
       if (decision === 'scored' && amb) { decision = 'skipped'; reason = `HELD: pay band ambiguous, ${str(j['pay_band_text']) || 'period or currency unclear'}`; notes.push('row 5') }
     }
+    // row 7 of the decision table, which an override does not skip: an Easy Apply role under scores.ea_match_floor is held for /outreach
+    const eaFloor = C.cfg().ea_match_floor
+    if (decision === 'scored' && (row['channel'] ?? '').trim() === 'easy_apply' && match < eaFloor) {
+      decision = 'skipped'; reason = C.EA_FLOOR_REASON; notes.push(`row 7, match ${match} under ${eaFloor}`)
+    }
     if (decision === 'scored') {
       const p = pick(vs, str(j['resume_variant']))
       variant = p.id; file = p.file; reason = [reason, p.note].filter(Boolean).join('; ')
