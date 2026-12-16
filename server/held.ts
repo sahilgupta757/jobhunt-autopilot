@@ -33,8 +33,15 @@ const ID = /^[A-Za-z0-9][A-Za-z0-9-]{0,63}$/u
 const NO_RUNS = process.env.HUNT_NO_RUNS === '1'
 const CHROME_DENIED = /Claude in Chrome requires permission|requires your permission/iu
 const CHROME_MSG = 'Chrome asked for approval. Approve Claude in Chrome in your browser, then click the button again.'
-const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
-const LOCAL_STATE = join(homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'Local State')
+// Chrome's program and its Local State file, on macOS or on Windows. `stated` 2026-12-16
+const WIN = process.platform === 'win32'
+const CHROME = WIN
+  ? [process.env['PROGRAMFILES'], process.env['PROGRAMFILES(X86)'], process.env['LOCALAPPDATA']]
+    .flatMap((d) => d ? [join(d, 'Google', 'Chrome', 'Application', 'chrome.exe')] : []).find((p) => existsSync(p)) ?? 'chrome.exe'
+  : '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+const LOCAL_STATE = WIN
+  ? join(process.env['LOCALAPPDATA'] ?? join(homedir(), 'AppData', 'Local'), 'Google', 'Chrome', 'User Data', 'Local State')
+  : join(homedir(), 'Library', 'Application Support', 'Google', 'Chrome', 'Local State')
 const OPEN_WAIT_MS = 1_000
 const SEND_PATH = /^my-sessions\/[A-Za-z0-9][A-Za-z0-9-]*-retro$/mu
 // A ref goes into the send prompt and an argv item, so only these characters pass. A gmail: or email: ref fits.
@@ -497,7 +504,7 @@ Steps:
 }
 
 // The pinned profile is the one signed in as chrome_profile_account in process/local.json. Chrome's Local State
-// file maps each profile folder to its account. shortcut: macOS Chrome only, upgrade if the hunt moves off macOS.
+// file maps each profile folder to its account.
 function profileDir(): string {
   const account = (local('chrome_profile_account') ?? '').toLowerCase()
   let state: { profile?: { info_cache?: Record<string, { user_name?: string }> } } = {}

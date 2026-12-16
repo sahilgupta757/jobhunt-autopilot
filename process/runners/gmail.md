@@ -21,8 +21,8 @@ No route uses a Gmail connector, because a session may start without its tools. 
 
 ## The engine's sign-in
 
-The engine keeps one Google sign-in in the macOS Keychain, and `node process/engine.ts mail status`
-prints its address. When a `mail` command exits 2 and names the sign-in, tell the candidate in one line
+The engine keeps one Google sign-in in the macOS Keychain, or on Windows in a file under AppData that only that
+Windows user can decrypt, and `node process/engine.ts mail status` prints its address. `stated` 2026-12-16 When a `mail` command exits 2 and names the sign-in, tell the candidate in one line
 to run `node process/engine.ts mail login <client.json>` in a terminal, with the OAuth client file they
 downloaded from Google. Carry on with every step that needs no mail. Never run `mail login` yourself
 and never open the client file. `ours` 2026-11-22

@@ -7,13 +7,14 @@
 //     node process/engine.ts mail attachment <messageId> --out <dir>
 //     node process/engine.ts --session R mail send --item <n> [--dry-run]
 //
-// The sign-in lives in the macOS Keychain, never in the repo. `send` takes its recipient, subject,
+// The sign-in lives in the macOS Keychain, or on Windows in an encrypted file under AppData, never in the repo. `send` takes its recipient, subject,
 // text and attachment only from an item `outreach approve` wrote, so nothing unapproved can go out.
 import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
-import { basename, isAbsolute, join } from 'node:path'
+import { homedir } from 'node:os'
+import { basename, dirname, isAbsolute, join } from 'node:path'
 import type { Out } from './io.ts'
 import * as profiles from './profiles.ts'
 import * as C from '../constants.ts'
@@ -27,7 +28,8 @@ const USAGE = `usage: engine.ts mail login <client.json>
        engine.ts --session R mail send --item <n> [--dry-run]
 
 login takes the OAuth client file Google lets you download (a Desktop app client), opens the consent
-page and stores the sign-in in the macOS Keychain. The candidate runs it, once.
+page and stores the sign-in in the macOS Keychain, or on Windows in a file under AppData that only this Windows
+user can decrypt. The candidate runs it, once.
 status prints the signed-in address, or exits 2 with what is missing.
 search takes a Gmail search query and prints one line per thread: id | date | from | subject | messages.
 A query that holds in:spam, in:trash or in:anywhere also searches Spam and Trash.
@@ -59,10 +61,51 @@ interface Thread { id: string; messages?: Message[] }
 
 const b64url = (b: Buffer): string => b.toString('base64url')
 
+// Windows has no Keychain, so the sign-in goes in a file encrypted with Windows' own per-user key (DPAPI), which only
+// this user on this machine can decrypt. PowerShell does the encryption, and the value passes through an environment
+// variable, never the argument list. `stated` 2026-12-16
+const WIN_FILE = join(process.env['APPDATA'] ?? join(homedir(), 'AppData', 'Roaming'), 'jobhunt', `${SERVICE}.dpapi`)
+const PS = ['-NoProfile', '-NonInteractive', '-Command']
+const WIN_WRITE = 'ConvertTo-SecureString $env:JOBHUNT_SECRET -AsPlainText -Force | ConvertFrom-SecureString'
+const WIN_READ = '$e = (Get-Content -Raw -LiteralPath $env:JOBHUNT_SECRET_FILE).Trim(); '
+  + '$b = [Runtime.InteropServices.Marshal]::SecureStringToBSTR((ConvertTo-SecureString $e)); '
+  + '[Console]::Out.Write([Runtime.InteropServices.Marshal]::PtrToStringBSTR($b))'
+
+function storeRead(): string {
+  if (process.platform === 'win32') {
+    return execFileSync('powershell.exe', [...PS, WIN_READ],
+      { encoding: 'utf8', env: { ...process.env, JOBHUNT_SECRET_FILE: WIN_FILE }, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true })
+  }
+  return execFileSync('security', ['find-generic-password', '-s', SERVICE, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+}
+
+// Returns where the sign-in went, for the closing line. Throws with no detail, because Node's error would repeat the secret.
+function storeWrite(value: string): string {
+  if (process.platform === 'win32') {
+    const enc = execFileSync('powershell.exe', [...PS, WIN_WRITE],
+      { encoding: 'utf8', env: { ...process.env, JOBHUNT_SECRET: value }, stdio: ['ignore', 'pipe', 'ignore'], windowsHide: true }).trim()
+    if (!enc) throw new Error('empty')
+    mkdirSync(dirname(WIN_FILE), { recursive: true })
+    writeFileSync(WIN_FILE, `${enc}\n`)
+    return `in ${WIN_FILE}, encrypted for this Windows user`
+  }
+  // shortcut: the value passes through this process's argument list for a moment; fine on a one-user Mac.
+  execFileSync('security', ['add-generic-password', '-U', '-a', 'oauth', '-s', SERVICE, '-w', value], { stdio: 'ignore' })
+  return `in the Keychain as "${SERVICE}"`
+}
+
+function openPage(url: string): void {
+  try {
+    if (process.platform === 'darwin') execFileSync('open', [url], { stdio: 'ignore' })
+    // rundll32 hands the link to the default browser without a shell, so the & in it stays as it is.
+    else if (process.platform === 'win32') execFileSync('rundll32', ['url.dll,FileProtocolHandler', url], { stdio: 'ignore' })
+  } catch { /* the printed link is enough */ }
+}
+
 function saved(): Saved {
   let raw: string
   try {
-    raw = execFileSync('security', ['find-generic-password', '-s', SERVICE, '-w'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+    raw = storeRead()
   } catch { throw new MailError(`no Gmail sign-in is stored: ${LOGIN_HINT}`) }
   try { return JSON.parse(raw) as Saved } catch { throw new MailError(`the stored Gmail sign-in is unreadable: ${LOGIN_HINT}`) }
 }
@@ -412,7 +455,7 @@ async function login(clientFile: string, out: Out): Promise<void> {
       })
       const authUrl = `https://accounts.google.com/o/oauth2/v2/auth?${q.toString()}`
       out(`Open this page and allow access, if it does not open by itself:\n${authUrl}\n`)
-      try { execFileSync('open', [authUrl], { stdio: 'ignore' }) } catch { /* the printed link is enough */ }
+      openPage(authUrl)
     })
     setTimeout(() => { server.close(); reject(new MailError('no answer from Google in 5 minutes')) }, 300_000).unref()
   })
@@ -426,12 +469,12 @@ async function login(clientFile: string, out: Out): Promise<void> {
     throw new MailError(`signed in as ${profile.emailAddress}, but process/local.json names another mailbox. Nothing was stored`)
   }
   const value: Saved = { client_id: client.client_id, client_secret: client.client_secret, refresh_token: String(tokens['refresh_token']) }
-  // shortcut: the value passes through this process's argument list for a moment; fine on a one-user Mac.
   // The catch drops Node's own error, whose text would repeat the command line and so the secret.
-  try { execFileSync('security', ['add-generic-password', '-U', '-a', 'oauth', '-s', SERVICE, '-w', JSON.stringify(value)], { stdio: 'ignore' }) } catch {
-    throw new MailError('could not write the sign-in to the Keychain. Nothing was stored')
+  let where: string
+  try { where = storeWrite(JSON.stringify(value)) } catch {
+    throw new MailError('could not store the sign-in. Nothing was stored')
   }
-  out(`signed in as ${profile.emailAddress}. The sign-in is in the Keychain as "${SERVICE}". You can delete ${basename(clientFile)}.\n`)
+  out(`signed in as ${profile.emailAddress}. The sign-in is ${where}. You can delete ${basename(clientFile)}.\n`)
 }
 
 export async function main(argv: string[], out: Out = (s) => { process.stdout.write(s) }): Promise<number> {

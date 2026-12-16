@@ -58,7 +58,8 @@ fire)
   T=$(cat "$D/tdir" 2>/dev/null); REF=$(mktemp)
   while :; do
     [ "$(cat "$D/token" 2>/dev/null)" = "$TOKEN" ] || { rm -f "$REF"; exit 0; }
-    touch -t "$(date -v-"${IDLE}"S +%Y%m%d%H%M.%S)" "$REF"
+    # REF's time is set IDLE seconds back with node, because BSD and GNU date (macOS, Git Bash on Windows) differ.
+    node -e 'const t=Date.now()/1000-Number(process.argv[2]);require("fs").utimesSync(process.argv[1],t,t)' "$REF" "$IDLE"
     [ "$(subs "$D")" -gt 0 ] && { rm -f "$REF"; exit 0; }
     [ -z "$T" ] || [ -z "$(find "$T" -name '*.jsonl' -newer "$REF" -print -quit 2>/dev/null)" ] && break
     sleep "$IDLE"

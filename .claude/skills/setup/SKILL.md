@@ -44,8 +44,11 @@ The areas are: 1 Prerequisites, 2 Claude from the terminal, 3 Folders, 4 Pin Chr
 
 1. Run `node --version`. It must print v25 or later. If it does not, tell the candidate to install the
    current Node from nodejs.org, open a new terminal and start `/setup` again.
-2. Run `ls "/Applications/Google Chrome.app"`. If it is missing, tell the candidate to install Google
-   Chrome from google.com/chrome and start this area again.
+2. Check that Google Chrome is installed. On macOS run `ls "/Applications/Google Chrome.app"`. On Windows,
+   where the Bash tool runs in Git Bash, run `ls "/c/Program Files/Google/Chrome/Application/chrome.exe"`,
+   and if that is missing try `"/c/Program Files (x86)/Google/Chrome/Application/chrome.exe"` and
+   `"$LOCALAPPDATA/Google/Chrome/Application/chrome.exe"`. If none is there, tell the candidate to install
+   Google Chrome from google.com/chrome and start this area again. `stated` 2026-12-16
 3. Run `ls node_modules/playwright-core`. If it is missing, run `npm install`, then check again.
 4. Say that the scripts drive the Chrome that is installed. They use `channel: 'chrome'`, so no
    `npx playwright install` is needed.
@@ -57,10 +60,11 @@ Several parts of this repo run `claude -p` themselves: the dashboard's Rerun, Re
 buttons, the Prep judge, and the `li-score.ts` script. They need a Claude Code sign-in that works
 outside this chat.
 
-1. Run `claude -p "reply with ok"` with the Bash tool's own timeout of 60000 ms. macOS has no `timeout` command.
+1. Run `claude -p "reply with ok"` with the Bash tool's own timeout of 60000 ms, not a `timeout` command, which macOS lacks.
 2. If it prints a reply, say so in one line and go on.
 3. If it fails or asks to sign in, hand-hold the candidate. They open their own terminal and run `claude`
-   once. They complete the browser sign-in there. Never type a credential for them.
+   once. On Windows that terminal is PowerShell, and if `claude` is not found there they install it first
+   with `irm https://claude.ai/install.ps1 | iex` and open a new PowerShell window. `stated` 2026-12-16 They complete the browser sign-in there. Never type a credential for them.
 4. Run the check again once they say it is done. Repeat until it prints a reply, or until they choose
    to skip. If they skip, say which buttons and scripts will fail.
 

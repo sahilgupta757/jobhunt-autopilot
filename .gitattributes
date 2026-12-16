@@ -1,0 +1,3 @@
+# Keep every text file with Unix line endings, also on a Windows checkout: the hooks are bash scripts, and
+# the engine reads its markdown, CSV and TOML files line by line. `stated` 2026-12-16
+* text=auto eol=lf

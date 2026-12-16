@@ -88,13 +88,19 @@ export function extractJson(text: string): unknown {
 // caller reads the exit, the output and whether the time limit stopped it.
 export type AgentRun = { code: number | null; stdout: string; stderr: string; timedOut: boolean }
 
+// Windows has no process groups, so taskkill stops the process and its whole tree, and the signal is not used. `stated` 2026-12-16
 export function killGroup(pid: number, sig: NodeJS.Signals): void {
+  if (process.platform === 'win32') { execFile('taskkill', ['/pid', String(pid), '/T', '/F'], { windowsHide: true }, () => { /* already gone */ }); return }
   try { process.kill(-pid, sig) } catch { /* already gone */ }
 }
 
 // True while pid leads a claude process group. A pid kept across a reboot may belong to anything, so it is checked first.
 function ownsGroup(pid: number): Promise<boolean> {
   return new Promise((resolve) => {
+    if (process.platform === 'win32') {
+      execFile('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true }, (err, out) => resolve(!err && /^"claude[^"]*",/imu.test(out)))
+      return
+    }
     execFile('ps', ['-o', 'pgid=,command=', '-p', String(pid)], (err, out) => resolve(!err && new RegExp(`^\\s*${pid}\\s+.*claude`, 'u').test(out)))
   })
 }
@@ -128,7 +134,7 @@ function spawnClaude(args: string[], prompt: string, cwd: string, timeoutMs: num
   delete env.CLAUDE_CONFIG_DIR
   return new Promise((resolve) => {
     // Its own process group, so the time limit stops the subagents and MCP servers it starts as well.
-    const child = spawn('claude', args, { cwd, env, detached: true, stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn('claude', args, { cwd, env, detached: true, windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
     let timedOut = false

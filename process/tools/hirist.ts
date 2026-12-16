@@ -31,7 +31,7 @@ function launch(headless: boolean) {
     headless,
     viewport: headless ? { width: 1400, height: 1000 } : null,
     // shortcut: pins Chrome 158's string to hide "HeadlessChrome", update it when Chrome updates.
-    userAgent: headless ? 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36' : undefined,
+    userAgent: headless ? `Mozilla/5.0 (${process.platform === 'win32' ? 'Windows NT 10.0; Win64; x64' : 'Macintosh; Intel Mac OS X 10_15_7'}) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36` : undefined,
     args: ['--disable-blink-features=AutomationControlled'],
   })
 }
