@@ -1360,7 +1360,7 @@ node process/engine.ts --session my-sessions/<submit-run> session seed <id> ... 
 Run the tick loop from step 3 until it prints `drained: true`, then close the session as step 4 says.
 The applier follows R6, and its brief carries the reply verbatim. A reason the reply accepts is settled,
 and any other failed rule holds the row again. A submit waits while a hunt is open, because both would
-work the one Chrome. Say so in one line and send when the hunt has closed. `session open` closes a
+work the one Chrome. Say so in one line and send when the hunt has closed. The parent keeps the agent id of every applier it dispatches. A row held with its tab left open for the candidate is finished by that same applier, resumed with a message once the candidate says done, because the tab hook keeps every other agent out of that tab. This holds in a later submit run too: the message names the new session, and the applier writes its stage file there. A new applier is never dispatched for a row whose tab is held open. A submit run's parent that is itself a subagent names, in its report, the applier id of each row it held with a tab open. `stated` 2026-12-16 `session open` closes a
 submit run left open. An answer that unblocks a row is sent at once. `ours` 2026-10-21
 
 A row on a LinkedIn lane also waits while `outreach cooldown` exits 2, because the tick claims no such
@@ -1818,7 +1818,7 @@ The parent never shows the candidate the list of pair rows. It gives only the co
 3. The applier runs `dedupe check`, opens the apply page and fills every field from `faq.md`. Where the site parses the resume, it corrects each work-history entry against `## Career and education` in `profile.md` (above `## Private pay` only) and against `work-portfolio.md`. It deletes any skill the profile does not name and confirms the phone code. It never enters a password, never creates credentials and never solves a captcha. It never retries a refused click.
 4. At the human step the applier stops and leaves the tab open. It reports the tab and where the step sits on the page, then ends its turn.
 5. Each row is a nudge loop. The applier does every part it can. The parent then nudges the candidate with one short line that says what their step is: tick the box, type the captcha, enter the code, or create or sign in to the account with their own password. For a captcha they also clicks Submit themselves at once, because a captcha token expires in about two minutes.
-6. When the candidate says done, the parent messages the same applier, which carries on. Steps 4 to 6 repeat until the row is submitted, and the parent then opens the next row without asking. Once the page is submitted, or the applier submits it, the applier records the row in the session of the hunt run that held it:
+6. When the candidate says done, the parent messages the same applier, never a new one, which carries on in its own tab. `stated` 2026-12-16 Steps 4 to 6 repeat until the row is submitted, and the parent then opens the next row without asking. Once the page is submitted, or the applier submits it, the applier records the row in the session of the hunt run that held it:
    - `ingest release`, if the row is held.
    - `dedupe reserve` and `dedupe record`.
    - the apply stage file, with outcome `applied` and `applied_date`.
