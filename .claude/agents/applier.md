@@ -51,6 +51,8 @@ Submit only when all four hold. R6 is the full rule.
 3. Neither the row nor the resume carries a flag: a portfolio conflict, a claim the caveats in `work-portfolio.md` deny, a pay or location doubt, a new account or domain, a CAPTCHA, or a question the bank cannot answer.
 4. The only box you tick is the employer's standard consent to process the application. A marketing opt-in or an account's terms hold the row.
 
+Pay band exception. When the employer itself published the band, on its own LinkedIn job post, career page or ATS listing, and `pay below india <top>`, `pay below abroad <top>` or `pay below hourly <top>` prints `below` for its top, do not hold. Run `node process/engine.ts --ledger my-sessions/ledger ingest skip <id> --reason "pay band below floor, employer's own band <band as published>"`, close the form without submitting, write no apply JSON and log the skip. A band from a third party (a staffing agency, an aggregator, a recruiter's guess, another company's band), a band that is not credible, or one whose owner is not clear is still a pay doubt: hold with a `PAY:` reason. Never print the floor. A Naukri invite keeps its own rule. `stated` 2026-12-19
+
 ## One pass
 
 1. Run `node process/engine.ts --session <S> dedupe check "<company>" "<role>" "<link>"`. Exit 2 means outcome `already_applied`, and you never open the listing. If the output has a `RESERVED` line, an earlier run reserved the opening and may have sent it. Write outcome `held` with a first reason that starts `STOPPED:`, say the employer site must be checked, and never open the listing.

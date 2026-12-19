@@ -265,6 +265,7 @@ const keyOf = (r: CsvRow): string =>
 export interface OutreachInputs {
   quote_contract_usd_hour: number | null   // null: the candidate has not given it
   quote_fulltime_annual: string | null     // null: the candidate has not given it
+  quote_current_annual: string | null      // null: the candidate has not given it
   max_replies_per_run: number
   recheck_sent_days: number
 }
@@ -277,7 +278,7 @@ function inputsFail(msg: string): never {
   throw new Exit(2)
 }
 
-// The [outreach] keys. Both quotes are optional, and an absent one is an open question for the
+// The [outreach] keys. Every quote is optional, and an absent one is an open question for the
 // candidate. max_replies_per_run and recheck_sent_days are required.
 export function outreachInputs(): OutreachInputs {
   const t: unknown = C.load()['outreach']
@@ -286,6 +287,8 @@ export function outreachInputs(): OutreachInputs {
   if (hour !== undefined && !(typeof hour === 'number' && hour > 0)) inputsFail('key outreach.quote_contract_usd_hour must be a number above 0')
   const annual = t['quote_fulltime_annual']
   if (annual !== undefined && !(typeof annual === 'string' && pyStrip(annual))) inputsFail('key outreach.quote_fulltime_annual must be a non-empty string, such as "USD 60000"')
+  const current = t['quote_current_annual']
+  if (current !== undefined && !(typeof current === 'string' && pyStrip(current))) inputsFail('key outreach.quote_current_annual must be a non-empty string, such as "INR 20 lakh"')
   const cap = t['max_replies_per_run']
   if (cap === undefined) inputsFail('missing key outreach.max_replies_per_run')
   if (!(typeof cap === 'number' && Number.isInteger(cap) && cap >= 1)) inputsFail('key outreach.max_replies_per_run must be an integer of 1 or more')
@@ -295,6 +298,7 @@ export function outreachInputs(): OutreachInputs {
   return {
     quote_contract_usd_hour: typeof hour === 'number' ? hour : null,
     quote_fulltime_annual: typeof annual === 'string' ? pyStrip(annual) : null,
+    quote_current_annual: typeof current === 'string' ? pyStrip(current) : null,
     max_replies_per_run: cap as number,
     recheck_sent_days: days as number,
   }
@@ -724,7 +728,7 @@ function payTokens(): Set<string> {
   }
   const quotes = C.load()['outreach']
   if (isTable(quotes)) {
-    for (const q of [quotes['quote_contract_usd_hour'], quotes['quote_fulltime_annual']]) {
+    for (const q of [quotes['quote_contract_usd_hour'], quotes['quote_fulltime_annual'], quotes['quote_current_annual']]) {
       for (const m of noCommas(String(q ?? '')).matchAll(/\d+(?:\.\d+)?/gu)) toks.delete(String(Number(m[0])))
     }
   }
@@ -1537,6 +1541,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     const open = 'OPEN QUESTION: not given by the candidate'
     out(`outreach.quote_contract_usd_hour  ${i.quote_contract_usd_hour ?? open}\n`)
     out(`outreach.quote_fulltime_annual    ${i.quote_fulltime_annual ?? open}\n`)
+    out(`outreach.quote_current_annual     ${i.quote_current_annual ?? open}\n`)
     out(`outreach.max_replies_per_run      ${i.max_replies_per_run}\n`)
     return 0
   }

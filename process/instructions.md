@@ -76,8 +76,16 @@ node process/engine.ts --ledger my-sessions/ledger dedupe record --company "<com
   --role "<role>" --link "<link>" --channel <channel> --source <source> 2>&1
 ```
 
-The parent opens no page, and makes no Chrome call before step 4 closes the keeper tabs. Each browser
-agent pins Chrome itself, as R6 says. `ours` 2026-10-16
+The parent opens no page, and makes no Chrome call before step 4 closes the keeper tabs, except the one
+check below. Each browser agent pins Chrome itself, as R6 says. `ours` 2026-10-16
+
+The parent checks that the pinned Chrome is reachable, once, when the run works a lane that can need the
+extension: `linkedin-ea`, `linkedin-ex`, `uplers`, or any lane whose script may hand back to a sweep agent. It calls
+`select_browser` with `chrome_device_id` from `process/local.json` and nothing else, opens no tab and loads no page.
+It then prints one line of its own, `Chrome: connected` or `Chrome: not connected`, in the run's first message and
+in `S/notes.md` under Flags once the session is open. If the call fails, it waits 15 seconds and calls once more
+before it prints `not connected`. A `not connected` run goes on, because the scripts run in their own profiles, and
+the lane sweeps that need the extension are retried as step 2 says. `stated` 2026-12-19
 
 The dashboard may be open during a hunt, and its server refuses its own writes while a run is live, as
 `CLAUDE.md` says under The dashboard. Never start or stop it from a hunt. `ours` 2026-10-16
@@ -187,6 +195,11 @@ A sweep agent may add provisional board rows with `session board set <link> k=v`
 `owner` on them. Only the tick ingests the sweep files, so a file leaving `S/.stage/sweep/` for
 `done/` is normal. `session board set` never moves a row's lane backwards. It prints `kept lane
 <lane>` and leaves that row's lane and owner alone. `ours` 2026-10-12
+
+A sweep agent that ends with `status=failed` and a reason that starts `STOPPED: Chrome not connected` is
+dispatched again once, as a new agent on the same tag, after the parent's own `select_browser` call succeeds. If that
+call fails, it waits 15 seconds and calls again, and a second failure ends the retry. The second try is the last. If it fails the same way, the lane stays
+failed and the parent files one `blocked` finding for it. A lane that failed for any other reason is not retried. `stated` 2026-12-19
 
 A sweep agent never applies and never messages anyone. If it finds an application on the site that
 the ledger does not hold, it reports it. The parent records it before the tick claims that row,
@@ -933,6 +946,17 @@ A form is clean only when all four of these hold. `stated` 2026-10-16
    sets the row to `account`, as the account wall rule in R6 says.
 4. The only box ticked is the employer's standard consent to process the application data. A
    marketing opt-in or an account's terms of service holds the row.
+
+A published pay band below the floor is the one pay doubt that does not hold the row. When the applier
+reads a band on the listing that the employer itself published, on its own LinkedIn job post, its career
+page or its ATS listing, and the band's top makes `engine.ts pay below india <top>`, `pay below abroad <top>`
+or `pay below hourly <top>` print `below`, it skips the row at once. It runs
+`engine.ts ingest skip <id> --reason "pay band below floor, employer's own band <band as published>"`, closes
+the form without submitting, writes no apply JSON and logs the skip. It never prints the floor. A band from a
+third party, such as a staffing agency's or aggregator's estimate, a recruiter's guess or a band for another
+company than the listing's, a band that is not credible, and a band whose owner is not clear are still a pay
+doubt, and the row is held for `/retro` with a `PAY:` reason. A top that prints `not below` never holds or
+skips. The Naukri invite rule, `pay below invite`, is unchanged. `stated` 2026-12-19
 
 ### One pass
 

@@ -159,6 +159,8 @@ recheck_sent_days = 14
 # quote_contract_usd_hour = 0
 # A full-time annual figure with its currency, such as "USD 60000".
 # quote_fulltime_annual = "USD 0"
+# The current total pay a recruiter may be told, with its currency, such as "INR 20 lakh". `stated` 2026-12-19
+# quote_current_annual = "INR 0"
 # Drafts listed for approval in one /outreach run.
 max_replies_per_run = 10
 
