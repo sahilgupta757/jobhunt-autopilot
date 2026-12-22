@@ -106,7 +106,7 @@ The Display menu's Copy progress puts the phone's progress on the clipboard, and
 
 Each phone build publishes the laptop's reading and prep progress from `my-notebook/progress.json`, limited to the synced keys, and the phone merges it on load. `stated` 2026-11-12
 
-## Six skills
+## Seven skills
 
 Each skill has its detail in one place. This section says what each one is for, in the order a new
 candidate meets them.
@@ -152,6 +152,13 @@ Prep tab holds the corrected answers. It takes no lock, so it can run during a l
 Its rules are in `.claude/skills/interview/SKILL.md`. `stated` 2026-11-05 After the review is saved it runs
 `engine.ts prospects sync`, which files the interview on its prospect. It asks nothing about prospects, and
 an interview the sync cannot tie becomes an unlinked item that /retro asks about. `stated` 2026-11-30
+
+`/interviewman-generator` works with the candidate in chat, before an interview. It takes a company, a job ID or a
+role, reads the JD, the invite mail and the candidate's current facts, and writes one text in
+`my-profile/interviewman/` for the Custom Instructions box of the InterviewMan app. The candidate drills with it. The
+text always tells the app how to answer, and it is short, because the app reads it before every answer. Rules,
+deadlines and doubts go in chat and never in the text. It ends with a prep plan that links to Prep and Learn. It takes
+no lock and sends nothing. Its rules are in `.claude/skills/interviewman-generator/SKILL.md`. `stated` 2026-12-22
 
 ## Standing rules
 
