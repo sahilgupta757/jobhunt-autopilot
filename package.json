@@ -9,6 +9,7 @@
     "dev": "concurrently -n web,api -c blue,green \"vite\" \"node server/index.ts\"",
     "engine": "node process/engine.ts",
     "typecheck": "tsc --noEmit",
+    "phone:artifact": "node phone/artifact.ts",
     "phone:audio": "node phone/audio.ts --warm",
     "phone:build": "node phone/build.ts",
     "phone:merge": "node phone/merge.ts",

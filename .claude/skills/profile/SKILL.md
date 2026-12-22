@@ -2,7 +2,7 @@
 name: profile
 description: Builds the candidate's profile from a resume source and a short interview when the profile is still the example, then works on it with them in chat. Build mode reads a LinkedIn link, an Overleaf project or a resume file, asks only for the gaps, fills inputs.toml, the FAQ and the reply rules, and writes interview preparation. After that /profile reviews or changes a resume variant section by section, adds, retires or re-defaults a variant, and defines faq.md entries one by one. Every locked change to a variant flows to its .tex, an Overleaf compile at two pages and the PDF in its folder. A change to the default variant also flows to the LinkedIn and Naukri profiles, and each run offers a small Naukri refresh when the last one is old enough. Use right after /setup, or when the candidate says they want to work on a resume, a variant or the FAQs.
 argument-hint: "[what to work on, in the candidate's words]"
-allowed-tools: Read, Write, Edit, Grep, Glob, Agent, Bash(node process/engine.ts:*), Bash(npm run typecheck:*), Bash(git status:*), Bash(git diff:*), Bash(ls:*), Bash(mkdir:*), Bash(mv:*), Bash(cp:*), Bash(grep:*), Bash(sed -n:*), mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp, mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__get_page_text, mcp__claude-in-chrome__read_page, mcp__claude-in-chrome__find
+allowed-tools: Read, Write, Edit, Grep, Glob, Agent, Skill, Bash(node phone/artifact.ts:*), Bash(node process/engine.ts:*), Bash(npm run typecheck:*), Bash(git status:*), Bash(git diff:*), Bash(ls:*), Bash(mkdir:*), Bash(mv:*), Bash(cp:*), Bash(grep:*), Bash(sed -n:*), mcp__claude-in-chrome__tabs_context_mcp, mcp__claude-in-chrome__tabs_create_mcp, mcp__claude-in-chrome__navigate, mcp__claude-in-chrome__get_page_text, mcp__claude-in-chrome__read_page, mcp__claude-in-chrome__find
 ---
 
 # /profile
@@ -363,4 +363,9 @@ and change entries.
 
 Before ending, say what changed, what shipped and what is held. Name each file touched and each
 outward write made or held. Then close the run with `node process/engine.ts --session R outreach close`.
+
+After the close, if this run changed `interview-prep/`, invoke the `phone-prep` skill. It asks the candidate
+whether to update their private phone page, and does it only on a yes. The scheduled Naukri refresh skips
+this. `stated` 2026-12-22
+
 No tests run here, under the repo rule.

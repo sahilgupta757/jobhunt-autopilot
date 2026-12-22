@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Interview drills</title>
+<meta name="claude:search" content="A phone-sized interview practice deck. Pick a section or a quick drill, say the answer aloud, reveal it, then rate how it went. It also holds quick reference cards, a glossary and search. Plain black on white, like a flashcard app.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@450;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#111416);--sunk:light-dark(#f1f4f5,#1c2124);--line:light-dark(#e0e6e8,#2c3337);--ink:light-dark(#1d303a,#e8edef);--mute:light-dark(#5f6f78,#9dabb2)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:450 17px/1.6 Geist,system-ui,sans-serif;overflow-x:clip;overflow-wrap:break-word}
+header{position:sticky;top:0;z-index:2;background:var(--bg);border-bottom:1px solid var(--line)}
+header div{max-width:720px;margin:auto;padding:6px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;min-height:56px}
+header a{font-weight:600;text-decoration:none;display:inline-flex;align-items:center;min-height:44px}
+main{max-width:720px;margin:auto;padding:24px 16px 120px;outline:0}
+a{color:inherit}
+h1{font-size:clamp(26px,7vw,36px);line-height:1.15;font-weight:600;letter-spacing:-.02em;margin:0 0 12px;text-wrap:balance}
+h1.q{font-size:clamp(22px,6vw,28px);line-height:1.25}
+h2{font-size:18px;line-height:1.3;font-weight:600;margin:32px 0 8px}
+p{margin:0 0 12px;max-width:68ch}
+.pre{white-space:pre-line}
+.m,small{color:var(--mute);font-size:15px}
+button,.btn,input{font:inherit;color:inherit;min-height:48px;border-radius:9px}
+button,.btn{background:var(--bg);border:1px solid var(--line);padding:0 16px;cursor:pointer;font-weight:500;display:inline-flex;align-items:center;justify-content:center;text-decoration:none}
+.fill{background:var(--ink);color:var(--bg);border-color:var(--ink);width:100%}
+input{width:100%;font-size:16px;padding:0 14px;border:1px solid var(--line);background:var(--sunk);margin:12px 0 8px}
+:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+.list{list-style:none;padding:0;margin:0}
+.list li{border-bottom:1px solid var(--line)}
+.list a{display:flex;justify-content:space-between;gap:16px;align-items:baseline;padding:14px 0;text-decoration:none;min-height:48px}
+.list small{flex:none}
+.row{display:flex;gap:8px;margin:16px 0}.row>*{flex:1;padding:0 8px}
+[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+ul,ol{padding-left:22px;margin:0 0 12px}li{margin-bottom:6px}.list li{margin:0}
+details{border-top:1px solid var(--line)}details:last-of-type{border-bottom:1px solid var(--line)}
+summary{padding:13px 0;font-weight:500;cursor:pointer}
+details>div{padding-bottom:10px}
+.note{background:var(--sunk);border-radius:10px;padding:14px 16px;margin:16px 0}.note p:last-child{margin:0}
+</style>
+</head>
+<body>
+<header><div><a href="#home" id="back">Interview drills</a><span class="m" id="where"></span></div></header>
+<main id="view" tabindex="-1"><h1>What do you want to prep for today?</h1><p class="m" id="load">Loading your questions…</p></main>
+<script>
+{
+const $=i=>document.getElementById(i),KEY='drills:v1';
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const arr=v=>Array.isArray(v)?v:[],has=v=>typeof v==='string'&&v.trim()!=='';
+const get=(k,d,s=localStorage)=>{try{return JSON.parse(s.getItem(k))??d}catch{return d}};
+const put=(k,v,s=localStorage)=>{try{s.setItem(k,JSON.stringify(v))}catch{}};
+let seen=get(KEY,{}),rows=[],tabs=[],qs=[],byId=new Map(),find='';
+try{find=get('drills:find','',sessionStorage)}catch{}
+const RATE={missed:'Missed it',shaky:'Shaky',had:'Had it'};
+
+const p=(t,label)=>has(t)?`<p class="pre">${label?`<b>${esc(label)}${/[:.!?]$/.test(label)?'':':'}</b> `:''}${esc(t)}</p>`:'';
+const ul=a=>arr(a).length?`<ul>${a.map(x=>`<li>${esc(x)}</li>`).join('')}</ul>`:'';
+const sec=(h,b)=>b?`<h2>${esc(h)}</h2>${b}`:'';
+const steps=a=>arr(a).length?`<ol>${a.map(s=>`<li><b>${esc(s.title)}</b> ${esc(s.text)}</li>`).join('')}</ol>`:'';
+const fold=(t,b)=>b?`<details><summary>${esc(t)}</summary><div>${b}</div></details>`:'';
+const follow=f=>fold(f.question,p(f.answer)+p(f.remember,'Remember')+p(f.trap,'Trap')+arr(f.followUps).map(follow).join(''));
+
+// What the interviewer says goes above the reveal. Everything else is the answer.
+const prompt=q=>p(q.scenario)+p(q.problem);
+function answer(q){
+  let h='';
+  if(q.star)h+=['situation','task','action','result'].map(k=>p(q.star[k],k[0].toUpperCase()+k.slice(1))).join('');
+  h+=arr(q.metrics).map(g=>sec(g.title,ul(arr(g.lines).map(l=>l.text)))).join('');
+  h+=sec('Clarifying questions',arr(q.clarifying).length?`<ul>${q.clarifying.map(c=>`<li>${esc(c.question)} <small>${esc(c.why)}</small></li>`).join('')}</ul>`:'');
+  h+=sec('Steps',steps(q.steps))+p(q.whiteboard,'Whiteboard')+sec('Trade-offs',steps(q.tradeOffs));
+  h+=p(q.whatItIs,'What it is')+p(q.opinion,'Opinion')+p(q.cvConnection,'Link to your work')+p(q.example,'Example')+p(q.ifAskedUsed,'If asked whether you have used it');
+  h+=arr(q.blocks).map(b=>sec(b.heading,p(b.text)+ul(b.items)+arr(b.scripts).map(s=>`<p>“${esc(s.say)}” <small>${esc(s.effect)}</small></p>`).join(''))).join('');
+  h+=arr(q.answer).map(a=>p(a.text,a.label)).join('');
+  if(q.noEvidence)h+=p(q.noEvidence.note);
+  if(has(q.remember)||has(q.steer))h+=`<div class="note">${p(q.remember,'Remember')+p(q.steer,'Steer')}</div>`;
+  h+=p(q.throughLine,'Through-line')+p(q.testing,'What they are testing')+p(q.structure,'Shape of a good answer')+sec('Key phrases',ul(q.keyPhrases));
+  const confirm=[...arr(q.checks),...arr(q.noEvidence?.prepare)];
+  h+=sec('Follow-ups',arr(q.followUps).map(follow).join(''));
+  h+=sec('More',fold('In plain words',p(q.simple))+fold('Tips',p(q.trap,'Trap')+p(q.deliveryTip,'Delivery tip')+(arr(q.redFlags).length?'<p><b>Red flags:</b></p>'+ul(q.redFlags):''))+fold('Confirm before you say this',ul(confirm))+fold('Also asked as',ul(q.variations)));
+  return h;
+}
+const qRow=q=>`<li><a href="#q-${esc(q.id)}"><span>${esc(q.question)}</span><small>${RATE[seen[q.id]?.r]||''}</small></a></li>`;
+const inTab=t=>qs.filter(q=>q.tab===t.id);
+const drill=q=>q.kind!=='coaching';
+// Missed and shaky first, then unseen, then the ones known, oldest first.
+const next=(pool,not)=>{const w={missed:0,shaky:1,had:3};return pool.filter(q=>drill(q)&&q.id!==not).map(q=>[(w[seen[q.id]?.r]??2)*1e14+(seen[q.id]?.at??Math.random()*1e6),q]).sort((a,b)=>a[0]-b[0])[0]?.[1]};
+const term=t=>fold(t.term+(t.gloss?' · '+t.gloss:''),p(t.oneLine)+p(t.meaning)+p(t.example,'Example')+p(t.whyItMatters,'Why it matters')+p(t.onYourCv?.text,'On your CV'));
+const card=c=>`<h2>${esc(c.title)}</h2>${ul(c.lines)}`;
+const text=o=>Object.entries(o).map(([k,v])=>/^(id|kind|tab|cat|type|provenance|evidence)$/.test(k)?'':v&&typeof v==='object'?text(v):String(v??'')).join(' ').toLowerCase();
+
+function results(){
+  const ws=find.toLowerCase().split(/\s+/).filter(Boolean),hit=r=>{r._t??=text(r);return ws.every(w=>r._t.includes(w))};
+  const on=ws.length>0;$('all').hidden=on;$('found').hidden=!on;if(!on)return;
+  const a=qs.filter(hit),g=rows.filter(r=>r.type==='term'&&hit(r)),c=rows.filter(r=>r.type==='card'&&hit(r));
+  $('found').innerHTML=a.length+g.length+c.length?sec('Questions',a.length?`<ul class="list">${a.map(qRow).join('')}</ul>`:'')+c.map(card).join('')+sec('Glossary',g.map(term).join('')):'<p class="m">Nothing matches. Try fewer words.</p>';
+}
+function home(){
+  const all=qs.filter(drill),had=all.filter(q=>seen[q.id]?.r==='had').length,meta=rows.find(r=>r.type==='meta');
+  $('view').innerHTML=`<h1>What do you want to prep for today?</h1><p class="m">You had ${had} of ${all.length} at your last try. Progress stays on this device.</p>
+  <button class="fill" id="go">Start a drill</button><input id="find" type="search" placeholder="Search questions and terms" aria-label="Search questions and terms">
+  <div id="found" hidden></div><div id="all"><ul class="list">${tabs.map(t=>{const n=inTab(t).length,o=rows.filter(r=>r.type==='card'&&r.tab===t.id).length||(t.layout==='glossary'?rows.filter(r=>r.type==='term').length:0);return `<li><a href="#s-${esc(t.id)}"><span>${esc(t.title)}</span><small>${n||o}</small></a></li>`}).join('')}</ul>
+  <p class="m" style="margin-top:20px">Prep last changed ${esc(new Date(meta.updated+'T00:00').toLocaleDateString(undefined,{day:'numeric',month:'short',year:'numeric'}))}.</p></div>`;
+  $('go').onclick=()=>{const q=next(qs);if(q)location.hash='q-'+q.id};
+  $('find').value=find;$('find').oninput=e=>{find=e.target.value;put('drills:find',find,sessionStorage);results()};results();
+}
+function section(t){
+  let h=`<h1>${esc(t.title)}</h1><p class="m">${esc(t.purpose)}</p>`;
+  const mine=inTab(t);
+  if(mine.some(drill))h+='<button class="fill" id="go">Drill this section</button>';
+  for(const c of arr(t.categories)){const l=mine.filter(q=>q.cat===c.id);if(l.length)h+=(t.categories.length>1?`<h2>${esc(c.title)}</h2>`:'')+`<ul class="list">${l.map(qRow).join('')}</ul>`}
+  h+=rows.filter(r=>r.type==='card'&&r.tab===t.id).map(card).join('');
+  if(t.layout==='glossary'){const g=new Map();for(const r of rows)if(r.type==='term')g.set(r.group,[...(g.get(r.group)||[]),r]);for(const [k,v] of g)h+=sec(k,v.map(term).join(''))}
+  $('view').innerHTML=h;
+  if($('go'))$('go').onclick=()=>{const q=next(mine);if(q)location.hash='q-'+q.id};
+}
+function question(q){
+  const pool=inTab({id:q.tab}),i=pool.indexOf(q),a=pool[i-1],b=pool[i+1],d=drill(q);
+  $('view').innerHTML=`<h1 class="q">${esc(q.question)}</h1>${prompt(q)}
+  ${d?'<p class="m" id="say">Say your answer aloud, then check it.</p><button class="fill" id="show">Show answer</button>':''}
+  <div id="ans" ${d?'hidden':''}>${answer(q)}${d?`<h2>How did it go?</h2><div class="row">${Object.entries(RATE).map(([k,v])=>`<button data-r="${k}" aria-pressed="${seen[q.id]?.r===k}">${v}</button>`).join('')}</div><button class="fill" id="nx">Next question</button>`:''}</div>
+  <div class="row">${a?`<a class="btn" href="#q-${esc(a.id)}">Previous</a>`:''}${b?`<a class="btn" href="#q-${esc(b.id)}">${d?'Skip':'Next'}</a>`:''}</div>`;
+  if(!d)return;
+  $('show').onclick=()=>{$('ans').hidden=false;$('show').hidden=$('say').hidden=true};
+  $('view').querySelectorAll('[data-r]').forEach(x=>x.onclick=()=>{seen={...get(KEY,seen),[q.id]:{r:x.dataset.r,at:Date.now()}};put(KEY,seen);$('view').querySelectorAll('[data-r]').forEach(y=>y.setAttribute('aria-pressed',y===x))});
+  $('nx').onclick=()=>{const n=next(pool,q.id);if(n)location.hash='q-'+n.id};
+}
+function route(){
+  const h=location.hash.slice(1),q=h.startsWith('q-')&&byId.get(h.slice(2)),t=tabs.find(t=>t.id===(q?q.tab:h.startsWith('s-')?h.slice(2):''));
+  $('back').textContent=q?'‹ '+t.title:t?'‹ All sections':'Interview drills';$('back').href=q?'#s-'+t.id:'#home';
+  const pool=q?inTab(t):[];$('where').textContent=q?`${pool.indexOf(q)+1} of ${pool.length}`:'';
+  q?question(q):t?section(t):home();scrollTo(0,0);
+}
+fetch('prep.json').then(r=>{if(!r.ok)throw 0;return r.json()}).then(d=>{
+  rows=d;tabs=d.filter(r=>r.type==='tab');qs=d.filter(r=>r.type==='question');byId=new Map(qs.map(q=>[q.id,q]));
+  addEventListener('hashchange',()=>{route();$('view').focus({preventScroll:true})});route();
+}).catch(()=>{$('load').textContent='The questions did not load. Check your connection and reopen the page.'});
+}
+</script>
+</body>
+</html>

@@ -106,7 +106,7 @@ The Display menu's Copy progress puts the phone's progress on the clipboard, and
 
 Each phone build publishes the laptop's reading and prep progress from `my-notebook/progress.json`, limited to the synced keys, and the phone merges it on load. `stated` 2026-11-12
 
-## Seven skills
+## Eight skills
 
 Each skill has its detail in one place. This section says what each one is for, in the order a new
 candidate meets them.
@@ -159,6 +159,12 @@ role, reads the JD, the invite mail and the candidate's current facts, and write
 text always tells the app how to answer, and it is short, because the app reads it before every answer. Rules,
 deadlines and doubts go in chat and never in the text. It ends with a prep plan that links to Prep and Learn. It takes
 no lock and sends nothing. Its rules are in `.claude/skills/interviewman-generator/SKILL.md`. `stated` 2026-12-22
+
+`/phone-prep` updates the candidate's private phone page for interview prep, a Claude artifact that only they can
+open. `/interview` and `/profile` run it as their last step when they changed `my-profile/interview-prep/`, and so
+does any other session with the candidate present that changed it. It says what changed, asks, and puts the update
+online only on a yes. An unattended run never runs it. The page leaves out everything about pay, and its artifact is
+the `[phone]` `artifact_slug` key in `inputs.toml`. Its rules are in `.claude/skills/phone-prep/SKILL.md`. `stated` 2026-12-22
 
 ## Standing rules
 

@@ -249,6 +249,8 @@ post_terms = []
 [phone]
 # The GitHub account that phone:publish may publish to. A different gh login is refused.
 github_login = ""
+# The private Claude artifact that /phone-prep updates. Empty until the first update creates it.
+artifact_slug = ""
 
 [naukri_search]
 # The naukri_search lane: roles found by searching Naukri with search.primary, then search.rotation.

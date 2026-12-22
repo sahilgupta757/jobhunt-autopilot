@@ -2,7 +2,7 @@
 name: interview
 description: Pulls one recorded interview with the candidate in chat, from a meeting-notes connector, a pasted transcript or a file, saves its transcript and writes a review of how they answered. The review quotes their answers and proposes better ones from their own facts, and the Interviews tab shows it. Use when the candidate says they want to pull, review or go over an interview.
 argument-hint: "[which interview, in the candidate's words]"
-allowed-tools: Read, Write, Edit, Grep, Glob, Bash(node process/engine.ts profile), Bash(node process/engine.ts prospects sync), Bash(grep:*), Bash(sed -n:*), Bash(mkdir:*), Bash(npm run typecheck), Agent
+allowed-tools: Read, Write, Edit, Grep, Glob, Bash(node process/engine.ts profile), Bash(node process/engine.ts prospects sync), Bash(grep:*), Bash(sed -n:*), Bash(mkdir:*), Bash(npm run typecheck), Bash(node phone/artifact.ts:*), Agent, Skill
 ---
 
 # /interview
@@ -168,3 +168,6 @@ and /retro asks the candidate about it. Ask the candidate nothing about prospect
 Report in chat as a short numbered list, one sentence per item, of what the candidate should change.
 Name the follow-ups owed. Say the full review is on the Interviews tab, and that the corrected answers
 are on the Prep tab.
+
+After the report, if the fold changed `interview-prep/`, invoke the `phone-prep` skill. It asks the candidate
+whether to update their private phone page, and does it only on a yes. `stated` 2026-12-22

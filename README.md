@@ -54,7 +54,7 @@ Claude never enters a password. Where a login is needed it stops and asks you to
 | The LinkedIn security cooldown is running | Wait for it to end. The hunt skips both LinkedIn lanes and works the others. |
 | `node process/engine.ts profile` exits 2 | Run `/setup` if `my-profile/` is missing, or `/profile` if it is incomplete. The message names the gap. |
 
-## Seven skills run the search
+## Eight skills run the search
 
 | Skill | You are present | What it does |
 |---|---|---|
@@ -65,6 +65,7 @@ Claude never enters a password. Where a login is needed it stops and asks you to
 | `/retro` | Yes | Settles the held roles with you, then answers your Gmail and LinkedIn inboxes one reply at a time. |
 | `/interview` | Yes | Takes one interview transcript from a connector such as Wispr Flow, a paste or a file. It reviews how you answered and folds the lessons into your preparation. |
 | `/interviewman-generator` | Yes | Writes the instructions file for the InterviewMan tool before one interview, from the JD, the invite and your current facts, and gives you a prep plan. |
+| `/phone-prep` | Yes | Updates your private phone page for interview prep, after asking you. `/interview` and `/profile` offer it when they change your prep. |
 
 `/hunt` works six sources: LinkedIn Easy Apply, LinkedIn roles with an external link, Naukri recruiter invites, Naukri search, Hirist, four remote job boards and company career pages. `/hunt --naukri` runs both Naukri lanes, and `/hunt --hirist` and the other flags run one source. `/hunt status` and `/outreach status` only report. `/hunt --dry-run` and `/outreach --dry-run` rehearse a run and never submit or send.
 
