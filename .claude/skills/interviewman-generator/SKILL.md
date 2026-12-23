@@ -38,9 +38,9 @@ Every round uses [template.md](template.md). The length and order lines change w
 
 | The round | Length and order |
 |---|---|
-| Recorded or competency, with no interviewer | 9 to 11 sentences: background, action, result, what I learned |
-| Live technical or manager round | 2 to 4 sentences, answer first, then stop. Design, coding and a project walk-through may use 6 to 10 |
-| Recruiter or HR call | 1 to 3 sentences |
+| Recorded or competency, with no interviewer | 7 to 9 sentences: background, action, result, what I learned. Then 3 "Go deeper" options |
+| Live technical or manager round | 2 to 4 sentences, answer first, then stop. Design, coding and a project walk-through may use 6 to 10. Then 2 "Go deeper" options, for the follow-up question |
+| Recruiter or HR call | 1 to 3 sentences, with no "Go deeper" |
 
 When the invite bans AI, outside help or other applications, still write the text for the drills. Say in the
 report what the rule is, and that InterviewMan must be closed during the round itself. When a live round's
@@ -93,7 +93,7 @@ Write `P/interviewman/custom-instructions-<company>.md`, in lower case with hyph
 and add the round to the new name, such as `-round-2`. Edit an existing file only when the candidate asks.
 
 InterviewMan reads the whole box before each answer, so a long text makes every answer slower. Keep the file
-under 11,000 characters, with at most eight question and answer pairs. Work history, education and awards
+under 13,000 characters, with at most eight question and answer pairs. Work history, education and awards
 stay in its Resume setting. An earlier file that is longer is not a reason to go over.
 
 - Choose the eight questions by what this round is most likely to ask: the introduction with why this role
@@ -105,7 +105,15 @@ stay in its Resume setting. An earlier file that is longer is not a reason to go
   there is none, draft it, and quote the draft in the report for them to confirm.
 - Write what the candidate did, why and what followed only from a source. A competency answer needs a lesson,
   so draft one that follows from the story when none is stated, and say once in the report that the lessons are drafts.
-- Use sentences of 18 words or fewer, in plain words that a non-engineer can follow.
+- Name the real tool or pattern in the action lines, in a sentence that also says what it did: "Celery workers
+  do the heavy work, with retries and backoff", never "separate workers handle it". The candidate builds on
+  these terms while speaking. Take each term from a source in step 3. The background and result stay plain.
+  `stated` 2026-12-23
+- End each answer with its "Go deeper" options. Each one is a label and one or two sentences the candidate can
+  say as they are, and never a list of hint words. It adds how a part works, why it suits the job or its
+  trade-off, and repeats no line of the answer. General knowledge may explain a tool the source names. What
+  the candidate did still needs a source. `stated` 2026-12-23
+- Keep each spoken sentence to 18 words or fewer, with simple grammar.
 
 ## 6. Check it
 
@@ -118,7 +126,9 @@ Go through the finished file and fix each miss:
 3. No answer contradicts another answer or `<skill_notes>`. Read each action line again and ask which source
    says it happened.
 4. No label, warning or note on how or when the file is used, in its text or its name.
-5. Every section is closed, and `wc -c` and the pair count are within the limits.
+5. Every project answer names at least two real tools or patterns, and its "Go deeper" options are full
+   sentences.
+6. Every section is closed, and `wc -c` and the pair count are within the limits.
 
 ## 7. Report in chat
 
@@ -126,7 +136,7 @@ Three short parts, one sentence for each item. Leave out an item with nothing to
 
 **The round.** Date, time, format and deadline. The file as a link. The rule on AI help, or that
 the mail gives none. The InterviewMan settings to pick: Answer Structure STAR and Answer Length Long for a
-competency round, and Short for a live one.
+competency round, and PAR and Short for a live one.
 
 **Please confirm.** Unsettled skills first, then drafted reasons in quotes, then facts that disagree, then
 stories they must supply because no file holds one. At most seven, most important first.
