@@ -89,8 +89,10 @@ how I'd run it."
 
 ## 5. Write the file
 
-Write `P/interviewman/custom-instructions-<company>.md`, in lower case with hyphens. If it exists, read it,
-and add the round to the new name, such as `-round-2`. Edit an existing file only when the candidate asks.
+Write `P/interviewman/<company>-<role>.md`, in lower case with hyphens, such as `acme-senior-python-engineer.md`,
+because one company can have several open roles. Shorten a long role title to the words that tell it apart, and
+add the job ID when two roles still share a name. `stated` 2026-12-23 If the file exists for this same role, read
+it, and add the round to the new name, such as `-round-2`. Edit an existing file only when the candidate asks.
 
 InterviewMan reads the whole box before each answer, so a long text makes every answer slower. Keep the file
 under 13,000 characters, with at most eight question and answer pairs. Work history, education and awards
