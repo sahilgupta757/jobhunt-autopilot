@@ -2,7 +2,6 @@
 name: hunt
 description: Runs one job hunt from sweep to submit without stopping. /hunt go (or a bare /hunt) follows process/instructions.md steps 0 to 4 on every live lane, submits every clean form and holds the rest for /retro. /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --naukri-search, /hunt --hirist, /hunt --uplers or /hunt --remote-boards runs one lane only. /hunt status prints a read-only report. /hunt --dry-run runs the whole flow, with or without a lane flag, and submits nothing.
 argument-hint: "[go | --dry-run | --linkedin-ea | --linkedin-ex | --naukri | --naukri-search | --hirist | --uplers | --remote-boards | status]"
-disable-model-invocation: true
 allowed-tools: Read, Write, Edit, Grep, Glob, Agent, Bash(node process/engine.ts:*), Bash(cp -R my-sessions/ledger:*), Bash(node process/tools/ea-apply.ts:*), Bash(node process/tools/naukri.ts:*), Bash(node process/tools/li-harvest.ts:*), Bash(node process/tools/li-score.ts:*), Bash(git status:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*)
 ---
 
