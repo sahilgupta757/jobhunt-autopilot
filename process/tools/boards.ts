@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import * as C from '../constants.ts'
 import { readDicts } from '../lib/csv.ts'
 import { decodeStrict, isoSeconds, strftime } from '../lib/py.ts'
-import { check, normaliseCompany, normaliseRole } from './dedupe.ts'
+import { check, normaliseCompany, normaliseRole, sameTitleOpen } from './dedupe.ts'
 import { Exit, writeAtomic, type Out } from './io.ts'
 import { reachTier } from './prelim.ts'
 import { sweepLine } from './session.ts'
@@ -264,10 +264,11 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
   const known = new Set<string>()
   if (existsSync(C.PROSPECTS)) {
     for (const r of readDicts(decodeStrict(readFileSync(C.PROSPECTS))).rows) {
-      if (Date.parse(r['date_found'] ?? '') >= stale && r['company'] && r['role']) known.add(keyOf(r['company'], r['role']))
+      // An applied row is the ledger check's to judge: its employer number can show that this one is a new opening. `stated` 2026-12-24
+      if (r['status'] !== 'applied' && Date.parse(r['date_found'] ?? '') >= stale && r['company'] && r['role']) known.add(keyOf(r['company'], r['role']))
     }
   }
-  let dupes = 0
+  let dupes = 0, sameTitle = 0
   for (const r of results) {
     r.jobs = r.jobs.filter((j) => {
       if (!within(j)) return false
@@ -276,7 +277,10 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
       const k = keyOf(j.company, j.role)
       const first = seen.get(k)
       if (first) { first.notes.push(`also on ${LABEL[j.feed]} ${j.link}`); dupes++; return false }
-      if (known.has(k) || check(j.company, j.role, j.link)) { dupes++; return false }
+      if (known.has(k)) { dupes++; return false }
+      const spent = check(j.company, j.role, j.link, null, null, { companySite: true })
+      if (spent) { if (spent.via === 'company|role') sameTitle++; dupes++; return false }
+      if (sameTitleOpen(j.company, j.role, j.link)) j.notes.push(C.SAME_TITLE_NOTE)
       seen.set(k, j)
       return true
     })
@@ -292,7 +296,7 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
   const kept = [...live, ...all.filter((j) => j.drop_reason).slice(0, b.max_rows_per_run)].sort((a, c) => c.posted - a.posted)
   const dropped = kept.length - live.length
   const failedFeeds = results.filter((r) => r.error).length
-  const summary = `remote_boards: fetched ${requests} requests, ${live.length} kept, ${dropped} dropped, ${dupes} duplicates, ${failedFeeds} feeds failed\n`
+  const summary = `remote_boards: fetched ${requests} requests, ${live.length} kept, ${dropped} dropped, ${dupes} duplicates (same title left out ${sameTitle}), ${failedFeeds} feeds failed\n`
   if (dry) {
     for (const j of kept) out(`${LABEL[j.feed]}  ${j.posted_at}  ${j.company}  ${j.role}  ${j.location || '-'}  ${j.drop_reason ?? '-'}\n`)
     out(summary)

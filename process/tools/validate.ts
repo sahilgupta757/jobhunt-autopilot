@@ -417,6 +417,7 @@ export function applied(warns?: Warns): string[] {
     const [, prows] = readCsv(C.PROSPECTS)
     prows.forEach((r, k) => {
       if (!C.SPENT.has(strip(r, 'status'))) return
+      if ((r['notes'] ?? '').includes(C.EARLIER_NOTE)) return     // spent by an earlier application, which its employer number may be all that names
       if (!dedupe.check(r['company'] ?? '', r['role'] ?? '', r['link'] ?? '', r['source'] || null)) {
         errs.push(`APPLIED BUT NOT IN LEDGER  ${rel(C.PROSPECTS)}:${k + 2} ${pyStr(r['company'])} / ${cut(get(r, 'role'), 40)}`)
       }

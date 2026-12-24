@@ -14,7 +14,7 @@ import { basename, join, relative, resolve } from 'node:path'
 import { readDicts } from '../process/lib/csv.ts'
 import { REPO, local } from '../process/tools/profiles.ts'
 import { HELD, NO_RERUN, maskPay, OPEN, OPEN_KINDS, RERUNNABLE, RERUN_SETTLES, RESUME, SPENT, UNREAD, WAITING, classify, holdReasons, hostIn, urlFor, type Hold, type HoldKind } from '../src/data/holds.ts'
-import { cfg, INVITE_SOURCE, isStaleRun, laneOf, profileDir as profileRoot, runnerPath } from '../process/constants.ts'
+import { cfg, INVITE_SOURCE, SAME_TITLE_NOTE, isStaleRun, laneOf, profileDir as profileRoot, runnerPath } from '../process/constants.ts'
 import { killGroup, resultText, runAgent, runSendAgent, stopOrphan, type AgentRun } from './claude.ts'
 import { appendFaqRow, draftAnswer } from './faq.ts'
 import { rowHistory } from './history.ts'
@@ -240,7 +240,8 @@ async function precheck(id: string): Promise<Row> {
   }
   // Every route that queues a rerun comes through here, so a duplicate listing is refused whatever the client shows.
   if (holdsOf(row).some((h) => NO_RERUN.has(h.kind))) throw new HttpError(409, 'duplicate', `${id} is held as a duplicate listing, so it is never rerun. Drop it instead.`)
-  const d = await engine('--ledger', 'my-sessions/ledger', 'dedupe', 'check', row['company'] ?? '', row['role'] ?? '', row['link'] ?? '')
+  const d = await engine('--ledger', 'my-sessions/ledger', 'dedupe', 'check', row['company'] ?? '', row['role'] ?? '', row['link'] ?? '',
+    ...((row['notes'] ?? '').includes(SAME_TITLE_NOTE) ? ['--company-site'] : []))   // the applier reads the employer's number before it types
   // Exit 2 is also argparse's usage error, so a match is told by its ALREADY APPLIED line.
   if (d.code === 2 && /^ALREADY APPLIED/mu.test(d.out)) throw new HttpError(409, 'already_applied', `This opening was already applied to, so it is never sent again. ${d.out.split('\n')[0]}`)
   // A RESERVED line means an earlier run may have sent the form before it stopped, so a rerun waits for the candidate's check.

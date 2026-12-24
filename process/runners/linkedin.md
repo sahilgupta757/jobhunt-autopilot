@@ -601,7 +601,7 @@ These are engine defects that LinkedIn sweeps keep hitting. Each needs a `/retro
 
 1. `process/tools/prelim.ts` `FD_STRONG` is `forward.?deploy(ed|ment)`. It misses "Forward Deploy" and the bare `FDE`, so those titles are ordered too low.
 2. `prelim.ts` `AGGREGATOR` names four reposters only. The marketplaces LinkedIn sweeps actually meet take no penalty.
-3. `dedupe.identify` strips the query string from unrecognised hosts. Rows whose link is a search URL then collapse onto one key, although a search link's identity is its query. Until this is fixed, never write a row whose link is a search URL where a job id exists. If a search link is unavoidable, compare ingest's `duplicate_link` count for the file against the number of distinct queries, because ingest keys links through `dedupe.identify`, which drops the query string. `artefact` 2026-09-12
+3. `dedupe.identify` keeps only the query values that hold a number, on an address with no number of its own. `stated` 2026-12-24 Rows whose link is a search URL can still collapse onto one key, although a search link's identity is its query. So never write a row whose link is a search URL where a job id exists. If a search link is unavoidable, compare ingest's `duplicate_link` count for the file against the number of distinct queries, because ingest keys links through `dedupe.identify`. `artefact` 2026-09-12
 4. The 10-page cap binds only on common keywords. Whether to raise it per keyword is undecided.
 5. `prelim.ts` `AI_HEAD` does not match a parenthesised AI token. "Principal Artificial Intelligence (AI) Solutions Architect" scores ai 18 instead of 30.
 6. `prelim.ts` `FD_MEDIUM` has no arm for `Deployment Strategist`, a forward-deployed title some employers use. It scores fd 0.

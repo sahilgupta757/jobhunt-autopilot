@@ -694,6 +694,11 @@ Dedupe in this order before a row is kept.
 1. Check the applied ledger with `engine.ts dedupe check "<company>" "<role>" "<link>"`. Exit 2
    means the opening is already spent, so do not keep it. A company in `search.blocked_companies`
    also exits 2, under any title. `stated` 2026-11-23
+   Add `--company-site` for a row whose channel is `external_ats`, and for no other row. `SAME TITLE` then
+   means an earlier application has this company and title, and the job number on the employer's page
+   decides. Keep the row with the note `same title as an earlier application, the employer number
+   decides`. The other lanes show no employer page, so a same title is left out there. Each sweep reports
+   how many as `same title left out <n>`. `stated` 2026-12-24
 2. Dedupe within the harvest on normalised company and title. Keep one row and name the variants
    in `notes`. Prefer the row with the Easy Apply id.
 3. Leave the link check against `L/prospects.csv` to ingest, which is that file's only writer.
@@ -963,10 +968,25 @@ skips. The Naukri invite rule, `pay below invite`, is unchanged. `stated` 2026-1
 The applier works each row in one pass, in this order.
 
 1. Run `engine.ts dedupe check "<company>" "<role>" "<link>"`. Exit 2 means the opening is spent,
-   so the outcome is `already_applied`. If the output has a `RESERVED` line, an earlier run reserved
+   so the outcome is `already_applied`. On an `external_ats` row add `--company-site`. `SAME TITLE` is not a
+   stop: step 2 decides. `stated` 2026-12-24 If the output has a `RESERVED` line, an earlier run reserved
    the opening and may have sent the form before it stopped. The outcome is `held`, with a reason
    that starts `STOPPED:` and says the employer site must be checked.
-2. Fill every field and reach the final review page.
+2. When the employer's apply page shows a requisition id, run the check again before typing anything, with
+   `--employer-no "<id as the page shows it>"` in place of `--company-site`. Exit 2 means
+   `already_applied`, or `held` on a `RESERVED` line as in step 1. The id comes from the employer's own
+   page and never from a link or a board. When step 1 printed `SAME TITLE` and the page shows no id, the
+   outcome is `already_applied`, because a missing number is never read as a different one. `stated` 2026-12-24
+   Then search for the id as a whole word in `my-applications/*/notes.md`, because most applications from before
+   2026-12-24 have no number in `L/applied.csv`. It is a match only when
+   that ledger row, or that application folder, is the same employer's and records the id as its own.
+   An id that appears only in a `Session log:` line, which quotes a go-ahead, is not a match. On a
+   match, type and upload nothing, reserve nothing and add no Send list item. The outcome is
+   `already_applied`, with `notes` naming the requisition id and the earlier application. A different
+   requisition id is a new position and is submitted, even when the JD is identical (standing rule 3).
+   So is a page that shows no id when step 1 did not print `SAME TITLE`, or an id that no earlier
+   application records. A similar title or JD never counts as a match. Otherwise fill every field and reach the final review page, and name the
+   requisition id in the Send list body of step 3, so a later run can find it. `stated` 2026-12-24
 3. Add the form to the Send list, listing every field and every answer. Begin the body with
    `submitted` or `held`. A Naukri invite answered Not interested adds none. On an Easy Apply row the
    script called with `hunt` adds it from its own answers, and a pay answer shows as `filled, not shown`. `stated` 2026-11-25
@@ -988,11 +1008,14 @@ The applier works each row in one pass, in this order.
 
    ```bash
    node process/engine.ts --session <S> dedupe reserve --id <id> --company "<company>" \
-     --role "<role>" --link "<link>" --channel <channel> --source <source>
+     --role "<role>" --link "<link>" --channel <channel> --source <source> --employer-no "<id on the page>"
    # click Submit, then:
    node process/engine.ts --session <S> dedupe record --company "<company>" --role "<role>" \
-     --link "<link>" --channel <channel> --source <source> --role-file L/roles/<id>.md
+     --link "<link>" --channel <channel> --source <source> --role-file L/roles/<id>.md --employer-no "<id on the page>"
    ```
+
+   `--employer-no` is the job number the employer's own page showed in step 2. Leave the option out when the page
+   showed none, and on a channel with no employer page. `ours` 2026-12-24
 
 5. Write the apply JSON.
 
@@ -1056,7 +1079,7 @@ cleared, so the next hunt's matcher scores it again after a rubric change. Rows 
 
 `sent` sets an unsubmitted row to `applied` when the candidate sent the form themselves, as after a
 captcha or a stopped rerun. It records the opening with `dedupe record` first and adds the note
-`sent by hand <date>: <why>`. The dashboard's I sent it button runs it. A Rerun, Resume or Start now run
+`sent by hand <date>: <why>`. Add `--employer-no <id>` when the employer's page showed one. The dashboard's I sent it button runs it. A Rerun, Resume or Start now run
 that ends with its row still `ready` or `scored` holds it with a reason that starts `STOPPED:`, so the
 candidate checks the employer's site before anything sends it a second time. One that ends with its
 row still `new` or `extracted` leaves it there, because no form was reached. `ours` 2026-10-24
@@ -1359,7 +1382,8 @@ the next sitting. `stated` 2026-11-26
 
 A hold can mean the form already went out. `stated` 2026-11-02
 
-1. Release a row without a question only when its reason has no `STOPPED:`, `dedupe check` exits 0 and
+1. Release a row without a question only when its reason has no `STOPPED:`, `dedupe check` exits 0 (with
+   `--company-site` on an `external_ats` row) and
    the reason proves the form never went out. That covers a claim the portfolio now supports, a form
    never filled, a classifier denial and a captcha. The go-ahead cites this rule.
 2. A row with `STOPPED:` or a timeout in its reason, a row `dedupe check` reports as `RESERVED` and a
@@ -1839,12 +1863,12 @@ The parent never shows the candidate the list of pair rows. It gives only the co
 
 1. Scope. A row is held or blocked and needs a human step. That covers a row at `account`, where an account must be created or signed in to. It covers a captcha, a consent or terms box whose automated click is refused, and an emailed or texted code. /retro runs these rows with the candidate present, usually after the replies are sent.
 2. One row at a time. One applier agent works in the pinned Chrome, and two browser agents never run at once. The parent dispatches the applier in the background. Its brief names the row, the hunt run that held it and the stop point.
-3. The applier runs `dedupe check`, opens the apply page and fills every field from `faq.md`. Where the site parses the resume, it corrects each work-history entry against `## Career and education` in `profile.md` (above `## Private pay` only) and against `work-portfolio.md`. It deletes any skill the profile does not name and confirms the phone code. It never enters a password, never creates credentials and never solves a captcha. It never retries a refused click.
+3. The applier runs `dedupe check` as steps 1 and 2 of `### One pass` say, opens the apply page and fills every field from `faq.md`. Where the site parses the resume, it corrects each work-history entry against `## Career and education` in `profile.md` (above `## Private pay` only) and against `work-portfolio.md`. It deletes any skill the profile does not name and confirms the phone code. It never enters a password, never creates credentials and never solves a captcha. It never retries a refused click.
 4. At the human step the applier stops and leaves the tab open. It reports the tab and where the step sits on the page, then ends its turn.
 5. Each row is a nudge loop. The applier does every part it can. The parent then nudges the candidate with one short line that says what their step is: tick the box, type the captcha, enter the code, or create or sign in to the account with their own password. For a captcha they also clicks Submit themselves at once, because a captcha token expires in about two minutes.
 6. When the candidate says done, the parent messages the same applier, never a new one, which carries on in its own tab. `stated` 2026-12-16 Steps 4 to 6 repeat until the row is submitted, and the parent then opens the next row without asking. Once the page is submitted, or the applier submits it, the applier records the row in the session of the hunt run that held it:
    - `ingest release`, if the row is held.
-   - `dedupe reserve` and `dedupe record`.
+   - `dedupe reserve` and `dedupe record`, with `--employer-no` when the employer's page shows a job number.
    - the apply stage file, with outcome `applied` and `applied_date`.
    - a log line that says which step the candidate did.
 

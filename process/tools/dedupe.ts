@@ -1,18 +1,20 @@
 // One place that answers: have we already applied to this?
 // Every source has its own idea of what a job is, and the same role is routinely posted on two of them.
 // So the answer lives in the applied ledger (`constants.APPLIED`) and everything asks this module.
-// Three identity keys are checked in this order, and the first hit wins:
-//   1. canonical link          exact, after stripping query strings and tracking
+// Four identity keys are checked in this order, and the first hit wins:
+//   1. canonical link          exact, after stripping tracking. A generic address keeps its query numbers
 //   2. source:job_id           for example waas:91111, linkedin:4400000000
-//   3. company_norm|role_norm  catches the same role reached from two sources
-// Key 3 is deliberately fuzzy and deliberately last.
+//   3. company + employer_no   the job number on the employer's own page. `stated` 2026-12-24
+//   4. company_norm|role_norm  catches the same role reached from two sources
+// Key 4 is deliberately fuzzy and deliberately last. It gives way only to two employer numbers that differ.
 //
 // Usage (through engine.ts)
 //     dedupe check "<company>" "<role>" "<link>"       exit 2 when already spent
 //     dedupe record --company C --role R --link L --channel CH [--source S] ...
 //     dedupe reserve --id ID --company C --role R --link L --channel CH [--source S]   before the final submit click
 //     dedupe unreserve --id ID --reason TEXT                                          the form was never submitted
-//     dedupe distinct <job_id_a> <job_id_b> --reason TEXT   key 3 stops matching that pair
+//     dedupe set-number --key K --employer-no N [--link L]   fill a blank number on an applied row
+//     dedupe distinct <job_id_a> <job_id_b> --reason TEXT   key 4 stops matching that pair
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, basename } from 'node:path'
 import * as C from '../constants.ts'
@@ -47,7 +49,7 @@ function squash(s: string | null | undefined): string {
 
 // Strip corporate noise words, but never all the way to the empty string.
 //
-// "Systems Limited" is entirely noise words. An empty norm would make key 3 inert for that
+// "Systems Limited" is entirely noise words. An empty norm would make key 4 inert for that
 // employer, and the next company that also normalises to '' would match it and be skipped
 // unopened. A false positive here is silent and costs a real application, so fall back to
 // the unstripped squash whenever stripping leaves nothing.
@@ -95,6 +97,36 @@ const CANONICAL: Record<string, string> = {
   uplers: 'https://platform.uplers.com/talent/all-opportunities?activeJob={}',
 }
 
+// The canonical link of a host no pattern knows. An address whose path holds a number drops its query. A generic address,
+// such as example.com/job?jobid=123, keeps every query value that holds a number, whatever its name, in sorted order, or
+// every job on that site would read as one. A number is a run of 3 or more digits, so page=2 is not one. `stated` 2026-12-24
+function genericLink(l: string): string {
+  const base = pyRstrip(l.replace(/[?#][^\n]*$/u, ''), '/')
+  if (!/^https?:\/\//iu.test(l) || /\d{3}/u.test(base.replace(/^https?:\/\/[^/]*/iu, ''))) return base
+  const plain = (v: string): string => { try { return decodeURIComponent(v) } catch { return v } }
+  const kept = (/\?([^#]*)/u.exec(l)?.[1] ?? '').split('&').filter((p) => p.includes('=') && /\d{3}/u.test(plain(p.slice(p.indexOf('=') + 1))))
+  return kept.length ? `${base}?${kept.sort().join('&')}` : base
+}
+
+// The employer's own job number as letters and digits, or '' when it holds fewer than 3 digits and so names no job. A short
+// suffix such as the -1 of R83038-1 marks a repost, and a second number after a slash is another system's, so both go.
+export function normaliseEmployerNo(s: string | null | undefined): string {
+  const t = (s || '').toUpperCase().replace(/(\d{5,}[A-Z]*)\s*[/|,;][^\n]*$/u, '$1').replace(/(\d{5,})\s*[-_]\s*\d{1,2}\s*$/u, '$1').replace(/[^A-Z0-9]+/gu, '')
+  return t.replace(/[^0-9]/gu, '').length >= 3 ? t : ''
+}
+
+// One number, printed two ways: R-116490, 116490 and AIOC-R116490 are the same job. A site often drops the prefix on one
+// page, and a number wrongly read as different would send an opening twice. So the letters around an equal run of 5 or more
+// digits never make two jobs of it, nor does a year in front that only one side prints (2026-166102). `ours` 2026-12-24
+function sameNumber(a: string, b: string): boolean {
+  const [p, q] = [a, b].map((n) => (normaliseEmployerNo(n).match(/\d+/gu) ?? []).reduce((m, d) => (d.length > m.length ? d : m), '').replace(/^0+/u, ''))
+  const bare = (d: string): string => d.replace(/^202\d0*(?=[1-9]\d{4,}$)/u, '')
+  if (Math.min(p.length, q.length) >= 5 && (p === q || bare(p) === q || p === bare(q))) return true
+  const [x, y] = [a, b].map((n) => normaliseEmployerNo(n).replace(/(?<!\d)0+(?=\d)/gu, '')).sort((p, q) => q.length - p.length)
+  if (!y || !x.endsWith(y)) return false
+  return x === y || /^[A-Z]/u.test(y) || /[A-Z]$/u.test(x.slice(0, -y.length))
+}
+
 // [source, job_id, canonical_link]. source and job_id are null for an unrecognised host.
 export function identify(link: string | null | undefined): [string | null, string | null, string] {
   const l = pyStrip(link || '')
@@ -105,7 +137,7 @@ export function identify(link: string | null | undefined): [string | null, strin
       return [source, jid, Object.hasOwn(CANONICAL, source) ? CANONICAL[source].replace('{}', jid) : l]
     }
   }
-  return [null, null, pyRstrip(l.replace(/[?#][^\n]*$/u, ''), '/')]
+  return [null, null, genericLink(l)]
 }
 
 export function keyFor(link: string, company = '', role = ''): string {
@@ -127,6 +159,11 @@ export function load(): CsvRow[] {
 // Append one row, writing the header first when the file is new or empty.
 export function append(path: string, cols: readonly string[], row: Record<string, unknown>): void {
   const isNew = !existsSync(path) || statSync(path).size === 0
+  // A row written under an older, shorter header could never be read or migrated again.
+  const have = isNew ? cols : readDicts(decodeStrict(readFileSync(path))).cols
+  if (have.length !== cols.length || !cols.every((c, i) => c === have[i])) {
+    throw new Error(`${basename(path)} has other columns than this engine writes, so nothing was written. Run \`engine.ts ledger migrate\` first`)
+  }
   const full: Record<string, unknown> = {}
   for (const c of cols) full[c] = row[c] ?? ''
   appendFileSync(path, writeDicts(cols, [full], { header: isNew }), 'utf8')
@@ -147,36 +184,53 @@ function isDistinct(a: string | null, b: string | null | undefined): boolean {
 
 type Hit = CsvRow & { via?: string }
 
-// [matched_row, which_key] or [null, null].
-function match(company: string, role: string, link: string, rows: CsvRow[]): [CsvRow, string] | [null, null] {
-  const [source, jid, canon] = identify(link)
+// employerNo is the job number read on the employer's own page. companySite says the row applies on such a page and its
+// number is not read yet, so a same title alone does not end it.
+export type CheckOpts = { employerNo?: string; companySite?: boolean }
+
+// The rows with this company and title. It never fires on an empty norm on either side, because an empty norm matches
+// every other empty one. It never fires on a hidden client either: the invite key is that opening's key.
+function titleRows(company: string, role: string, jid: string | null, rows: CsvRow[]): CsvRow[] {
   const cn = normaliseCompany(company)
   const rn = normaliseRole(role)
+  if (!cn || !rn || cn === HIDDEN_CLIENT) return []
+  return rows.filter((r) => {
+    // The role is normalised now, not read from role_norm, so a row written under an older rule compares by the
+    // current one. A reservation has no company_norm.
+    const rcn = r['company_norm'] || normaliseCompany(r['company'])
+    return pyStrip(rcn) !== '' && rcn === cn && normaliseRole(r['role']) === rn && !isDistinct(jid, r['job_id'])
+  })
+}
+
+// [matched_row, which_key] or [null, null].
+function match(company: string, role: string, link: string, rows: CsvRow[], opts: CheckOpts = {}): [CsvRow, string] | [null, null] {
+  const [source, jid, canon] = identify(link)
   if (canon) {
     for (const r of rows) if (r['key'] === canon || r['link'] === canon) return [r, 'link']
   }
   if (source && jid) {
     for (const r of rows) if (r['source'] === source && r['job_id'] === jid) return [r, 'source:job_id']
   }
-  // Key 3 is the fuzzy one. It never fires on an empty norm on either side, because an empty
-  // norm matches every other empty one. It never fires on a hidden client either: the invite key is that opening's key.
-  if (cn && rn && cn !== HIDDEN_CLIENT) {
+  const no = normaliseEmployerNo(opts.employerNo)
+  const cn = normaliseCompany(company)
+  if (no && cn && cn !== HIDDEN_CLIENT) {
     for (const r of rows) {
-      // The role is normalised now, not read from role_norm, so a row written under an older rule compares by the
-      // current one. A reservation has no company_norm.
-      const rcn = r['company_norm'] || normaliseCompany(r['company'])
-      const rrn = normaliseRole(r['role'])
-      if (!pyStrip(rcn) || !pyStrip(rrn)) continue
-      if (rcn === cn && rrn === rn && !isDistinct(jid, r['job_id'])) return [r, 'company|role']
+      if ((r['company_norm'] || normaliseCompany(r['company'])) === cn && sameNumber(no, r['employer_no'] ?? '')) return [r, 'employer number']
     }
   }
+  // The title key is the fuzzy one. A number that got this far differs from every saved one, so only a row with no number
+  // still stands in the way: a missing number is never read as a different one. `stated` 2026-12-24
+  const same = titleRows(company, role, jid, rows)
+  const hit = no || opts.companySite ? same.find((r) => !normaliseEmployerNo(r['employer_no'])) : same[0]
+  if (hit) return [hit, 'company|role']
   return [null, null]
 }
 
 // The ledger row that already spent this opening, with a 'via' key, or null.
 // `source` and `jobId`, when given, are tried as key 2 before the link is parsed.
+// `opts` belongs to rows that apply on a company site. Without it the check works as it does for every other row.
 export function check(company: string, role: string, link: string,
-                      source: string | null = null, jobId: string | null = null): Hit | null {
+                      source: string | null = null, jobId: string | null = null, opts: CheckOpts = {}): Hit | null {
   const cn = normaliseCompany(company)
   // search.blocked_companies: never applied to under any title. A Hit with via 'blocked', so every caller treats it as spent.
   if (cn && cn !== HIDDEN_CLIENT && C.cfg().blocked_companies.some((b) => normaliseCompany(b) === cn)) {
@@ -188,8 +242,15 @@ export function check(company: string, role: string, link: string,
       if (r['source'] === source && r['job_id'] === String(jobId)) return { ...r, via: 'source:job_id' }
     }
   }
-  const [hit, how] = match(company, role, link, rows)
+  const [hit, how] = match(company, role, link, rows, opts)
   return hit ? { ...hit, via: how } : null
+}
+
+// True when this company and title went out before and every such row, reservations included, has an employer number. The
+// number on the employer's page then decides whether this is a new opening. `stated` 2026-12-24
+export function sameTitleOpen(company: string, role: string, link = ''): boolean {
+  const same = titleRows(company, role, identify(link)[1], [...load(), ...readReserved()])
+  return same.length > 0 && same.every((r) => normaliseEmployerNo(r['employer_no']) !== '')
 }
 
 type Fields = Record<string, string | undefined>
@@ -209,14 +270,14 @@ export function reservationFor(id: string): CsvRow | null {
   return readReserved().find((r) => r['id'] === id) ?? null
 }
 
-// The open reservation that stands in the way of this opening, by the same three keys `check` uses.
-function reservedHit(company: string, role: string, link: string, source: string | null = null, jobId: string | null = null): CsvRow | null {
+// The open reservation that stands in the way of this opening, by the same keys `check` uses.
+function reservedHit(company: string, role: string, link: string, source: string | null = null, jobId: string | null = null, opts: CheckOpts = {}): CsvRow | null {
   const rows = readReserved()
   if (source && jobId) {
     const r = rows.find((x) => x['source'] === source && x['job_id'] === String(jobId))
     if (r) return r
   }
-  return match(company, role, link, rows)[0]
+  return match(company, role, link, rows, opts)[0]
 }
 
 // Remove the reservations `drop` picks and return how many went. The caller holds the applied lock.
@@ -251,15 +312,17 @@ type Reserved = ['applied', Hit] | ['reserved', CsvRow] | ['ok', string]
 function reserveRow(f: Fields): Reserved {
   return locked(C.APPLIED, (): Reserved => {
     const company = f['company'] ?? '', role = f['role'] ?? '', link = f['link'] ?? ''
-    const [hit, how] = match(company, role, link, load())
+    const employerNo = normaliseEmployerNo(f['employer_no'])
+    const [hit, how] = match(company, role, link, load(), { employerNo })
     if (hit) return ['applied', { ...hit, via: how }]
-    const held = reservedHit(company, role, link)
+    const held = reservedHit(company, role, link, null, null, { employerNo })
     if (held) return ['reserved', held]
     const [s, jid, canon] = identify(link)
     const key = canon || keyFor(link, company, role)
     append(C.RESERVED, C.RESERVED_COLS, {
       key, source: f['source'] || s || '', job_id: jid || '', company, role, link: canon, id: f['id'] ?? '',
       session: sessionName(), date: strftime('%Y-%m-%d'), ts: isoSeconds(), age_minutes: ageMinutes(f['id'] ?? ''),
+      employer_no: employerNo, full_link: pyStrip(link),
     })
     return ['ok', key]
   })
@@ -268,14 +331,22 @@ function reserveRow(f: Fields): Reserved {
 // [existing_row_or_null, key]. Idempotent: recording an opening twice is a no-op.
 function recordRow(f: Fields): [Hit | null, string] {
   return locked(C.APPLIED, (): [Hit | null, string] => {
-    const rows = load()
-    const [hit, how] = match(f['company'] ?? '', f['role'] ?? '', f['link'] ?? '', rows)
-    if (hit) return [{ ...hit, via: how }, hit['key'] ?? '']
     const link = f['link'] ?? ''
+    // A record without a number takes it from this opening's own reservation, found by link or job id and never by title.
+    const own = readReserved().find((r) => { const how = match('', '', link, [r])[1]; return how === 'link' || how === 'source:job_id' })
+    const employerNo = normaliseEmployerNo(f['employer_no']) || normaliseEmployerNo(own?.['employer_no'])
+    // A form that went out is recorded beside an earlier one with its title, so only a sharper key says it is already here.
+    const spentBy = (rows: CsvRow[]): [CsvRow, string] | [null, null] => {
+      const m = match(f['company'] ?? '', f['role'] ?? '', link, rows, { employerNo })
+      return f['went_out'] && m[1] === 'company|role' ? [null, null] : m
+    }
+    const [hit, how] = spentBy(load())
+    if (hit) return [{ ...hit, via: how }, hit['key'] ?? '']
     const [s, jid, canon] = identify(link)
     const key = canon || keyFor(link, f['company'] ?? '', f['role'] ?? '')
-    const mine = (r: CsvRow): boolean => !!match(f['company'] ?? '', f['role'] ?? '', link, [r])[0]
-    const reserved = readReserved().find(mine)
+    // With a number in hand, a reservation that shares only the title is another opening's, so it stays.
+    const mine = (r: CsvRow): boolean => { const how = spentBy([r])[1]; return !!how && !(employerNo && how === 'company|role') }
+    const reserved = own ?? readReserved().find(mine)
     append(C.APPLIED, C.APPLIED_COLS, {
       key,
       source: f['source'] || s || '',
@@ -286,7 +357,7 @@ function recordRow(f: Fields): [Hit | null, string] {
       applied_date: f['applied_date'] || strftime('%Y-%m-%d'),
       status: f['status'] || 'applied',
       role_file: f['role_file'] ?? '', notes: f['notes'] ?? '',
-      age_minutes: reserved?.['age_minutes'] ?? '',
+      age_minutes: reserved?.['age_minutes'] ?? '', employer_no: employerNo, full_link: pyStrip(link),
     })
     if (reserved) dropReserved(mine)
     return [null, key]
@@ -295,11 +366,34 @@ function recordRow(f: Fields): [Hit | null, string] {
 
 // Append one application to the applied ledger and return its key.
 //
-// Fields: source, company, role, link, channel, applied_date, status, role_file, notes, job_id.
+// Fields: source, company, role, link, channel, applied_date, status, role_file, notes, job_id, employer_no, went_out.
+// went_out, when set, records the opening although an earlier one has its title, for a row that carries SAME_TITLE_NOTE.
 // Recording an opening that is already there writes nothing and returns the existing key.
 // An open reservation for the opening is promoted: its age_minutes goes into the new row and the reservation is deleted.
 export function record(fields: Fields): string {
   return recordRow(fields)[1]
+}
+
+// Fill the blank employer number of one applied row, and its link when the saved one lost its number. Returns what stands in
+// the way, or null once written.
+function setNumber(key: string, no: string, link: string): string | null {
+  return locked(C.APPLIED, () => {
+    const { cols, rows } = readDicts(decodeStrict(readFileSync(C.APPLIED)))
+    const r = rows.find((x) => x['key'] === key)
+    if (!r) return `no applied row has the key ${key}`
+    if (!cols.includes('employer_no')) return 'applied.csv has no employer_no column. Run `engine.ts ledger migrate`'
+    if (r['employer_no']) return `${key} already has the number ${r['employer_no']}`
+    const number = normaliseEmployerNo(no)
+    if (!number) return `${no} holds fewer than 3 digits`
+    if (link) {
+      const [source, jid, canon] = identify(link)
+      if (rows.some((x) => x !== r && (x['key'] === canon || x['link'] === canon))) return `another applied row has the link ${canon}`
+      Object.assign(r, { key: canon, link: canon, full_link: pyStrip(link) }, source ? { source, job_id: jid ?? '' } : {})
+    }
+    r['employer_no'] = number
+    writeAtomic(C.APPLIED, writeDicts(cols, rows, { extras: 'raise' }))
+    return null
+  })
 }
 
 // Add `unreserved <date>: <reason>` to the prospects row. prospects.csv belongs to ingest, so this takes ingest's lock
@@ -329,18 +423,21 @@ const reservedLine = (r: CsvRow): string =>
 
 // ------------------------------------------------------------------------ CLI
 
-const MAIN_USAGE = 'usage: engine.ts dedupe [-h] {check,record,distinct,reserve,unreserve} ...\n'
+const MAIN_USAGE = 'usage: engine.ts dedupe [-h] {check,record,distinct,reserve,unreserve,set-number} ...\n'
 const RESERVE_USAGE = 'usage: engine.ts dedupe reserve [-h] --id ID --company COMPANY --role ROLE\n' +
-                      '                                --link LINK [--channel CHANNEL] [--source SOURCE]\n'
+                      '                                --link LINK [--channel CHANNEL] [--source SOURCE]\n' +
+                      '                                [--employer-no N]\n'
 const UNRESERVE_USAGE = 'usage: engine.ts dedupe unreserve [-h] --id ID --reason REASON\n'
+const SET_NUMBER_USAGE = 'usage: engine.ts dedupe set-number [-h] --key KEY --employer-no N [--link LINK]\n'
 const DISTINCT_USAGE = 'usage: engine.ts dedupe distinct [-h] --reason REASON job_id_a job_id_b\n'
 const CHECK_USAGE = 'usage: engine.ts dedupe check [-h] [--source SOURCE] [--job-id JOB_ID]\n' +
+                    '                              [--employer-no N] [--company-site]\n' +
                     '                              company role link\n'
 const RECORD_USAGE = 'usage: engine.ts dedupe record [-h] [--source SOURCE] --company COMPANY\n' +
                      '                               --role ROLE --link LINK --channel CHANNEL\n' +
                      '                               [--job-id JOB_ID] [--applied-date APPLIED_DATE]\n' +
                      '                               [--status STATUS] [--role-file ROLE_FILE]\n' +
-                     '                               [--notes NOTES]\n'
+                     '                               [--notes NOTES] [--employer-no N]\n'
 
 const MAIN_HELP = MAIN_USAGE + `
 One place that answers: have we already applied to this?
@@ -350,13 +447,18 @@ an ATS requisition number. None of them agree, and the same role is routinely po
 them at once. So the answer lives in the applied ledger (\`constants.APPLIED\`), and everything
 asks this module rather than re-deriving the logic. \`stated\` 2026-09-08
 
-Three identity keys, checked in this order. The first hit wins:
+Four identity keys, checked in this order. The first hit wins:
 
-  1. canonical link          exact, after stripping query strings and tracking
+  1. canonical link          exact, after stripping tracking. A generic address keeps its query numbers
   2. source:job_id           for example waas:91111, linkedin:4400000000
-  3. company_norm|role_norm  catches the same role reached from two sources
+  3. company + employer_no   the job number on the employer's own page
+  4. company_norm|role_norm  catches the same role reached from two sources
 
-Key 3 is deliberately fuzzy and deliberately last. It stops a LinkedIn Easy Apply and a Work at
+Key 4 gives way only when --employer-no differs from the number of every earlier row with that company and title. A row
+with no number never counts as different. With --company-site and no number, a title whose earlier rows all have one
+prints SAME TITLE and exits 0: read the number on the employer's page and check again. \`stated\` 2026-12-24
+
+Key 4 is deliberately fuzzy and deliberately last. It stops a LinkedIn Easy Apply and a Work at
 a Startup founder message going out for the same opening a day apart.
 
 Usage (through engine.ts)
@@ -371,12 +473,13 @@ employer site before any send. \`record\` turns the reservation into an applied 
 it once the employer site shows nothing was sent. \`stated\` 2026-11-02
 
 positional arguments:
-  {check,record,distinct,reserve,unreserve}
+  {check,record,distinct,reserve,unreserve,set-number}
     check         has this already been applied to, or reserved? exit 2 when it has
     record        write an application into the applied ledger
-    distinct      record that two job ids are different openings, so key 3 skips the pair
+    distinct      record that two job ids are different openings, so key 4 skips the pair
     reserve       write a reservation just before the final submit click
     unreserve     withdraw a reservation and note the reason on the prospects row
+    set-number    fill a blank employer number on an applied row
 
 options:
   -h, --help      show this help message and exit
@@ -392,6 +495,8 @@ options:
   -h, --help       show this help message and exit
   --source SOURCE
   --job-id JOB_ID
+  --employer-no N  the job number on the employer's own page
+  --company-site   the row applies on a company site and its number is not read yet
 `
 
 const RECORD_HELP = RECORD_USAGE + `
@@ -407,6 +512,7 @@ options:
   --status STATUS
   --role-file ROLE_FILE
   --notes NOTES
+  --employer-no N       the job number on the employer's own page. Taken from the reservation when left out
 `
 
 const RESERVE_HELP = RESERVE_USAGE + `
@@ -422,6 +528,7 @@ options:
   --link LINK
   --channel CHANNEL
   --source SOURCE
+  --employer-no N    the job number on the employer's own page
 `
 
 const UNRESERVE_HELP = UNRESERVE_USAGE + `
@@ -434,9 +541,20 @@ options:
   --reason REASON
 `
 
+const SET_NUMBER_HELP = SET_NUMBER_USAGE + `
+Fills the employer number of one applied row that has none. With --link it also replaces a saved link that lost its number.
+Exits 2 and writes nothing on an unknown key, a number already set or a link another row holds.
+
+options:
+  -h, --help       show this help message and exit
+  --key KEY        the row's key in applied.csv
+  --employer-no N
+  --link LINK
+`
+
 const DISTINCT_HELP = DISTINCT_USAGE + `
-Records a pair the candidate confirmed is two openings, although key 3 reads them as one.
-Writes distinct.csv in the ledger folder. Key 3 then skips that pair in check and in record.
+Records a pair the candidate confirmed is two openings, although key 4 reads them as one.
+Writes distinct.csv in the ledger folder. Key 4 then skips that pair in check and in record.
 
 positional arguments:
   job_id_a
@@ -457,10 +575,10 @@ function looksLikeOption(a: string): boolean {
   return a.length > 1 && a.startsWith('-') && !NEGATIVE_NUMBER.test(a) && !a.includes(' ')
 }
 
-// Parse one subparser's arguments: long options that each take one value, plus positionals.
+// Parse one subparser's arguments: long options that each take one value, `flags` that take none, plus positionals.
 // Option names may be abbreviated to a unique prefix, as in argparse.
-export function parseSub(argv: string[], opts: string[]): { values: Map<string, string>; positional: string[] } {
-  const longs = ['--help', ...opts]
+export function parseSub(argv: string[], opts: string[], flags: string[] = []): { values: Map<string, string>; positional: string[] } {
+  const longs = ['--help', ...opts, ...flags]
   const values = new Map<string, string>()
   const positional: string[] = []
   for (let i = 0; i < argv.length; i++) {
@@ -475,7 +593,10 @@ export function parseSub(argv: string[], opts: string[]): { values: Map<string, 
     if (!matches.length) throw new UsageError(`unrecognized arguments: ${a}`)
     const opt = matches[0]
     if (opt === '--help') throw new Help()
-    if (eq >= 0) values.set(opt, a.slice(eq + 1))
+    if (flags.includes(opt)) {
+      if (eq >= 0) throw new UsageError(`argument ${opt}: ignored explicit argument '${a.slice(eq + 1)}'`)
+      values.set(opt, 'true')
+    } else if (eq >= 0) values.set(opt, a.slice(eq + 1))
     else if (i + 1 < argv.length && !looksLikeOption(argv[i + 1])) values.set(opt, argv[++i])
     else throw new UsageError(`argument ${opt}: expected one argument`)
   }
@@ -494,10 +615,10 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     out(MAIN_HELP)
     return 0
   }
-  if (!['check', 'record', 'distinct', 'reserve', 'unreserve'].includes(cmd)) {
+  if (!['check', 'record', 'distinct', 'reserve', 'unreserve', 'set-number'].includes(cmd)) {
     return looksLikeOption(cmd)
       ? err(MAIN_USAGE, prog, `unrecognized arguments: ${argv.join(' ')}`)
-      : err(MAIN_USAGE, prog, `argument cmd: invalid choice: '${cmd}' (choose from check, record, distinct, reserve, unreserve)`)
+      : err(MAIN_USAGE, prog, `argument cmd: invalid choice: '${cmd}' (choose from check, record, distinct, reserve, unreserve, set-number)`)
   }
   const rest = argv.slice(1)
 
@@ -524,7 +645,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
 
   if (cmd === 'reserve') {
     let p: ReturnType<typeof parseSub>
-    try { p = parseSub(rest, ['--id', '--company', '--role', '--link', '--channel', '--source']) } catch (e) {
+    try { p = parseSub(rest, ['--id', '--company', '--role', '--link', '--channel', '--source', '--employer-no']) } catch (e) {
       if (e instanceof Help) { out(RESERVE_HELP); return 0 }
       if (e instanceof UsageError) return err(RESERVE_USAGE, `${prog} reserve`, e.message)
       throw e
@@ -533,7 +654,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     if (order.length) return err(RESERVE_USAGE, `${prog} reserve`, `the following arguments are required: ${order.join(', ')}`)
     if (p.positional.length) return err(RESERVE_USAGE, `${prog} reserve`, `unrecognized arguments: ${p.positional.join(' ')}`)
     const v = (o: string): string => p.values.get(o) ?? ''
-    const [kind, x] = reserveRow({ id: v('--id'), company: v('--company'), role: v('--role'), link: v('--link'), source: v('--source') })
+    const [kind, x] = reserveRow({ id: v('--id'), company: v('--company'), role: v('--role'), link: v('--link'), source: v('--source'), employer_no: v('--employer-no') })
     if (kind === 'applied') { out(appliedLine(x)); return 2 }
     if (kind === 'reserved') { out(reservedLine(x)); return 2 }
     out(`reserved ${x}\n`)
@@ -559,9 +680,25 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     return 0
   }
 
+  if (cmd === 'set-number') {
+    let p: ReturnType<typeof parseSub>
+    try { p = parseSub(rest, ['--key', '--employer-no', '--link']) } catch (e) {
+      if (e instanceof Help) { out(SET_NUMBER_HELP); return 0 }
+      if (e instanceof UsageError) return err(SET_NUMBER_USAGE, `${prog} set-number`, e.message)
+      throw e
+    }
+    const order = ['--key', '--employer-no'].filter((o) => !p.values.has(o))
+    if (order.length) return err(SET_NUMBER_USAGE, `${prog} set-number`, `the following arguments are required: ${order.join(', ')}`)
+    if (p.positional.length) return err(SET_NUMBER_USAGE, `${prog} set-number`, `unrecognized arguments: ${p.positional.join(' ')}`)
+    const problem = setNumber(p.values.get('--key')!, p.values.get('--employer-no')!, p.values.get('--link') ?? '')
+    if (problem) { out(`NOT SET - ${problem}\n`); return 2 }
+    out(`set ${p.values.get('--key')}\n`)
+    return 0
+  }
+
   if (cmd === 'check') {
     let p: ReturnType<typeof parseSub>
-    try { p = parseSub(rest, ['--source', '--job-id']) } catch (e) {
+    try { p = parseSub(rest, ['--source', '--job-id', '--employer-no'], ['--company-site']) } catch (e) {
       if (e instanceof Help) { out(CHECK_HELP); return 0 }
       if (e instanceof UsageError) return err(CHECK_USAGE, `${prog} check`, e.message)
       throw e
@@ -572,15 +709,20 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     }
     if (p.positional.length > 3) return err(CHECK_USAGE, `${prog} check`, `unrecognized arguments: ${p.positional.slice(3).join(' ')}`)
     const [company, role, link] = p.positional
-    const hit = check(company, role, link, p.values.get('--source') ?? null, p.values.get('--job-id') ?? null)
+    const opts: CheckOpts = { employerNo: p.values.get('--employer-no'), companySite: p.values.has('--company-site') }
+    const hit = check(company, role, link, p.values.get('--source') ?? null, p.values.get('--job-id') ?? null, opts)
     if (hit) {
       out(appliedLine(hit))
       return 2
     }
-    const held = reservedHit(company, role, link, p.values.get('--source') ?? null, p.values.get('--job-id') ?? null)
+    const held = reservedHit(company, role, link, p.values.get('--source') ?? null, p.values.get('--job-id') ?? null, opts)
     if (held) {
       out(reservedLine(held))
       return 2
+    }
+    if (opts.companySite && !normaliseEmployerNo(opts.employerNo) && sameTitleOpen(company, role, link)) {
+      out("SAME TITLE  the employer number decides\n  Read it on the employer's page, then check again with --employer-no.\n")
+      return 0
     }
     out('not applied - clear to proceed\n')
     out(`  company_norm=${pyStr([normaliseCompany(company)]).slice(1, -1)}  role_norm=${pyStr([normaliseRole(role)]).slice(1, -1)}\n`)
@@ -591,7 +733,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   let p: ReturnType<typeof parseSub>
   try {
     p = parseSub(rest, ['--source', '--company', '--role', '--link', '--channel', '--job-id',
-                        '--applied-date', '--status', '--role-file', '--notes'])
+                        '--applied-date', '--status', '--role-file', '--notes', '--employer-no'])
   } catch (e) {
     if (e instanceof Help) { out(RECORD_HELP); return 0 }
     if (e instanceof UsageError) return err(RECORD_USAGE, `${prog} record`, e.message)
@@ -605,7 +747,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   const [hit, key] = recordRow({
     source: v('--source'), company: v('--company'), role: v('--role'), link: v('--link'), channel: v('--channel'),
     job_id: v('--job-id'), applied_date: v('--applied-date'), status: v('--status', 'applied'),
-    role_file: v('--role-file'), notes: v('--notes'),
+    role_file: v('--role-file'), notes: v('--notes'), employer_no: v('--employer-no'),
   })
   if (hit) {
     out(`NOT RECORDED - already present via ${hit.via} (${pyStr(hit['applied_date'])})\n`)

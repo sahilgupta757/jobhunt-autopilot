@@ -364,7 +364,7 @@ type Row = Record<string, string | null>
 type PerQuery = { q: string; pages: number; kept: number; discarded: number; discarded_titles: string[] }
 type Summary = {
   status: string; reason: string; lane: string; route: string; firing: string; window: string; windowFromLast: boolean; seconds: number; requests: number; views: number
-  cards_seen: number; kept: number; dropped: number; jd_expected: number; known: number; backlog: number; backlog_read: number; jd_saved: number; jd_failed: number; over_cap: number; truncated: boolean; off: string; offKind: string; throttle?: { status: number; retry_after: string; body: string }
+  cards_seen: number; kept: number; dropped: number; jd_expected: number; known: number; backlog: number; backlog_read: number; jd_saved: number; jd_failed: number; over_cap: number; same_title: number; truncated: boolean; off: string; offKind: string; throttle?: { status: number; retry_after: string; body: string }
   alPass: { q: string; ids: number; pages: number; complete: boolean }[]; perQuery: PerQuery[]; collapsed: string[]
 }
 type Res = { sum: Summary; files: string[] }
@@ -377,6 +377,15 @@ function windowFor(lane: Lane): { window: string; fromLast: boolean } {
   const at = Date.parse(engine('session', 'last-started').out)
   if (!Number.isNaN(at) && Date.now() - at > 86400e3) return { window: 'r' + Math.min(604800, Math.floor((Date.now() - at) / 1000)), fromLast: true }
   return { window: C.cfg().linkedin_ex_posted_within, fromLast: false }
+}
+
+// What the applied ledger says of one card. An external card whose title went out before is kept while the employer's number can
+// still tell the two apart. Easy Apply shows no employer page, so there a same title is left out. `stated` 2026-12-24
+type Spent = 'clear' | 'spent' | 'same title' | 'number decides'
+export function spentState(lane: string, company: string, title: string, link: string): Spent {
+  const r = engine('dedupe', 'check', company, title, link, ...(lane === 'linkedin-ex' ? ['--company-site'] : []))
+  if (r.code === 2) return /^ALREADY APPLIED {2}via company\|role /mu.test(r.out) ? 'same title' : 'spent'
+  return r.out.startsWith('SAME TITLE') ? 'number decides' : 'clear'
 }
 
 // One sweep for the lanes given. The guest route sweeps one lane a call, the signed-in route both at once in the wider window, and each
@@ -392,14 +401,14 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
   const eaOnly = lanes.length === 1 && lanes[0] === 'linkedin-ea'
   const exIn = lanes.includes('linkedin-ex')
   const sums = new Map<Lane, Summary>(lanes.map((l) => [l, { status: 'ok', reason: '', lane: l, route: src.guest ? 'guest' : 'signed', firing, window, windowFromLast: wins.get(l)!.fromLast, seconds: 0, requests: 0, views: 0,
-    cards_seen: 0, kept: 0, dropped: 0, jd_expected: 0, known: 0, backlog: 0, backlog_read: 0, jd_saved: 0, jd_failed: 0, over_cap: 0, truncated: false, off: '', offKind: '', alPass: [], perQuery: [], collapsed: [] }]))
+    cards_seen: 0, kept: 0, dropped: 0, jd_expected: 0, known: 0, backlog: 0, backlog_read: 0, jd_saved: 0, jd_failed: 0, over_cap: 0, same_title: 0, truncated: false, off: '', offKind: '', alPass: [], perQuery: [], collapsed: [] }]))
   ctx.deadline = deadline; ctx.throttle = undefined
   const reqs0 = ctx.reqs, views0 = ctx.views
   type R = Row & { _page: string; _q: string; _id: string; _lane: Lane }
   const rows: R[] = []
   const seen = new Set<string>() // ids already judged in this sweep
   const al = new Set<string>() // ids the guest Easy Apply pass found (ex lane)
-  const spent = new Map<string, boolean>()
+  const spent = new Map<string, Spent>()
   let halt: Off | Stop | null = null
   let searchCut = false, jdCut = false
 
@@ -447,15 +456,17 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
         if (!lane) continue // a lane this sweep does not work
         sums.get(lane)!.cards_seen++
         const link = `https://www.linkedin.com/jobs/view/${c.id}/`
-        if (!spent.has(c.id)) spent.set(c.id, engine('dedupe', 'check', c.company, c.title, link).code === 2)
-        if (spent.get(c.id)) continue
+        const state = spent.get(`${lane} ${c.id}`) ?? spentState(lane, c.company, c.title, link)
+        spent.set(`${lane} ${c.id}`, state)
+        if (state === 'same title') sums.get(lane)!.same_title++
+        if (state === 'spent' || state === 'same title') continue
         if (adjacent) adj.set(lane, (adj.get(lane) ?? 0) + 1)
         const ex = lane === 'linkedin-ex'
         const caveat = !ex ? '' : src.guest ? `external_ats: absent from the Easy Apply pass for this keyword, which ${alComplete ? 'ended on a zero-length page, so firm evidence' : 'did not reach its end, so weak evidence'}` : 'external_ats: the signed-in card shows no Easy Apply label'
         rows.push({
           _page: `${q}\u0000${page}`, _q: q, _id: c.id, _lane: lane,
           source: 'linkedin', channel: ex ? 'external_ats' : 'easy_apply', company: c.company, role: c.title, location: c.location, link, posted_at: c.postedAt,
-          notes: [adjacent && 'adjacent', c.company === 'UNPARSED' && 'company name did not parse', c.postedNote, caveat].filter(Boolean).join('; '),
+          notes: [adjacent && 'adjacent', c.company === 'UNPARSED' && 'company name did not parse', c.postedNote, caveat, state === 'number decides' && C.SAME_TITLE_NOTE].filter(Boolean).join('; '),
           drop_reason: JUNIOR.test(c.title) ? 'internship, trainee or fresher role, by its title' : null,
         })
         rec.kept++
@@ -616,7 +627,7 @@ async function sweep(out: string, lanesIn: Lane[], budgetS: number): Promise<num
   const hard = setTimeout(() => { console.log('LH-SWEEP timeout'); process.exit(3) }, hardMs(budgetS))
   let worst = 0
   const say = ({ sum: s }: Res) => {
-    console.log(`${s.status} ${s.lane} (${s.route})${s.reason ? ': ' + s.reason : ''}. cards seen ${s.cards_seen}, kept ${s.kept}, dropped ${s.dropped}, requests ${s.requests}, views ${s.views}, JDs ${s.jd_saved} of ${s.jd_expected}, known ${s.known}, backlog read ${s.backlog_read} of ${s.backlog}, over cap ${s.over_cap}, ${s.seconds}s, window ${s.window}${s.truncated ? ', stopped at the time or request budget' : ''}${s.off && s.status === 'ok' ? ', JD reads stopped: ' + s.off : ''}`)
+    console.log(`${s.status} ${s.lane} (${s.route})${s.reason ? ': ' + s.reason : ''}. cards seen ${s.cards_seen}, kept ${s.kept}, dropped ${s.dropped}, requests ${s.requests}, views ${s.views}, JDs ${s.jd_saved} of ${s.jd_expected}, known ${s.known}, backlog read ${s.backlog_read} of ${s.backlog}, over cap ${s.over_cap}, same title left out ${s.same_title}, ${s.seconds}s, window ${s.window}${s.truncated ? ', stopped at the time or request budget' : ''}${s.off && s.status === 'ok' ? ', JD reads stopped: ' + s.off : ''}`)
     if (['checkpoint', 'throttle', 'authwall'].includes(s.offKind)) worst = 4
     if (s.offKind === 'checkpoint') console.log(`LH-OFF ${s.lane} checkpoint: ${s.off}. Start the cooldown: node process/engine.ts --session <run> outreach stop --reason "${s.off}"`)
   }
@@ -659,9 +670,9 @@ async function huntSweep(S: string, lanesIn: Lane[], budgetS: number): Promise<n
       out(`LH-OFF ${lane} checkpoint: ${sum.off}`.slice(0, 200)); out(`LH-SWEEP ${lane} security`)
       return
     }
-    if (sum.status === 'partial') { eng('session', 'sweep', lane, 'status=partial', `reason=${sum.reason}`); out(`LH-SWEEP ${lane} partial ${sum.kept} (known ${sum.known}, backlog read ${sum.backlog_read} of ${sum.backlog}${sum.over_cap ? `, ${sum.over_cap} over the find cap left out` : ''}): ${sum.reason}`.slice(0, 200)); return }
+    if (sum.status === 'partial') { eng('session', 'sweep', lane, 'status=partial', `reason=${sum.reason}`); out(`LH-SWEEP ${lane} partial ${sum.kept} (known ${sum.known}, backlog read ${sum.backlog_read} of ${sum.backlog}${sum.over_cap ? `, ${sum.over_cap} over the find cap left out` : ''}, same title left out ${sum.same_title}): ${sum.reason}`.slice(0, 200)); return }
     eng('session', 'sweep', lane, 'status=ok')
-    out(`LH-SWEEP ${lane} ok ${sum.kept} (known ${sum.known}, backlog read ${sum.backlog_read} of ${sum.backlog})${sum.truncated ? ' (time budget reached)' : ''}${sum.over_cap ? ` (${sum.over_cap} over the find cap left out)` : ''}`)
+    out(`LH-SWEEP ${lane} ok ${sum.kept} (known ${sum.known}, backlog read ${sum.backlog_read} of ${sum.backlog})${sum.truncated ? ' (time budget reached)' : ''}${sum.over_cap ? ` (${sum.over_cap} over the find cap left out)` : ''}, same title left out ${sum.same_title}`)
     if (sum.off) out(`LH-OFF ${lane} ${sum.offKind} on a JD read: ${sum.off}`.slice(0, 200))
   }
   try {

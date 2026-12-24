@@ -39,7 +39,7 @@ Write nothing else. Never edit a CSV, a runner or any file in `<S>` other than y
 2. Use Chrome only when the runner's recipe needs it. Pin Chrome and open your own tab as `### Browser rules` in `process/instructions.md` says, and never touch another agent's tab. Close your tab when the sweep is done.
 3. Never carry on in another window and never use the built-in browser pane. If Chrome is not connected or fails, report and stop.
 4. Set `drop_reason` only for a hard filter in R1. Leave out `prelim`, `match`, `semantic` and the five match parts. On the `naukri` lane set no `drop_reason` at all, because the lane answers every invite and the matcher decides which get Not interested.
-5. Leave out a row that `node process/engine.ts dedupe check "<company>" "<role>" "<link>"` exits 2 on.
+5. Leave out a row that `node process/engine.ts dedupe check "<company>" "<role>" "<link>"` exits 2 on. Add `--company-site` for a row whose channel is `external_ats`, and for no other row. When it prints `SAME TITLE`, keep the row and put `same title as an earlier application, the employer number decides` in its `notes`. Report as `same title left out <n>` how many rows it refused with `via company|role`. `stated` 2026-12-24
 6. If the result set stalls under about six cards on every query while other sources run, report a probable throttle and stop. Do not spend calls exhausting load paths.
 7. Any subagent you start runs on Sonnet or Opus, with `model` passed explicitly.
 

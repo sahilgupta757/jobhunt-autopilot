@@ -589,6 +589,9 @@ export const EA_FLOOR_REASON = 'HELD: easy apply floor, outreach works it' // R1
 export const NS_FLOOR_REASON = 'HELD: naukri search floor, outreach works it'
 export const DECLINED_PREFIX = 'declined (Not interested):' // ingest's note on a Naukri invite the applier answered with Not interested
 export const HELD_AGED = 'held too long' // ingest age's note on a held row it retired
+// A swept row kept although its company and title went out before: the number on the employer's page decides. `stated` 2026-12-24
+export const SAME_TITLE_NOTE = 'same title as an earlier application, the employer number decides'
+export const EARLIER_NOTE = 'already applied before this run'
 export const SWEEP_ROW_REQUIRED = ['source', 'channel', 'company', 'role', 'link'] as const
 export const STAGE_REQUIRED: Record<string, readonly string[]> = {
   sweep: ['source', 'firing', 'rows'],
@@ -636,9 +639,9 @@ export const PROSPECT_COLS = ['id', 'date_found', 'source', 'channel', 'company'
   'status', 'applied_date', 'message_file', 'response', 'response_date', 'notes', 'override',
   'reviewed', 'posted_at'] as const
 export const APPLIED_COLS = ['key', 'source', 'job_id', 'company', 'company_norm', 'role', 'role_norm', 'link', 'channel',
-  'applied_date', 'status', 'role_file', 'notes', 'age_minutes'] as const
+  'applied_date', 'status', 'role_file', 'notes', 'age_minutes', 'employer_no', 'full_link'] as const
 export const RESERVED_COLS = ['key', 'source', 'job_id', 'company', 'role', 'link', 'id', 'session', 'date', 'ts',
-  'age_minutes'] as const
+  'age_minutes', 'employer_no', 'full_link'] as const
 export const DISTINCT_COLS = ['job_id_a', 'job_id_b', 'date', 'reason'] as const
 // contacted.csv: one row per person an /outreach run has read, answered or found through a post.
 // `post_url` is the post a prospecting run found them by. A row written before the column existed reads

@@ -120,7 +120,7 @@ Confirm the URL changed to the vendor's success path before recording anything. 
 
 ```bash
 node process/engine.ts dedupe record --source <source> --company "<company>" --role "<role>" \
-    --link "<link>" --channel <external_ats|direct> --role-file "<role file>"
+    --link "<link>" --channel <external_ats|direct> --role-file "<role file>" --employer-no "<id on the page>"
 ```
 
 ## Known quirks

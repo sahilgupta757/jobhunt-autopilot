@@ -130,24 +130,37 @@ One row per opening actually spent. It is the guard against applying twice. Writ
 | `status` | `applied` unless the caller says otherwise |
 | `role_file`, `notes` | Free text from the caller |
 | `age_minutes` | Minutes between `posted_at` and the reservation, which is written just before the final submit click. Empty when the row had no posting time |
+| `employer_no` | The job number on the employer's own page, as letters and digits. Empty when the page showed none or nobody saved it. `stated` 2026-12-24 |
+| `full_link` | The link as given, before the canonical cut. `stated` 2026-12-24 |
 
-`engine.ts dedupe check "<company>" "<role>" "<link>"` tries three keys in order, and the first hit
-wins. They are the canonical link, then `source:job_id`, then `company_norm|role_norm`. Exit 2
+`engine.ts dedupe check "<company>" "<role>" "<link>"` tries four keys in order, and the first hit
+wins. They are the canonical link, then `source:job_id`, then the company with `employer_no`, then
+`company_norm|role_norm`. An unknown host's link drops its query when the path holds a run of 3 digits. Otherwise it
+keeps each query value with such a run, sorted, whatever its name. `--employer-no N` gives the number on the
+employer's page. The title key then blocks only on an earlier row with no number, because a missing number is
+never read as a different one. `R-116490` and `116490` are one number. `--company-site` marks a row whose number is not read
+yet: when every earlier row with that title has one, `check` prints `SAME TITLE` and exits 0. Without either
+option the title key blocks as before. `stated` 2026-12-24 Exit 2
 means the opening is already spent, or has an open reservation and prints a `RESERVED` line. `validate` fails when a prospects row in `SPENT` has no ledger
 row.
 A company named in `search.blocked_companies` is refused under any title: `check` prints `BLOCKED company: on search.blocked_companies` and exits 2, and every caller of `dedupe.check` treats it as spent. `stated` 2026-11-23
 
 `engine.ts dedupe distinct <job_id_a> <job_id_b> --reason <text>` appends a pair to `L/distinct.csv`
 (`DISTINCT_COLS`: `job_id_a`, `job_id_b`, `date`, `reason`). Use it only when the candidate has said
-two openings differ although key 3 reads them as one. Key 3 then skips that pair in `check` and in
-`record`, in either order. Keys 1 and 2 are unchanged. The engine is the only writer. `ours` 2026-10-28
+two openings differ although key 4 reads them as one. Key 4 then skips that pair in `check` and in
+`record`, in either order. The other keys are unchanged. The engine is the only writer. `ours` 2026-10-28
 
-`engine.ts dedupe reserve --id <id> --company C --role R --link L [--channel CH] [--source S]` writes
+`engine.ts dedupe set-number --key <key> --employer-no N [--link L]` fills a blank `employer_no` on one applied row,
+and `--link` replaces a saved link that lost its number. It exits 2 and writes nothing on an unknown key, a
+number already set or a link another row holds. `stated` 2026-12-24
+
+`engine.ts dedupe reserve --id <id> --company C --role R --link L [--channel CH] [--source S]
+[--employer-no N]` writes
 one row to `L/reserved.csv` just before the final submit click (`RESERVED_COLS`: `key`, `source`,
-`job_id`, `company`, `role`, `link`, `id`, `session`, `date`, `ts`, `age_minutes`). `--channel` is
+`job_id`, `company`, `role`, `link`, `id`, `session`, `date`, `ts`, `age_minutes`, `employer_no`, `full_link`). `--channel` is
 accepted and not stored. `reserve` exits 2 and writes nothing when the opening is spent or already
 reserved. `dedupe record` promotes the reservation into an `applied.csv` row with its `age_minutes`
-and deletes it. `dedupe unreserve --id <id> --reason <text>` deletes it and adds `unreserved <date>:
+and `employer_no`, and deletes it. `dedupe unreserve --id <id> --reason <text>` deletes it and adds `unreserved <date>:
 <reason>` to the prospects row, and is for a form the employer site shows was not sent. A
 reservation that is still open means a run may have sent the form, so its row is held with a reason
 that starts `STOPPED:`. `ours` 2026-11-02
@@ -489,7 +502,7 @@ The ingest commands outside the stage files are these.
    sync as `release`. `ours` 2026-10-16 `reopen` also takes an `applied` row when `dedupe check` finds no
    applied.csv entry for it by any key (a recorded `dedupe distinct` pair counts). It sets that row to
    `ready`, empties `applied_date` and appends the same note. Otherwise it exits 1. `ours` 2026-10-28
-   `node process/engine.ts ingest sent <id> ... --reason R` takes `held`, `blocked_info`, `ready` and
+   `node process/engine.ts ingest sent <id> ... --reason R [--employer-no N]` takes `held`, `blocked_info`, `ready` and
    `scored` rows. It records each opening with `dedupe record` when it is not recorded yet. It then sets
    the row to `applied` with today's `applied_date`, and appends `sent by hand <YYYY-MM-DD>: <reason>`.
    It has the same exit code, lock and board sync as `skip`. `ours` 2026-10-23
@@ -720,7 +733,7 @@ A Naukri invite row has `source` `naukri`, `channel` `direct` and no `drop_reaso
 invite. Its `link` is `https://www.naukri.com/mnjuser/inbox#<invite key>`, where the invite key is the first 12 hex
 characters of the SHA-256 of the card's `data-uniqueid`, computed in the page, so the raw id never reaches the
 ledger. The fragment is part of the canonical link, and `dedupe` reads the key as the `job_id`.
-An agency invite that hides its client has the company `Client not named (<agency>)`, and `dedupe` skips key 3 for
+An agency invite that hides its client has the company `Client not named (<agency>)`, and `dedupe` skips key 4 for
 it. The sweep also writes the invite's full JD to `my-sessions/ledger/roles/naukri-<invite key>.jd.md`. `stated` 2026-11-02 The `remote_boards` lane is written by `engine.ts boards sweep`, not by an agent. It writes one file, `<firing>-remote_boards-1.json`, and stages each JD at `my-sessions/ledger/roles/board-<first 12 hex of sha256 of link>.jd.md`, with `<!-- source: <link>, read <date> -->` on the first line. It reads `L/boards-fetched.json` and writes it after a real run. `--dry-run` writes nothing. `ours` 2026-11-10 The `hirist` lane's script writes `<firing>-hirist-1.json` and stages each JD at `my-sessions/ledger/roles/hirist-<job id>.jd.md`, where the job id is the trailing number of the row's link `https://www.hirist.tech/j/<slug>-<job id>`. `ours` 2026-11-26 The `naukri_search` lane's script, `process/tools/naukri.ts search-sweep`, writes `<firing>-naukri_search-1.json` and stages each JD at `my-sessions/ledger/roles/naukri-search-<job id>.jd.md`, where the job id is the trailing number of the row's link `https://www.naukri.com/job-listings-<slug>-<job id>`, written with no query string. Its rows have id prefix `NS`, `channel` `direct` and no score exemption. Its stdout line is `NS-SWEEP ok <kept>`, `NS-SWEEP security`, `NS-SWEEP signed-out` or `NS-SWEEP fallback <reason>`. `ours` 2026-12-13 The `linkedin-ea` and `linkedin-ex` lanes' script, `process/tools/li-harvest.ts hunt-sweep`, writes `<firing>-<lane>-<n>.json` for each results page that kept a row, and stages each JD at `my-sessions/ledger/roles/linkedin-<id>.jd.md`, where `<id>` is the job id in the row's canonical link. One signed-in sweep writes both lanes' files, and a row's lane follows its `channel`. Its stdout lines are in `### li-harvest` below. A sweep that stops partway still stages every row it found. Some JD files may be missing, and the matcher fetches those itself. `stated` 2026-11-28
 
 `drop_reason` is for a hard filter only, never a score. ingest assigns the id and runs prelim. It
@@ -791,7 +804,7 @@ reads a `scored` file for a row already `scored` as a resume update. It changes 
 
 ### apply
 
-`outcome` is one of `OUTCOMES`. `applied` needs `applied_date`. `held` needs `reasons`, a list
+`outcome` is one of `OUTCOMES`. `employer_no` is optional and holds the job number on the employer's page. `stated` 2026-12-24 `applied` needs `applied_date`. `held` needs `reasons`, a list
 with one line for each clean-form rule that failed, or `question` when the bank cannot answer one.
 The older `blocked_info` needs `question`. A reason for an account wall has the shape `ACCOUNT: <vendor or site> at <host>, sign up at <full apply page URL>`. It is written
 with outcome `held`. Ingest sets the row to `account`, or to `held` when its notes already hold `released <date>, account created`, because `OUTCOMES` has no account outcome. `stated` 2026-11-26 A reason that needs a site permission is
