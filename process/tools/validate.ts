@@ -322,7 +322,7 @@ function prospectRows(rows: CsvRow[], errs: string[], warns: Warns): void {
       } else if (st === 'skipped' && c.match_floor > 0 && mI !== null && mI >= c.match_floor && !notes.includes(C.HELD_PREFIX) &&
                  !notes.includes('closed at apply') && !notes.includes('posting closed') &&
                  !notes.includes(C.POSTED_AGED_NOTE) &&
-                 !notes.includes('candidate skip:')) {
+                 !notes.includes('candidate skip:') && !notes.includes(C.ACCOUNT_SKIP_NOTE) && !notes.includes(C.PAY_SKIP_NOTE)) {
         errs.push(`SKIPPED AT OR ABOVE MATCH FLOOR W/O ${C.HELD_PREFIX}  ${who} (match=${mI})`)
       }
 

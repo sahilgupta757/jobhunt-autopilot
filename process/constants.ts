@@ -384,6 +384,7 @@ export interface Config {
   readonly search_primary: readonly string[]
   readonly search_rotation: readonly string[]
   readonly linkedin_geo_id: string
+  readonly abroad: Abroad | null
   readonly linkedin_ea_window_min_minutes: number
   readonly linkedin_ea_window_max_minutes: number
   readonly linkedin_ex_posted_within: string
@@ -437,6 +438,26 @@ export interface Config {
 
 let cfgMemo: Config | undefined
 
+// [abroad] is optional: the LinkedIn search outside the home market that `/hunt --abroad` runs. Each place is "<name>|<LinkedIn geo id>".
+// `first` is searched on every run in its order, and `rotate` starts one place later each day. `ours` 2026-12-26
+export type AbroadPlace = { name: string; geo: string }
+export type Abroad = { queries: readonly string[]; first: readonly AbroadPlace[]; rotate: readonly AbroadPlace[]; pages_per_run: number; keep_per_run: number }
+function abroadOf(t: unknown): Abroad | null {
+  if (t === undefined) return null
+  if (!isDict(t)) return fail('[abroad] must be a table')
+  const list = (k: string): string[] => {
+    const v = t[k]
+    if (!Array.isArray(v) || !v.every((x) => typeof x === 'string' && x.trim())) return fail(`key abroad.${k} must be a list of strings`)
+    return v as string[]
+  }
+  const places = (k: string) => list(k).map((x) => {
+    const m = /^([^|]+)\|(\d+)$/u.exec(x.trim())
+    return m ? { name: m[1].trim(), geo: m[2] } : fail(`key abroad.${k} needs "<name>|<LinkedIn geo id>", found ${reprv(x)}`)
+  })
+  const int = (k: string): number => (Number.isInteger(t[k]) && (t[k] as number) > 0 ? t[k] as number : fail(`key abroad.${k} must be a whole number above 0`))
+  return { queries: list('queries'), first: places('first'), rotate: places('rotate'), pages_per_run: int('pages_per_run'), keep_per_run: int('keep_per_run') }
+}
+
 // The validated inputs as a frozen Config.
 export function cfg(): Config {
   if (cfgMemo) return cfgMemo
@@ -453,6 +474,7 @@ export function cfg(): Config {
     search_primary: strs(s.primary),
     search_rotation: strs(s.rotation),
     linkedin_geo_id: s.linkedin_geo_id,
+    abroad: abroadOf(d['abroad']),
     linkedin_ea_window_min_minutes: s.linkedin_ea_window_min_minutes,
     linkedin_ea_window_max_minutes: s.linkedin_ea_window_max_minutes,
     linkedin_ex_posted_within: s.linkedin_ex_posted_within,
@@ -589,6 +611,11 @@ export const EA_FLOOR_REASON = 'HELD: easy apply floor, outreach works it' // R1
 export const NS_FLOOR_REASON = 'HELD: naukri search floor, outreach works it'
 export const DECLINED_PREFIX = 'declined (Not interested):' // ingest's note on a Naukri invite the applier answered with Not interested
 export const HELD_AGED = 'held too long' // ingest age's note on a held row it retired
+// Rules `stated` 2026-12-24. ACCOUNT_SKIP_NOTE and PAY_SKIP_NOTE mark a row ingest skipped by rule, so it may sit at any match.
+export const ACCOUNT_MIN_MATCH = 50      // an account wall under this match is skipped, not set to `account`
+export const NS_FIRST_MATCH = 80         // naukri_search rows at or above this match are sent first
+export const ACCOUNT_SKIP_NOTE = 'account wall under match'
+export const PAY_SKIP_NOTE = 'pay band below floor'
 // A swept row kept although its company and title went out before: the number on the employer's page decides. `stated` 2026-12-24
 export const SAME_TITLE_NOTE = 'same title as an earlier application, the employer number decides'
 export const EARLIER_NOTE = 'already applied before this run'

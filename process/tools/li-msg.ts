@@ -253,7 +253,6 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   const firstMsg = it.lane === 'connections' && !!it.vanity && !it.thread_id
   if (firstMsg && it.channel !== 'message') return fb(`refused: a connections item on channel ${it.channel || 'none'}`)
   if (firstMsg && !basename(resolve(C.REPO, R)).endsWith(C.RETRO_SUFFIX)) return fb('refused: a first message to a connection is sent only in a retro run')
-  if (firstMsg && it.attach) return fb('refused: a first message to a connection carries no attachment')
   if (!reply && !firstMsg && it.channel !== 'connect') return fb(it.channel === 'email' ? 'email item' : it.channel === 'inmail' ? 'InMail is out of scope' : 'a first message is out of scope')
   // a bare item is a connection request with no note, so its text file is empty, and decided before the empty-text check
   const bare = it.channel === 'connect' && it.note === 'none'
@@ -294,7 +293,7 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   try {
     page = ctx.pages()[0] ?? (await ctx.newPage())
     if (reply) await sendReply(page, it, text, attach, pressIt, res, mark)
-    else if (firstMsg) await sendFirst(page, it, text, pressIt, res, mark)
+    else if (firstMsg) await sendFirst(page, it, text, attach, pressIt, res, mark)
     else await sendConnect(page, it, text, max, bare, pressIt, res, mark)
     if (!pressIt) { res.outcome = 'dry'; res.reason = res.reason || `would send ${text.length} characters${attach ? ' with ' + basename(attach) : ''}` }
     else {
@@ -579,7 +578,7 @@ async function messageDialog(page: Page, name: string): Promise<Locator | null> 
 // fallback, with the box cleared. A reason that starts `refused:` (the wrong person, or not a connection) ends the item and never goes to
 // the messenger. The path stays /in/<vanity>/ while the dialog is open, so the thread id comes from a thread link in the dialog when the
 // URL has none. artefact 2026-12-11
-async function sendFirst(page: Page, it: Sent, text: string, pressIt: boolean, res: Result, mark: () => void) {
+async function sendFirst(page: Page, it: Sent, text: string, attach: string, pressIt: boolean, res: Result, mark: () => void) {
   profileView()
   await page.goto(`${BASE}/in/${encodeURIComponent(it.vanity)}/`, { waitUntil: 'domcontentloaded' })
   await checkWall(page)
@@ -618,7 +617,7 @@ async function sendFirst(page: Page, it: Sent, text: string, pressIt: boolean, r
   if (!(await message.count().catch(() => 0))) { await missSample(page, res.miss_sample, 'no Message link'); throw new Stop('no visible Message link') }
   if (!pressIt) {
     res.notes.push(`the page names ${name.replace(/\s+/gu, ' ').slice(0, 40)}`)
-    res.reason = `would message ${text.length} chars`
+    res.reason = `would message ${text.length} chars${attach ? ' with ' + basename(attach) : ''}`
     return
   }
 
@@ -637,13 +636,25 @@ async function sendFirst(page: Page, it: Sent, text: string, pressIt: boolean, r
   const occurs = async () => (norm(await dialog.innerText({ timeout: 5000 }).catch(() => '')).split(key).length - 1)
   const before = await occurs()
   const sendBtn = dialog.getByRole('button', { name: /^send$/i }).first() // artefact 2026-12-11: Send, beside Open send options
+  const chip = dialog.getByText(basename(attach || 'no-attachment')).first()
+  if (attach && (await chip.count().catch(() => 0))) throw new Stop('the conversation already shows a file with the resume name')
   // Anything that goes wrong between the first key and the Send click clears the box, so no draft of ours is left for the messenger to find.
   try {
     await sleep(between(3000, 6000)) // the reading pause
     await typeHuman(page, box, text, false)
     if (norm(await boxText(box)) !== norm(text)) throw new Stop('typed text does not match the file')
+    if (attach) {
+      // GUESS: the dialog holds the same two file inputs as the full-page thread, one for image/* and one for documents
+      const docs = dialog.locator('input[type=file]:not([accept^="image"])').first()
+      if (!(await docs.count().catch(() => 0))) { await missSample(page, res.miss_sample, 'no file input in the dialog'); throw new Stop('attachment not confirmed: no file input') }
+      await docs.setInputFiles(attach)
+      await chip.waitFor({ timeout: 15_000 }).catch(() => {})
+      if (!(await chip.count().catch(() => 0))) { await missSample(page, res.miss_sample, 'no file chip in the dialog'); throw new Stop('attachment not confirmed') }
+      await sleep(between(1500, 3000))
+    }
     if (!(await sendBtn.isEnabled({ timeout: 5000 }).catch(() => false))) throw new Stop('Send button not found or disabled')
   } catch (e) {
+    if (attach && (await chip.count().catch(() => 0))) await dialog.locator('button[aria-label*="emove" i]').first().click({ timeout: 3000 }).catch(() => {}) // GUESS
     await clearBox(page, box).catch(() => {})
     const left = await boxText(box).catch(() => '')
     const why = e instanceof Stop ? e.message : 'ERROR: ' + first((e as Error).message)
@@ -672,35 +683,40 @@ async function sendFirst(page: Page, it: Sent, text: string, pressIt: boolean, r
 // The company a connections draft names comes from the Connections page headline, which is often stale: on 2026-12-13 five of ten
 // drafts named a company the person had left. So the person's current employers are read from the profile's Experience entries whose
 // date range ends in Present, and the draft's company must match one of them. `ours` 2026-12-13
-// An entry is a top-level <li> of the Experience section: its lines up to its first date range. A grouped entry (one company, several
-// positions) starts with the company and its first date range is the newest position. Visually hidden copies repeat lines, so a repeat
-// is dropped. GUESS: the section is the one whose heading reads Experience; the /details/experience/ page is the fallback.
+// The section is read as text lines, because LinkedIn has two layouts and neither keeps the company inside one <li>. `ours` 2026-12-15
+// A flat entry is: title, `Company · Full-time` (or the company alone), the date range, then location and description. A grouped
+// entry (one company, several positions) is a header line with the company, a duration line such as `8 yrs 7 mos`, then each
+// position as title, `Full-time`, date range. On 2026-12-15 the grouped positions were <li>s without the header, and a flat list
+// had no <li> at all, so every pick read `moved` or `unread`. A Present position's company is looked for in the two lines above
+// its date range and in the nearest group header above it. Visually hidden copies repeat lines, so a repeat is dropped.
+// GUESS: the section is the one whose heading reads Experience; the /details/experience/ page is the fallback.
 type Current = { state: 'ok' | 'moved' | 'none' | 'unread'; present: string[]; how: string; navigated: boolean }
-const DATE_RANGE = /\b(?:19|20)\d{2}\b.*?\s[-–]\s.*?(?:\bPresent\b|\b(?:19|20)\d{2}\b)|\bPresent\b/u
+const DATE_RANGE = /\b(?:19|20)\d{2}\s+[-–]\s+(?:Present\b|\S*\s?(?:19|20)\d{2}\b)/u
+const DURATION = /(?:^|·\s*)(?:\d+\s+yrs?(?:\s+\d+\s+mos?)?|\d+\s+mos?|less than a year)$/iu
+// Headings of the sidebar and footer that follow the section on the details page, where the fallback root is <main>.
+const AFTER_SECTION = /^(?:More profiles for you|People you may know|Explore Premium profiles|You might like|People also viewed|About|Accessibility)$/iu
 
-async function experienceEntries(page: Page, detail: boolean): Promise<string[][] | null> {
-  return page.evaluate((detail) => {
+async function experienceLines(page: Page, detail: boolean): Promise<string[] | null> {
+  const raw = await page.evaluate((detail) => {
     const main = document.querySelector('main')
     if (!main) return null
-    let root: Element | null = null
-    if (detail) root = main
-    else {
-      const anchor = document.getElementById('experience')
-      root = anchor?.closest('section') ?? null
-      if (!root) for (const sec of main.querySelectorAll('section')) {
-        const h = sec.querySelector('h2, h3, [role=heading]')
-        const t = ((h as HTMLElement | null)?.innerText ?? '').split('\n').map((x) => x.trim()).find(Boolean) ?? ''
-        if (/^experience$/iu.test(t)) { root = sec; break }
-      }
+    let root: Element | null = document.getElementById('experience')?.closest('section') ?? null
+    if (!root) for (const sec of main.querySelectorAll('section')) {
+      const h = sec.querySelector('h2, h3, [role=heading]')
+      const t = ((h as HTMLElement | null)?.innerText ?? '').split('\n').map((x) => x.trim()).find(Boolean) ?? ''
+      if (/^experience$/iu.test(t)) { root = sec; break }
     }
-    if (!root) return null
-    const lis = [...root.querySelectorAll('li')].filter((li) => { const up = li.parentElement?.closest('li'); return !up || !root!.contains(up) })
-    return lis.map((li) => {
-      const lines: string[] = []
-      for (const l of (li as HTMLElement).innerText.split('\n').map((x) => x.replace(/\s+/gu, ' ').trim()).filter(Boolean)) if (lines[lines.length - 1] !== l) lines.push(l)
-      return lines
-    }).filter((l) => l.length > 0)
+    if (!root && detail) root = main
+    return root ? (root as HTMLElement).innerText : null
   }, detail).catch(() => null)
+  if (raw == null) return null
+  const lines: string[] = []
+  for (const l of raw.split('\n').map((x) => x.replace(/\s+/gu, ' ').trim()).filter(Boolean)) {
+    if (AFTER_SECTION.test(l)) break
+    if (lines[lines.length - 1] !== l) lines.push(l)
+  }
+  if (/^experience$/iu.test(lines[0] ?? '')) lines.shift()
+  return lines
 }
 
 // A line names the company when its first part, before any ` · `, normalises to the company or holds it as whole words.
@@ -711,19 +727,28 @@ function namesCompany(line: string, company: string): boolean {
   return have === want || has(have, want) || has(want, have)
 }
 
-function judge(entries: string[][], company: string, how: string, navigated: boolean): Current {
+function judge(lines: string[], company: string, how: string, navigated: boolean): Current {
+  const dated = lines.map((l, i) => (DATE_RANGE.test(l) ? i : -1)).filter((i) => i >= 0)
+  if (!dated.length) return { state: 'unread', present: [], how: how + ': no dated entry', navigated }
   const present: string[] = []
-  let current = 0, matched = false
-  for (const e of entries) {
-    const at = e.findIndex((l) => DATE_RANGE.test(l))
-    if (at < 0 || !/\bPresent\b/u.test(e[at])) continue
-    const head = e.slice(0, at)
-    current++
-    present.push(head.slice(0, 2).join(' / ').slice(0, 80))
-    if (head.some((l) => namesCompany(l, company))) matched = true
-  }
-  if (!entries.some((e) => e.some((l) => DATE_RANGE.test(l)))) return { state: 'unread', present, how: how + ': no dated entry', navigated }
-  return { state: matched ? 'ok' : current ? 'moved' : 'none', present, how, navigated }
+  let matched = false
+  dated.forEach((at, n) => {
+    if (!/\bPresent\b/u.test(lines[at])) return
+    const prev = n ? dated[n - 1] : -1
+    const own = [at - 2, at - 1].filter((i) => i > prev).map((i) => lines[i])
+    // The nearest group header above: the line before a duration line. The walk may cross other Present positions of the same
+    // group, and stops at a position that ended, because a group lists its newest position first.
+    let header = ''
+    for (let i = at - 1; i > 0; i--) {
+      if (DATE_RANGE.test(lines[i]) && !/\bPresent\b/u.test(lines[i])) break
+      if (DURATION.test(lines[i]) && !DATE_RANGE.test(lines[i])) { header = lines[i - 1]; break }
+    }
+    const heads = [header, ...own].filter((l) => l && l.length <= 120)
+    const title = own.find((l) => !DURATION.test(l) && !/^Present$/u.test(l) && l !== header) ?? ''
+    present.push([header, title].filter(Boolean).join(' / ').slice(0, 80))
+    if (heads.some((l) => namesCompany(l, company))) matched = true
+  })
+  return { state: matched ? 'ok' : present.length ? 'moved' : 'none', present, how, navigated }
 }
 
 // Reads on the open profile page first, scrolling to load the section, then on /details/experience/. The top card's
@@ -731,7 +756,7 @@ function judge(entries: string[][], company: string, how: string, navigated: boo
 async function readCurrent(page: Page, vanity: string, company: string): Promise<Current> {
   const topLabel = async () => ((await page.locator('main button[aria-label^="Current company:" i]').first().getAttribute('aria-label', { timeout: 2000 }).catch(() => '')) ?? '')
   for (let i = 0; i < 4; i++) {
-    const got = await experienceEntries(page, false)
+    const got = await experienceLines(page, false)
     if (got && got.length) { const j = judge(got, company, 'profile Experience', false); if (j.state !== 'unread') return j }
     await page.evaluate((y) => { window.scrollBy(0, y); const m = document.querySelector('main'); if (m && m.scrollHeight > m.clientHeight) m.scrollBy(0, y) }, 900).catch(() => {})
     await sleep(between(1200, 2400))
@@ -741,9 +766,9 @@ async function readCurrent(page: Page, vanity: string, company: string): Promise
   await sleep(between(2000, 4000))
   await page.goto(`${BASE}/in/${encodeURIComponent(vanity)}/details/experience/`, { waitUntil: 'domcontentloaded' })
   await checkWall(page)
-  await page.locator('main li').first().waitFor({ timeout: 15_000 }).catch(() => {})
+  await page.locator('main').getByText(/\b(?:19|20)\d{2}\s+[-–]\s+/u).first().waitFor({ timeout: 15_000 }).catch(() => {})
   await sleep(between(1500, 3000))
-  const got = await experienceEntries(page, true)
+  const got = await experienceLines(page, true)
   const j = got && got.length ? judge(got, company, 'details/experience', true) : { state: 'unread' as const, present: [], how: 'details/experience: no entries', navigated: true }
   // The top card names a company the draft does not: that is a mismatch even when the section could not be read.
   if (j.state === 'unread' && top) return { state: 'moved', present: [top], how: 'top card', navigated: true }

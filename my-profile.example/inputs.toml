@@ -76,6 +76,18 @@ top_choice_min_match = 95
 # A link to share where a channel takes no file. Empty means no link is shared.
 resume_url = ""  # set me
 
+# The LinkedIn search outside the home market, which /hunt --abroad runs once a day. Optional. Each place is "<name>|<LinkedIn geo id>".
+[abroad]
+# Title searches, run in every place.
+queries = ["Backend Engineer", "Python Engineer"]
+# Searched on every run, in this order.
+first = ["Japan|101355337"]
+# Searched after those while pages are left. Each day starts one place later.
+rotate = ["Germany|101282230", "Netherlands|102890719"]
+# Results pages one run may load, and the roles it may keep.
+pages_per_run = 10
+keep_per_run = 30
+
 [budgets]
 # Held rows older than this many days are aged out, counted from the newest held_on.
 held_max_age_days = 14

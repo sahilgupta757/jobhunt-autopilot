@@ -8,6 +8,7 @@
 // `hunt-sweep --session <R>` is what step 2 of a hunt runs. It writes R/.stage/sweep/ and the JD files, as the sweep-source agent did.
 // Exit codes: 0 done, 1 failed, 2 usage, 3 timeout, 4 a wall (429, 999, authwall, checkpoint), for `sweep` only. `hunt-sweep` exits 0 even on a wall,
 // and the parent reads its lines, not the code. Result lines start `LH-SWEEP`, the route line `LH-ROUTE`, and a wall also prints `LH-OFF`.
+// `--abroad` searches the [abroad] places in place of the home geo, signed in only, for `/hunt --abroad`. `ours` 2026-12-26
 // A sweep stopped partway, by a throttle, a budget, a search pause or the time budget, keeps every row it found and is `partial` with the reason. stated 2026-11-28
 // A checkpoint, a captcha or a security page on either route keeps the rows, runs `outreach stop` and prints `security` for every lane.
 import { spawnSync } from 'node:child_process'
@@ -189,6 +190,11 @@ const ADJ_ROLE = /engineer|architect|developer|scientist|lead|manager|specialist
 // A hard filter a card can show: the title says intern, trainee or fresher. Every other hard filter needs the JD, so it stays with scoring.
 const JUNIOR = /(^|[^a-z])(intern|interns|internship|internships|trainee|trainees|fresher|freshers)([^a-z]|$)/i
 
+// Abroad only. A title in Japanese or Chinese script, or one that names JLPT N1 or N2 or a bilingual role, needs a language the card already shows.
+// A plain software, backend, platform or forward deployed title counts as adjacent, because teams abroad seldom put the stack in it. `ours` 2026-12-26
+export const NEEDS_LANGUAGE = /[\u3040-\u30ff\u4e00-\u9fff]|(^|[^a-z0-9])n[12]([^a-z0-9]|$)|bilingual/i
+export const PLAIN_ABROAD = /(software|back[- ]?end|platform|full[- ]?stack)\s+(engineer|developer)|forward.?deployed/i
+
 const normKw = (q: string) => q.replace(/"/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 // shortcut: R2 name normalisation by rule, not by reading. Strips brackets, "in India", a trailing country and "-ad".
 const normCompany = (c: string) => nrm(c.replace(/\([^)]*\)/g, '').replace(/\s+in\s+india\b/i, '').replace(/[\s,-]+(india|usa|uk|us)$/i, '').replace(/-ad$/i, ''))
@@ -198,8 +204,8 @@ function lastQueries(lane: Lane, skip: string | null): Set<string> {
   const dirs = C.sessionFolders(null, 'hunt', null, true).reverse()
   for (const d of dirs) {
     if (skip && resolve(d) === resolve(skip)) continue
-    const m = new RegExp(`^- ${lane}: queries (.*?), pages \\d+`, 'm').exec(readFileSync(join(d, 'notes.md'), 'utf8'))
-    if (m) return new Set(m[1].split(';').map(normKw))
+    const m = new RegExp(`^- ${lane}: queries (.*?), pages \\d+(.*)`, 'm').exec(readFileSync(join(d, 'notes.md'), 'utf8'))
+    if (m && !/\babroad yes\b/.test(m[2])) return new Set(m[1].split(';').map(normKw))
   }
   return new Set()
 }
@@ -210,15 +216,14 @@ type Jd = { head: string[]; body: string; ea: boolean | null; ctl: string }
 // One results page: its cards and whether a next page may hold more, or null when the page is empty.
 type Src = {
   guest: boolean; cap: number
-  page(q: string, n: number, alOnly: boolean): Promise<{ cards: Card[]; more: boolean } | null>
+  page(q: string, n: number, alOnly: boolean, geo: string): Promise<{ cards: Card[]; more: boolean } | null>
   jd(id: string): Promise<Jd | null>
 }
 
 function guestSrc(window: string): Src {
-  const geo = C.cfg().linkedin_geo_id
   return {
     guest: true, cap: PAGES_MAX,
-    async page(q, n, alOnly) {
+    async page(q, n, alOnly, geo) {
       const html = await get(`${SEARCH}?keywords=${encodeURIComponent(q)}&geoId=${geo}&f_TPR=${window}${alOnly ? '&f_AL=true' : ''}&start=${n * 10}`)
       if (!html || !html.trim()) return null
       const cards = parseCards(html, Date.now())
@@ -288,7 +293,6 @@ function readAbout(): string {
 }
 
 function signedSrc(page: Page, window: string): Src {
-  const geo = C.cfg().linkedin_geo_id
   let shots = 0
   const capture = async (name: string) => { // LH_CAPTURE=<dir> keeps the first pages' HTML, to fix a selector without another live run
     const d = process.env.LH_CAPTURE
@@ -299,7 +303,7 @@ function signedSrc(page: Page, window: string): Src {
   return {
     guest: false, cap: SIGNED_PAGES_MAX,
     // Page 1 is a URL load. A later page clicks the results' own "Page <n>" button, because the new results page has no page links.
-    async page(q, n, alOnly) {
+    async page(q, n, alOnly, geo) {
       const next = n ? page.locator(`button[aria-label="Page ${n + 1}"]`).first() : null
       if (next && !(await next.count().catch(() => 0))) return null
       await pace()
@@ -371,7 +375,17 @@ type Res = { sum: Summary; files: string[] }
 type RunOut = { res: Map<Lane, Res> }
 
 const secs = (w: string) => Number(w.slice(1)) || 0
+// `--abroad`: the [abroad] places in place of the home geo, on both lanes, signed in only. Null on a home sweep. `ours` 2026-12-26
+let abroad: C.Abroad | null = null
+// Every run searches the first places, then the rotating ones, starting one place later each day.
+function abroadPlaces(a: C.Abroad): C.AbroadPlace[] {
+  const by = a.rotate.length ? Math.floor((Date.now() + 5.5 * 3600_000) / 86400e3) % a.rotate.length : 0
+  return [...a.first, ...a.rotate.slice(by), ...a.rotate.slice(0, by)]
+}
+
 function windowFor(lane: Lane): { window: string; fromLast: boolean } {
+  // the abroad search reaches back to the last abroad run that read a page, at least a day and at most a week
+  if (abroad) return { window: engine('session', 'abroad-window').out, fromLast: true }
   if (lane === 'linkedin-ea') return { window: engine('session', 'ea-window').out, fromLast: false }
   // the shared runner's rule: a last hunt over 24 hours ago widens the window to the time since it, up to a week
   const at = Date.parse(engine('session', 'last-started').out)
@@ -414,13 +428,15 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
 
   // Walk one pass: pages until an empty page, two pages under 30% on-phrase, or the cap. Each page's cards go to `take` at once,
   // so a stop on a later page keeps them.
-  const walk = async (q: string, re: RegExp, alOnly: boolean, cap: number, take: (cs: Card[], page: number) => void) => {
+  let searchPages = 0
+  const walk = async (q: string, geo: string, re: RegExp, alOnly: boolean, cap: number, take: (cs: Card[], page: number) => void) => {
     let low = 0, pages = 0, ids = 0, complete = false
     for (let n = 0; n < cap; n++) {
       // the search takes at most half of --max-requests, so the JD reads keep the rest
       if (over() || (ctx.maxReqs > 0 && ctx.reqs >= Math.ceil(ctx.maxReqs / 2))) { searchCut = true; break }
-      const got = await src.page(q, n, alOnly)
-      pages++
+      if (abroad && searchPages >= abroad.pages_per_run) break
+      const got = await src.page(q, n, alOnly, geo)
+      pages++; searchPages++
       if (!got) { complete = true; break }
       take(got.cards, n + 1); ids += got.cards.length
       if (!got.more) { complete = true; break }
@@ -431,17 +447,18 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
     return { pages, ids, complete }
   }
 
-  const runQuery = async (q: string) => {
-    const recs = new Map(lanes.map((l) => { const r: PerQuery = { q, pages: 0, kept: 0, discarded: 0, discarded_titles: [] }; sums.get(l)!.perQuery.push(r); return [l, r] as const }))
+  const runQuery = async (q: string, geo = conf.linkedin_geo_id, place = '', most = src.cap) => {
+    const label = place ? `${q} in ${place}` : q
+    const recs = new Map(lanes.map((l) => { const r: PerQuery = { q: label, pages: 0, kept: 0, discarded: 0, discarded_titles: [] }; sums.get(l)!.perQuery.push(r); return [l, r] as const }))
     const re = onPhrase(q)
     let alComplete = false
     if (src.guest && exIn) {
-      const a = await walk(q, re, true, AL_PAGES_MAX, (cs) => { for (const c of cs) al.add(c.id) })
+      const a = await walk(q, geo, re, true, AL_PAGES_MAX, (cs) => { for (const c of cs) al.add(c.id) })
       alComplete = a.complete
       sums.get('linkedin-ex')!.alPass.push({ q, ids: a.ids, pages: a.pages, complete: a.complete })
     }
     const adj = new Map<Lane, number>()
-    await walk(q, re, eaOnly, src.cap, (cs, page) => {
+    await walk(q, geo, re, eaOnly, Math.min(most, src.cap), (cs, page) => {
       for (const r of recs.values()) r.pages++
       for (const c of cs) {
         if (seen.has(c.id)) continue
@@ -449,8 +466,10 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
         const to: Lane | null = c.ea === undefined ? (exIn && al.has(c.id) ? null : lanes[0]) : c.ea ? 'linkedin-ea' : 'linkedin-ex'
         const lane = to && lanes.includes(to) ? to : null
         const rec = recs.get(lane ?? lanes[0])!
-        const on = re.test(c.title)
-        const adjacent = !on && (adj.get(lane ?? lanes[0]) ?? 0) < ADJACENT_MAX && ADJ_AI.test(c.title) && ADJ_ROLE.test(c.title) && !JUNIOR.test(c.title)
+        const foreign = !!abroad && NEEDS_LANGUAGE.test(c.title)
+        const on = !foreign && re.test(c.title)
+        const near = (ADJ_AI.test(c.title) && ADJ_ROLE.test(c.title)) || (!!abroad && PLAIN_ABROAD.test(c.title))
+        const adjacent = !on && !foreign && (adj.get(lane ?? lanes[0]) ?? 0) < ADJACENT_MAX && near && !JUNIOR.test(c.title)
         if (!on && !adjacent) { rec.discarded++; if (rec.discarded_titles.length < 50) rec.discarded_titles.push(c.title); continue }
         seen.add(c.id)
         if (!lane) continue // a lane this sweep does not work
@@ -464,9 +483,9 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
         const ex = lane === 'linkedin-ex'
         const caveat = !ex ? '' : src.guest ? `external_ats: absent from the Easy Apply pass for this keyword, which ${alComplete ? 'ended on a zero-length page, so firm evidence' : 'did not reach its end, so weak evidence'}` : 'external_ats: the signed-in card shows no Easy Apply label'
         rows.push({
-          _page: `${q}\u0000${page}`, _q: q, _id: c.id, _lane: lane,
+          _page: `${label}\u0000${page}`, _q: label, _id: c.id, _lane: lane,
           source: 'linkedin', channel: ex ? 'external_ats' : 'easy_apply', company: c.company, role: c.title, location: c.location, link, posted_at: c.postedAt,
-          notes: [adjacent && 'adjacent', c.company === 'UNPARSED' && 'company name did not parse', c.postedNote, caveat, state === 'number decides' && C.SAME_TITLE_NOTE].filter(Boolean).join('; '),
+          notes: [place && `abroad search: ${place}`, adjacent && 'adjacent', c.company === 'UNPARSED' && 'company name did not parse', c.postedNote, caveat, state === 'number decides' && C.SAME_TITLE_NOTE].filter(Boolean).join('; '),
           drop_reason: JUNIOR.test(c.title) ? 'internship, trainee or fresher role, by its title' : null,
         })
         rec.kept++
@@ -475,8 +494,10 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
   }
 
   try {
-    for (const q of conf.search_primary) await runQuery(q)
-    if (!searchCut && rows.filter((r) => !r.drop_reason).length < LITTLE) { // shortcut: rotation is three keywords the last hunt did not run, in file order
+    if (abroad) {
+      for (const p of abroadPlaces(abroad)) for (const q of abroad.queries) if (!searchCut && searchPages < abroad.pages_per_run) await runQuery(q, p.geo, p.name, p === abroad.first[0] ? 2 : 1) // two pages a query in the first place, one elsewhere, so one busy country cannot take the run
+    } else for (const q of conf.search_primary) await runQuery(q)
+    if (!abroad && !searchCut && rows.filter((r) => !r.drop_reason).length < LITTLE) { // shortcut: rotation is three keywords the last hunt did not run, in file order
       const ran = new Set(lanes.flatMap((l) => [...lastQueries(l, skipDir)]))
       const rest = conf.search_rotation.filter((q) => !ran.has(normKw(q)))
       for (const q of (ran.size ? rest : conf.search_rotation).slice(0, 3)) await runQuery(q)
@@ -504,7 +525,7 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
   // The backlog: ledger rows an earlier sweep kept but had no view left to read, still `new` with no saved JD. Their JDs queue with this
   // sweep's cards and every row is read newest first, so a fresh Easy Apply card is never behind an older one. stated 2026-12-01
   const backlog: R[] = []
-  if (held) {
+  if (held && !abroad) { // the home hunts read the backlog
     const ids = new Set(keep.map((r) => r._id))
     const since = Date.now() - BACKLOG_DAYS * 86400e3
     for (const p of readCsv(C.PROSPECTS)[1]) {
@@ -521,7 +542,8 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
   // A run keeps at most min(budgets.find, its job-view share) rows, so every kept row is scored in its hunt and has a view left for its
   // JD. The rows are taken in turns across the queries, each query's newest posting first, so one busy query cannot fill the cap. The rest
   // are left out and counted as over_cap on their lane. `stated` 2026-12-14
-  const cap = ctx.maxViews > 0 ? Math.min(conf.find, ctx.maxViews) : conf.find
+  const most = abroad ? Math.min(conf.find, abroad.keep_per_run) : conf.find
+  const cap = ctx.maxViews > 0 ? Math.min(most, ctx.maxViews) : most
   const live = keep.filter((r) => !r.drop_reason)
   if (live.length > cap) {
     const byQ = new Map<string, R[]>()
@@ -531,7 +553,9 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
     while (take.size < cap) for (const a of byQ.values()) { const r = a.shift(); if (r && take.size < cap) take.add(r) }
     for (let i = keep.length - 1; i >= 0; i--) if (!keep[i].drop_reason && !take.has(keep[i])) { sums.get(keep[i]._lane)!.over_cap++; keep.splice(i, 1) }
   }
-  const need = [...keep.filter((r) => !r.drop_reason), ...backlog].sort((a, b) => (a._lane !== b._lane ? (a._lane === 'linkedin-ex' ? -1 : 1) : postedMs(b) - postedMs(a) || Number(b._id) - Number(a._id)))
+  const rank = new Map(abroad ? abroadPlaces(abroad).map((p, i) => [p.name, i] as const) : [])
+  const placeOf = (r: R) => rank.get(r._q.slice(r._q.lastIndexOf(' in ') + 4)) ?? 0 // an abroad sweep reads the JDs in place order
+  const need = [...keep.filter((r) => !r.drop_reason), ...backlog].sort((a, b) => placeOf(a) - placeOf(b) || (a._lane !== b._lane ? (a._lane === 'linkedin-ex' ? -1 : 1) : postedMs(b) - postedMs(a) || Number(b._id) - Number(a._id)))
   for (const r of keep) if (!r.drop_reason) sums.get(r._lane)!.jd_expected++
   let jdHalt: Off | null = null
   if (!halt || (halt instanceof Off ? halt.kind === 'budget' || halt.kind === 'searchpause' : !src.guest)) for (const r of need) {
@@ -635,6 +659,7 @@ async function sweep(out: string, lanesIn: Lane[], budgetS: number): Promise<num
     if (engine('outreach', 'cooldown').code === 2) { console.log('LH-SWEEP paused'); return 4 }
     const signed = await signedRun(lanes, () => out, out, t0 + budgetS * 1000, null)
     if (!('fallback' in signed)) { console.log('LH-ROUTE signed'); for (const l of lanes) say(signed.res.get(l)!); return worst }
+    if (abroad) { console.log(`LH-SWEEP abroad off: ${signed.fallback}`); return 4 }
     console.log(`LH-ROUTE guest ${signed.fallback}`)
     const bo = lanes.map((l) => backoffUntil(l)).find(Boolean)
     if (bo) { console.log(`LH-SWEEP backoff until ${bo.toISOString()}`); return 4 }
@@ -663,7 +688,7 @@ async function huntSweep(S: string, lanesIn: Lane[], budgetS: number): Promise<n
     for (const f of files) { copyFileSync(join(work(lane), f), join(S, '.stage/sweep', f + '.tmp')); renameSync(join(S, '.stage/sweep', f + '.tmp'), join(S, '.stage/sweep', f)) } // a tick may ingest while this runs in the background, and it reads only whole .json files
     sum.perQuery.forEach((q, n) => eng('session', 'sweep', lane, `query=${q.q}`, `pages=${q.pages}`, `kept=${q.kept}`, ...(n === 0 && sum.windowFromLast ? [`window=${sum.window}`] : [])))
     // the engine adds up only pages and kept, so the discard count goes in once as a lane total. The titles are in li-sweep-summary-<lane>.json under .li/sweep/<lane>/ in the session
-    eng('session', 'sweep', lane, `discarded=${sum.perQuery.reduce((a, q) => a + q.discarded, 0)}`)
+    eng('session', 'sweep', lane, `discarded=${sum.perQuery.reduce((a, q) => a + q.discarded, 0)}`, ...(abroad ? ['abroad=yes'] : []))
     if (sum.offKind === 'checkpoint') { // the rows stay staged, the cooldown starts and both lanes end
       if (!wall) { eng('outreach', 'stop', '--reason', `LinkedIn ${sum.route} search: ${sum.off}`); wall = sum.off }
       eng('session', 'sweep', lane, `status=${sum.status === 'ok' ? 'ok' : 'partial'}`, `reason=security: ${sum.off}`)
@@ -686,6 +711,10 @@ async function huntSweep(S: string, lanesIn: Lane[], budgetS: number): Promise<n
     if (!live.length) return 0
     const signed = await signedRun(live, work, C.ROLES, t0 + budgetS * 1000, S)
     if (!('fallback' in signed)) { out('LH-ROUTE signed'); for (const l of live) report(l, signed.res.get(l)!); return 0 }
+    if (abroad) { // signed in only: the guest endpoints throttle after a few pages, and the home sweeps need them
+      for (const l of live) { eng('session', 'sweep', l, 'status=failed', `reason=abroad search did not run: ${signed.fallback}`, 'abroad=yes'); out(`LH-SWEEP ${l} off ${signed.fallback}`.slice(0, 200)) }
+      return 0
+    }
     out(`LH-ROUTE guest ${signed.fallback}`.slice(0, 300))
     eng('session', 'log', `li-harvest: the signed-in search did not run (${signed.fallback}), so the guest route sweeps`)
     let soft = '' // an authwall on the first guest lane
@@ -728,6 +757,10 @@ async function main(argv: string[]): Promise<number> {
   const val = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] : undefined)
   const lanes = lanesFor(val('--lane'))
   const budget = Number(val('--budget') ?? BUDGET_S)
+  if (argv.includes('--abroad')) {
+    abroad = C.cfg().abroad
+    if (!abroad) { console.error('usage: --abroad needs the [abroad] table in inputs.toml'); return 2 }
+  }
   if (!lanes || !lanes.length) { console.error('usage: --lane must be linkedin-ea or linkedin-ex, and be live in search.live_sources'); return 2 }
   // R9: without --max-views a run reads its fair share of the day's job views. A request is a results page or a JD read, so the default
   // request cap is the share plus searches_per_hour, the most results pages a run can load in its hour. stated 2026-12-01
@@ -740,7 +773,7 @@ async function main(argv: string[]): Promise<number> {
     if (!existsSync(val('--session')!)) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
     return huntSweep(val('--session')!, lanes, budget)
   }
-  console.error('usage: li-harvest.ts sweep --out <dir> [--lane linkedin-ea|linkedin-ex] [--budget <s>] [--max-requests <n>] [--max-views <n>] | hunt-sweep --session <S> [--lane ...] [--budget <s>] [--max-requests <n>] [--max-views <n>]')
+  console.error('usage: li-harvest.ts sweep --out <dir> [--lane linkedin-ea|linkedin-ex] [--budget <s>] [--max-requests <n>] [--max-views <n>] [--abroad] | hunt-sweep --session <S> [--abroad] [--lane ...] [--budget <s>] [--max-requests <n>] [--max-views <n>]')
   return 2
 }
 

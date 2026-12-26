@@ -744,7 +744,9 @@ const SHORT_PAY = new RegExp(String.raw`(?:[$\u20B9]|\b(?:usd|inr|rs\.?))\s*(${F
 function lintDraft(d: Draft, prospect: boolean, claims: number): void {
   const text = [d.front['subject'] ?? '', ...d.reply].join('\n')
   if (prospect) {
-    for (const [re, what] of PROSPECT_LINT) if (re.test(text)) d.errors.push(`a prospect message holds ${what}`)
+    // a connections draft may carry one LinkedIn job link, the role it asks about. `stated` 2026-12-23
+    const seen = isConnection({ lane: d.front['lane'] ?? '' }) ? text.replace(/https:\/\/www\.linkedin\.com\/jobs\/view\/\d+\/(?=\s|$)/u, '') : text
+    for (const [re, what] of PROSPECT_LINT) if (re.test(seen)) d.errors.push(`a prospect message holds ${what}`)
     if (!claims) d.errors.push('## Claims has no claim line')
   }
   const pay = payTokens()
@@ -785,8 +787,8 @@ export function readDraft(path: string): Draft {
     if (!/^(?:gmail|email):\S/u.test(d.front['thread_id'] ?? '')) d.errors.push('an email draft needs thread_id as gmail:<threadId> or email:<address>')
   }
   const attach = d.front['attach']
-  if (attach && conn) d.errors.push('a connections draft carries no attach: the first message to a connection has no resume')
-  if (attach && !conn) {
+  // a first message to a connection may carry the resume. `stated` 2026-12-23
+  if (attach) {
     const dir = join(C.profileDir(), 'resume')
     const file = resolve(dir, attach)
     if (relative(dir, file).startsWith('..') || !existsSync(file)) d.errors.push(`attach ${attach} is not a file under resume/`)

@@ -161,8 +161,11 @@ The two LinkedIn lanes have a script too, and it runs in the background. Before 
 2. `partial <kept>: <reason>` means the sweep stopped partway, on a throttle, a spent budget, a search pause or the time budget. Its rows are staged, so act on it as on `ok`. `stated` 2026-11-28
 3. `security` means a checkpoint, a captcha or a security page. The rows found so far are staged, the script has run `outreach stop`, both lanes print `security`, and R9 applies.
 4. `paused` means the security cooldown was already running, so the lane does not run.
-5. `backoff` comes only from the guest route. The lane's guest 429 stamp is still running, so it makes no request.
+5. `off <reason>` comes only from an abroad run whose signed-in search could not start. The lane is recorded `failed`. Dispatch no agent for it. `ours` 2026-12-26
+5a. `backoff` comes only from the guest route. The lane's guest 429 stamp is still running, so it makes no request.
 6. `fallback <reason>`, no line, a Bash error or an exit of 3 (`LH-SWEEP timeout`) means dispatch the `<lane>` sweep agent as above. A guest sign-in page before any row prints `fallback authwall: ...`, and the other lane then prints `fallback authwall: after the other lane's authwall` without a request. The tag `s-<lane>` is already registered except when the reason starts `session started failed`, so run `session started` for it only then.
+
+`/hunt --abroad` runs the same two LinkedIn lanes with `--abroad` added to the `li-harvest.ts hunt-sweep` call and no `--lane`. The script then searches the places in the `[abroad]` table of `inputs.toml` in place of the home geo, within `abroad.pages_per_run` and `abroad.keep_per_run`, and marks the lanes' Sweeps lines `abroad yes`, so the home hunts' posting windows ignore the run. It never uses the guest endpoints, and no sweep agent runs for it, whatever its lines say. Everything after the sweep is the same as in any hunt. The matcher follows `## Roles abroad` in `P/match-rubric.md`. `stated` 2026-12-26 for the run, `ours` for how it works
 
 While the LinkedIn sweep runs, the parent goes on with every other lane: the Naukri script, the other sweep agents, `boards sweep` and step 3. The sweep waits 30 to 60 seconds before each page and each JD, so it can run for its whole 1800-second budget and about 5 minutes of grace. The script stages each sweep file whole, so a tick that runs meanwhile ingests only finished files. When its exit notice arrives, the parent reads the output file and acts on each `LH-SWEEP` and `LH-OFF` line as above. For a lane that printed `ok`, `partial` or `security`, it runs `session tick --returned s-<lane>`. That tick ingests the lane's sweep files, so its rows reach the matcher queue and 3a-1. A `fallback` lane keeps its tag for the sweep agent, which the parent dispatches then. `stated` 2026-11-26
 
@@ -376,13 +379,13 @@ While the script runs, the tick loop waits, and agents already dispatched keep r
 
 #### 3c-2: Naukri script first
 
-A `naukri` row is worked by `process/tools/naukri.ts` before any applier is dispatched, on the same terms as 3c-1. `stated` 2026-11-25 A `naukri_search` row is worked the same way, with `search` in place of `hunt`. The script presses Apply on the job page only when the row's triage decision is `scored` and its status is `scored` or `ready`, as 3c-3 does for Hirist, and never presses Not interested for it. `NK-OFF` covers both Naukri lanes. `ours` 2026-12-13
+A `naukri` row is worked by `process/tools/naukri.ts` before any applier is dispatched, on the same terms as 3c-1. `stated` 2026-11-25 A `naukri_search` row is worked the same way, with `search` in place of `hunt`. The script presses Apply on the job page only when the row's triage decision is `scored` and its status is `scored` or `ready`, as 3c-3 does for Hirist, and never presses Not interested for it. `NK-OFF` covers both Naukri lanes. `ours` 2026-12-13 Among `naukri_search` rows that wait to be applied, the tick claims those at match 80 or more first, newest first within each group. Invites still come first. `stated` 2026-12-24
 
 1. Dispatch the applier for the row when `NK-OFF` has printed in this run. Otherwise make one Bash call, in
    the foreground, with a timeout of 480000 milliseconds, one row at a time. In a dry run, see R15: use `apply <id> --out`, never `hunt`:
    `node process/tools/naukri.ts hunt <id> --session <S> --go-ahead "<go_ahead, verbatim>"`
 2. The script registers `a-<id>` and logs the go-ahead itself. It reads the row's triage reason and presses Apply or
-   Not interested. It stages the apply JSON only for an `applied` or `declined` result, and for a lapsed session or a security check.
+   Not interested. It stages the apply JSON only for an `applied` or `declined` result, for a pay ceiling under the floor (`pay_below`, R6), and for a lapsed session or a security check. `stated` 2026-12-24
 3. Act on the `NK-RESULT` line it prints.
    - `NK-RESULT staged <id> <outcome> <reason>`: run `session tick --returned a-<id>` and carry on.
    - `NK-RESULT security <id> <reason>`: the result is staged as held with the first reason `ACCOUNT: Naukri session lapsed`,
@@ -436,7 +439,7 @@ When the lanes drain, the parent groups what the appliers reported under Flags. 
 2. An override that hit a wall comes next, with the count of `OVERRIDE HIT A WALL:` rows.
 3. Held rows whose reason starts `DOMAIN:` are listed together as one item. The candidate grants
    the domains in one sitting, and `/retro` then releases the rows group by group. A row with an
-   `ACCOUNT:` reason is set to `account`, as the account wall rule in R6 says, and is only counted.
+   `ACCOUNT:` reason is set to `account`, or `skipped` under match 50, as the account wall rule in R6 says, and is only counted.
 4. Every other held row waits for `/retro`, which lists it with its reasons.
 
 ## Step 4: close
@@ -835,7 +838,10 @@ resumes to get through the door, and it costs trust. `stated` 2026-11-02
 
 Write a cover letter only when the form asks for one, in three or four short paragraphs. The applier
 writes it from `P/work-portfolio.md` and saves it as `L/artifacts/<id>-<slug>-cover-letter.md`. An
-optional cover letter field stays empty. The founder message shape is in
+optional cover letter field stays empty, except on a row with match 60 to 69. There the applier fills a
+cover letter or "why this role" field, even an optional one, with a short note of 3 to 5 sentences in the
+R5 register. It ties the candidate's recorded facts to the JD and is saved the same way. The match floor
+is unchanged. `stated` 2026-12-15 The founder message shape is in
 `process/runners/workatastartup.md`.
 
 ## R6: applying
@@ -963,6 +969,12 @@ company than the listing's, a band that is not credible, and a band whose owner 
 doubt, and the row is held for `/retro` with a `PAY:` reason. A top that prints `not below` never holds or
 skips. The Naukri invite rule, `pay below invite`, is unchanged. `stated` 2026-12-19
 
+A form question that plainly states the role's pay ceiling, one annual or monthly rupee figure or range that a
+Yes accepts, is the employer's own band too. The Easy Apply and Naukri scripts read it from the question, run the
+`pay below india` comparison on its top and answer Yes on `not below`. On `below` they discard the form, never
+answer No, and stage `pay_below`, which ingest settles as `skipped`. Any other wording is held as before. A
+Naukri row whose opening stays reserved is not skipped. `stated` 2026-12-24
+
 ### One pass
 
 The applier works each row in one pass, in this order.
@@ -1005,6 +1017,8 @@ The applier works each row in one pass, in this order.
    reservation and deletes it. If the page shows the form was not submitted, run
    `engine.ts dedupe unreserve --id <id> --reason "<what the page showed>"`. Never unreserve on a
    guess, because the reservation is what stops a second send. `ours` 2026-11-02
+   If the submit ends without success, whether or not you unreserve, run step 3's `session send add`
+   again with the same id and a body that starts `held`. It replaces the entry. `ours` 2026-12-23
 
    ```bash
    node process/engine.ts --session <S> dedupe reserve --id <id> --company "<company>" \
@@ -1039,7 +1053,8 @@ candidate already has an account is the same case. An `account` row is open and 
 `engine.ts retro` lists it under Accounts to create, and R10 Part 1 says how the sitting settles it.
 Its release writes `released <date>, account created`. If the row meets a wall again after that, ingest
 holds it as `held`, with the reason ending `again after the account was created on <date>`, so it never
-goes back to `account`. A Naukri or Hirist `session lapsed` reason is the exception: that script keeps
+goes back to `account`. A row whose `match` is under 50 is not worth an account: ingest sets it to `skipped`, with the
+note `account wall under match 50`, and a blank `match` is not under 50. `stated` 2026-12-24 A Naukri or Hirist `session lapsed` reason is the exception: that script keeps
 its own sign-in, its `login` command fixes it, and the row is held for `/retro`. `ours` 2026-12-14
 Nothing else about holds changes: `DOMAIN:`, `ANSWER GAP:`, `STOPPED:` and
 the rest still hold. The apply JSON has no account outcome. The applier writes outcome `held` with
@@ -1642,8 +1657,7 @@ node process/engine.ts --session my-sessions/<run> outreach list 2>&1
    opens the gate: approve's own line reads `approved: send ...` and does not. A `fallback` reason that starts `refused:` ends
    the item, and it never goes to the messenger. `refused: a first message to a connection is sent only in a retro run` and
    `refused: no logged approval ...` are process errors, not a decision about the person: log the line with `outreach log`, record
-   nothing, and the row stays `drafted` for the next sitting. So are `refused: a first message to a connection carries no attachment`
-   and `refused: a connections item on channel ...`, which the draft's shape caused. Every other refusal, such as `PROFILE MISMATCH`, not a 1st-degree
+   nothing, and the row stays `drafted` for the next sitting. So is `refused: a connections item on channel ...`, which the draft's shape caused. Every other refusal, such as `PROFILE MISMATCH`, not a 1st-degree
    connection, `current company mismatch` or a contacted row that is not a first message waiting to go, is recorded `outreach record --vanity <vanity>
    --status skipped --lane connections --notes "<the reason>"`. Any other `fallback` is page mechanics, and the messenger takes the item by
    `### Sending a first message` in `process/runners/linkedin.md`, on the same logged approval. Before each send the script
@@ -2407,14 +2421,15 @@ send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
    ```text
    Agent(subagent_type: "post-reader", model: "sonnet", description: "Draft messages to existing connections",
          prompt: "Mode: connections. No browser. Run folder: my-sessions/<run>. Profile folder: <P>.
-                  outreach connections output: <verbatim>. li-msg current lines: <the CURRENT lines, verbatim>. Rules: Never enter credentials. Never claim work the portfolio caveats. Put no pay figure anywhere. Write or name no resume (one resume per application). A hook or classifier denial is an answer: never repeat the call or reach the same end another way, and report its exact text. Follow R5's register. Follow R14 step O1d of process/instructions.md.")
+                  outreach connections output: <verbatim>. li-msg current lines: <the CURRENT lines, verbatim>. Rules: Never enter credentials. Never claim work the portfolio caveats. Put no pay figure anywhere. Attach only the one resume, as rule 23 of P/reply-rules.md says. A hook or classifier denial is an answer: never repeat the call or reach the same end another way, and report its exact text. Follow R5's register. Follow R14 step O1d of process/instructions.md.")
    ```
 
 3. For each pick it writes `R/.stage/outreach/conn-<vanity>.md`. The front-matter is `lane: connections`,
    `channel: message`, `vanity`, `name`, `company`, `asked`, `group` (`accepted`, `referral` or
    `recruiter`) and `about_role: <id>` or `about_post: <url>`. The body follows `### Reply rules for
    prospect drafts` and R5. `## Claims` come from `work-portfolio.md` with its caveats. The draft has no
-   pay, and no resume: a draft with an `attach` key is malformed.
+   pay. A draft about one role carries the job link and the one resume in `attach`, as rule 23 of
+   `P/reply-rules.md` says. `stated` 2026-12-23
 4. Before each pick it runs `outreach check --vanity <vanity> --name "<name>" --company "<company>"`. A pick in group `accepted` exits 2 with
    the status `accepted`, which is expected, so it drafts that pick, except when the row already has a
    pending draft. For the other groups it skips the pick on exit 2, and it skips any pick whose row has a
@@ -2571,6 +2586,9 @@ The post-reader tries these in order and stops at the first that applies. The or
 
 With the week's invitations spent, a 1st-degree message still goes and a `connect` item is held. With the message budget spent, the item waits for the next run.
 The order is `stated` 2026-10-23, steps 3 to 5 changed 2026-11-27.
+
+Email is used only when no LinkedIn route exists for the person. Where a LinkedIn route exists, the
+effort goes to messages to accepted connections. `stated` 2026-12-15
 
 The reader never comments on a post. It counts each `inmail` and `connect` draft it writes in the run
 against the budget figures it was given, so one run never drafts more than the budget leaves.

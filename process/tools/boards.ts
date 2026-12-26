@@ -273,7 +273,10 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
     r.jobs = r.jobs.filter((j) => {
       if (!within(j)) return false
       const role = squash(j.role)
-      if (!terms.some((t) => t.every((w) => role.includes(w)))) return false
+      // A term word of 3 letters or fewer must be a whole word, or end one in capitals as in GenAI, or ai would take Maintenance. `ours` 2026-12-23
+      const hit = (w: string): boolean => w.length > 3 ? role.includes(w)
+        : new RegExp(`(?<![\\p{L}\\p{N}])${w}s?(?![\\p{L}\\p{N}])`, 'iu').test(j.role) || new RegExp(`${w.toUpperCase()}(?![\\p{L}\\p{N}])`, 'u').test(j.role)
+      if (!terms.some((t) => t.every(hit))) return false
       const k = keyOf(j.company, j.role)
       const first = seen.get(k)
       if (first) { first.notes.push(`also on ${LABEL[j.feed]} ${j.link}`); dupes++; return false }

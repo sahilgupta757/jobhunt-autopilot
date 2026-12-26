@@ -81,7 +81,8 @@ const SOURCE_PATTERNS: [string, RegExp][] = [
   ['uplers', /uplers\.com\/[^\s#]*?[?&]activeJob=([A-Za-z0-9_-]+)/u],
   ['uplers', /uplers\.com\/(?:talent\/)?jobs?\/([A-Za-z0-9_-]+)/u],
   ['waas', /workatastartup\.com\/jobs\/(\p{Nd}+)/u],
-  ['naukri', /naukri\.com\/job-listings-[^/?#]*?-(\p{Nd}+)/u],
+  // The job id is the trailing number. The slug can hold others before it, such as the years band 8-to-13. `artefact` 2026-12-23
+  ['naukri', /naukri\.com\/job-listings-[^/?#]*-(\p{Nd}{6,})(?=[/?#]|$)/u],
   // A recruiter invite has no job link. Its row link is the inbox URL with the invite key as the fragment, and the
   // fragment stays in the canonical link so each invite keeps its own key. The key is the first 12 hex characters of the
   // SHA-256 of the card's data-uniqueid, computed in the page. `stated` 2026-11-02

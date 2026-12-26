@@ -78,6 +78,7 @@ ingest writes these note fragments, so a reader can search for them:
 - `account: <reasons>` when an apply file stops a row at an account wall, or `ledger migrate` moves an older skipped one. `stated` 2026-11-26
 - `released <YYYY-MM-DD>` when `ingest release` moves a held row back to `ready`, `released <YYYY-MM-DD>, retailor` when `--retailor` moves it to `scored`, and `released <YYYY-MM-DD>, account created` for an `account` row. A row with that note that meets a wall again is held, never set back to `account`. `stated` 2026-11-26
 - `candidate skip: <reason>` when `ingest skip` closes a row.
+- `account wall under match 50: <reasons>` (`ACCOUNT_SKIP_NOTE`) when an account wall skips a row, and `pay band below floor, employer's own band <band>` (`PAY_SKIP_NOTE`) when an apply file carries `pay_below`. `stated` 2026-12-24
 - `sent by hand <YYYY-MM-DD>: <reason>` when `ingest sent` marks a row the candidate sent themselves as `applied`.
 - `reopened <YYYY-MM-DD>: <reason>` when `ingest reopen` sends a skipped row back to triage.
 - `aged out, never reached` (`AGED_NOTE`) when `ingest age` skips a stale `new` row.
@@ -97,7 +98,7 @@ ingest writes these note fragments, so a reader can search for them:
    invite row is exempt from this and from checks 8 and 11, because the lane answers every invite.
    `stated` 2026-11-02
 8. A `skipped` row sits at or above `scores.match_floor` without `HELD:` (`HELD_PREFIX`), `closed at
-   apply`, `posting closed` or `candidate skip:` in its notes.
+   apply`, `posting closed`, `candidate skip:`, `account wall under match` or `pay band below floor` in its notes.
 9. A `dropped` row's notes cite a prelim number as the reason, such as `prelim 40 below the bar`. A
    plain mention of a prelim number in a hard-filter note passes. `ours` 2026-10-12
 10. A `dropped`, `skipped`, `wrong_job`, `held` or `blocked_info` row has no notes. Each of these
@@ -467,6 +468,7 @@ ingest is the only command that changes `status`. Each move happens when ingest 
 | `ready`, `scored` or `queued` | `applied` | apply | `outcome` is `applied` or `already_applied` |
 | `ready`, `scored` or `queued` | `skipped` | apply | The listing is closed (`closed: true`, or closed wording in notes or question) |
 | `ready`, `scored` or `queued` | `skipped` | apply | `outcome` is `declined`: the applier pressed Not interested on a Naukri invite. `notes` gives the reason |
+| `ready`, `scored` or `queued` | `skipped` | apply | `pay_below` is set, or an `ACCOUNT:` reason on a `match` under 50 |
 | `ready`, `scored` or `queued` | `held` | apply | `outcome` is `held`, `blocked_info` or `stopped_before_submit`, and the listing is open |
 | `ready`, `scored` or `queued` | unchanged | apply | `failed` adds `apply failed attempts=<n>` |
 | `ready`, `scored` or `queued` | unchanged, with a new `channel` | apply | `failed` with `CHANNEL IS <channel>` in notes. See below |
@@ -807,7 +809,7 @@ reads a `scored` file for a row already `scored` as a resume update. It changes 
 `outcome` is one of `OUTCOMES`. `employer_no` is optional and holds the job number on the employer's page. `stated` 2026-12-24 `applied` needs `applied_date`. `held` needs `reasons`, a list
 with one line for each clean-form rule that failed, or `question` when the bank cannot answer one.
 The older `blocked_info` needs `question`. A reason for an account wall has the shape `ACCOUNT: <vendor or site> at <host>, sign up at <full apply page URL>`. It is written
-with outcome `held`. Ingest sets the row to `account`, or to `held` when its notes already hold `released <date>, account created`, because `OUTCOMES` has no account outcome. `stated` 2026-11-26 A reason that needs a site permission is
+with outcome `held`. Ingest sets the row to `account`, or to `held` when its notes already hold `released <date>, account created`, because `OUTCOMES` has no account outcome. `stated` 2026-11-26 A row with a number under 50 in `match` is set to `skipped` instead of `account`. `stated` 2026-12-24 A reason that needs a site permission is
 `DOMAIN: <domain> not granted`. `declined` is for a Naukri invite whose Not interested button the applier
 pressed, and it needs `notes` giving the reason. ingest settles it as `skipped` and refuses it on any other source.
 Optional keys are `ledger_key`, `notes` and `closed` (true when the listing is gone). On a `waas_message` row the applier starts `notes` with `contact: <first
@@ -821,7 +823,7 @@ re-routes the row.
  "question": null, "closed": false, "notes": "filled to review; 9 fields; not submitted"}
 ```
 
-The Easy Apply, Naukri and Hirist scripts write extra keys, such as `route`, `dry_run` and `answers`, and ingest ignores them. The Naukri script adds `plan`, `drawer_buttons`, `questions` and `llm_calls`. The Hirist script adds `plan` only, and its result is `applied` or a hand-back, never `declined`. Each stages only its own real results into `.stage/apply/`, never a dry run or a hand-back.
+The Easy Apply, Naukri and Hirist scripts write extra keys, such as `route`, `dry_run` and `answers`, and ingest ignores them, except `pay_below`: the Easy Apply or Naukri script writes it with outcome `failed` when a form question states a pay ceiling under the floor, and ingest sets the row to `skipped`. `stated` 2026-12-24 The Naukri script adds `plan`, `drawer_buttons`, `questions` and `llm_calls`. The Hirist script adds `plan` only, and its result is `applied` or a hand-back, never `declined`. Each stages only its own real results into `.stage/apply/`, never a dry run or a hand-back.
 
 The applier works in one pass, as instructions.md R6 says. It runs `engine.ts dedupe check` before
 it opens a form, and `engine.ts dedupe reserve` just before the final submit click. After a submit
@@ -944,7 +946,8 @@ address does not change the draft. The post-reader files an `email` finding inst
 4. The `channel` is `inmail` and `subject` is empty or longer than 200 characters.
 5. The `channel` is `connect` and `## Reply` is longer than `prospect.note_max_chars` characters.
 6. The lint finds a standalone number, a URL, an email address, an em or en dash or a pay word in the
-   `subject` or `## Reply`, or finds no claim line in `## Claims`. In any draft it also finds a figure
+   `subject` or `## Reply`, or finds no claim line in `## Claims`. A connections draft may hold one
+   LinkedIn job link, `https://www.linkedin.com/jobs/view/<id>/`. `stated` 2026-12-23 In any draft it also finds a figure
    from the private pay or a resume version name. A private figure of one or two digits counts only
    beside a currency sign or a pay word, and the `outreach.quote_*` figures never count. The message
    names the category and never the text it matched. `outreach list` and `outreach approve` both run the lint. `ours` 2026-11-02
@@ -1215,7 +1218,7 @@ becomes a `- ` bullet, and `note` prints `noted: <section>`. `session log "<text
 |---|---|---|
 | `## Resume here` | session.ts, on every write | One to three lines: phase and lane counts, tags in flight, the next step |
 | `## Sweeps` | `session sweep <source> k=v ...` | `- <source>: queries "<q>"; "<q>", <k> <v>, <status> (<reason>)`, one line per source. Repeated calls merge: each `query=` joins `queries`, `pages` and `kept` add up, other keys replace |
-| `## Send list` | `session send add` | `### <n>. <title>`, then `<!-- id:<row id> kind:application -->`, then the body. One entry for every form submitted or held, and the body starts `submitted` or `held` |
+| `## Send list` | `session send add` | `### <n>. <title>`, then `<!-- id:<row id> kind:application -->`, then the body. One entry for every form submitted or held, and the body starts `submitted` or `held`. A second add for the same id and kind replaces the entry |
 | `## Decisions` | `session note` | One line per decision the candidate might question |
 | `## Flags` | `session note` | NEEDS YOU items, one line each. The fold writes nothing here, because a `blocked` finding becomes a `Q-n BLOCKED` question |
 | `## Findings` | `finding add`, `finding set`, the fold | The entries in section 6 |

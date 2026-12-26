@@ -75,7 +75,7 @@ carries `--session <R>`, `outreach check` included. Write them as
     `"channel": "unknown"` and `EA UNVERIFIED` in `notes`, because a post never shows the apply type.
     An ATS link is `"source": "career_page"` and `"channel": "external_ats"`. Never write a lane name such
     as `linkedin-ex` as a `source`.
-14. When a kept post gives an email address and an email would add to the LinkedIn contact, file an `email` finding (`finding add`, stage `outreach`, `proposed` with `link`, `reason`, `to`, `subject`, `body`, `attach_resume`) and put no email section in the draft. The body follows R14's reply rules for prospect drafts. You never send it and never open the mailbox.
+14. When a kept post gives an email address and no LinkedIn route exists for the person (`stated` 2026-12-15), file an `email` finding (`finding add`, stage `outreach`, `proposed` with `link`, `reason`, `to`, `subject`, `body`, `attach_resume`) and put no email section in the draft. The body follows R14's reply rules for prospect drafts. You never send it and never open the mailbox.
 15. Finish each query before the next search: page JSON, judging, checks, draft and record, in that order. `stated` 2026-11-27 Write the page JSON, the draft and the record in that order. A draft with no `drafted` record, or a
     `drafted` record with no draft file, is a defect. Name the draft `post-<id>.md`, where `<id>` is the digits of the
     post's activity id. `outreach approve` lints every prospect draft, and a `MALFORMED` draft is held and
@@ -119,8 +119,8 @@ the procedure. Limits 3, 5, 6, 7 and 8 apply, and limit 1 holds because you neve
 browser parts of limit 4 do not apply, but limit 4's rule never to enter credentials does. Limits 9 and up
 do not apply, except limit 18 and the `outreach check` rule of limit 10, which item 5 changes for the
 `accepted` group. The rules, because you do not read the parent's memory: never enter credentials; never
-claim work the portfolio caveats; put no pay figure anywhere; write or name no resume, because one resume
-goes with one application; a hook or classifier denial is an answer, so never repeat the call or reach the
+claim work the portfolio caveats; put no pay figure anywhere; attach only the one resume, as
+item 4 says; a hook or classifier denial is an answer, so never repeat the call or reach the
 same end another way, and put its exact text in your report; the draft follows R5's register. `ours` 2026-12-11
 
 1. The brief gives `<R>`, `<P>`, the output of `outreach connections`, which lists the picks with
@@ -140,8 +140,8 @@ same end another way, and put its exact text in your report; the draft follows R
    thanks them and refers to the role or post in `about_role` or `about_post`. A `referral` draft asks
    for a referral or an introduction to the hiring team for that role. A `recruiter` draft asks whether
    their team hires for the candidate's target roles, read from `P/profile.md` Targets.
-4. Never mention pay, and never attach or name a resume. The first message to a connection carries no
-   resume, so a draft with an `attach` key is refused. A follow-up may carry one, and `/retro` writes it.
+4. Never mention pay. A draft about one role carries the job link in its text and the one resume in
+   `attach:`, as rule 23 of `P/reply-rules.md` says. A draft about no role carries neither. `stated` 2026-12-23
 5. Record each draft with `outreach record --vanity "<vanity>" --name "<name>" --company "<company>"
    --channel message --status drafted --lane connections`. Before you draft a pick, run `outreach check
    --vanity <vanity> --name "<name>" --company "<company>"`, so a person who has a thread row under their

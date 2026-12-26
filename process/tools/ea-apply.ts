@@ -64,6 +64,55 @@ export function yesNoOnly(f: { kind: string; options?: string[] }): boolean {
   return (f.kind === 'radio' || f.kind === 'select') && o.length === 2 && o.includes('yes') && o.includes('no')
 }
 
+// A form question that states its pay ceiling in rupees, such as "Are you comfortable with 10-12 LPA?". Returns the top in
+// lakh a year and the band as written, or null for anything that is not plainly one annual or monthly figure or range that
+// a Yes accepts. `stated` 2026-12-24
+export function payCeiling(label: string): { top: number; band: string } | null {
+  const t = label.replace(/\s+/gu, ' ').replace(/(\d),(?=\d)/gu, '$1').trim()
+  if (!/\b(comfortable|okay|ok|fine|acceptable|accept|agreeable|agree|open (to|with|for)|willing|aligned?|suits?|suitable|works? for you|within your)\b/iu.test(t)) return null
+  // a floor, a part of pay, the candidate's own pay, or a wording where Yes could mean no
+  if (/\b(not|no|current(ly)?|present|existing|last|previous|below|under|less|lower|above|over|more|higher|exceed\w*|beyond|minimum|min|least|starting|start at|onwards|variable|bonus|fixed|base|in[- ]?hand|take[- ]?home|net|hike|increment|increase|notice|bond|deduct\w*|esops?|stocks?|contract|hourly|per hour|per day|daily|usd|eur|gbp|concern|issue|problem|decline|reject)\b|[$€£+%<>]/iu.test(t)) return null
+  const money = String.raw`(?:₹|\brs\.?|\binr)`
+  const unit = String.raw`(?:lpa\b|l\.p\.a\.?|lakhs?\b|lacs?\b)`
+  const num = String.raw`(\d+(?:\.\d+)?)`
+  const re = new RegExp(`(?:${money}\\s*)?${num}\\s*(${unit})?(?:\\s*(?:-|–|—|\\bto\\b|\\band\\b)\\s*(?:${money}\\s*)?${num}\\s*(${unit})?)?`, 'iu')
+  const m = re.exec(t)
+  if (!m || /\d/u.test(t.slice(0, m.index) + t.slice(m.index + m[0].length))) return null // no figure, or a second number
+  if (/\band\b/iu.test(m[0]) && !/\bbetween\s*$/iu.test(t.slice(0, m.index))) return null
+  const lakh = !!(m[2] || m[4])
+  const lpa = /lpa|l\.p\.a/iu.test(m[0])
+  const rupees = new RegExp(money, 'iu').test(t)
+  const monthly = /\b(per month|a month|monthly|p\.m\.?|pm)(?![a-z])/iu.test(t)
+  const annual = lpa || /\b(per annum|per year|a year|annual(ly)?|yearly|p\.a\.?|pa|ctc)(?![a-z])/iu.test(t)
+  if (monthly === annual) return null
+  const lo = Number(m[1]), hi = Number(m[3] ?? m[1])
+  if (hi < lo) return null
+  let top: number
+  if (lakh) {
+    if (hi > 500) return null
+    top = monthly ? hi * 12 : hi
+  } else {
+    if (!rupees || lo < 10_000) return null // a bare number with no unit is not a figure in rupees
+    top = (monthly ? hi * 12 : hi) / 100_000
+  }
+  if (!(top >= 1 && top <= 1000)) return null
+  return { top: Math.round(top * 100) / 100, band: m[0].trim() }
+}
+
+// The answer to a question that states its ceiling, by the comparison `pay below india` makes: Yes when the top is not
+// below the floor, `below` with the band when it is, and null for any other question, which is answered as before.
+export function ceilingAnswer(f: { label: string; kind: string; options?: string[] }): { below: string } | { yes: string } | null {
+  const free = f.kind === 'text' || f.kind === 'textarea'
+  if (!free && !yesNoOnly(f)) return null
+  const c = payCeiling(f.label)
+  if (!c) return null
+  const r = engine('pay', 'below', 'india', String(c.top))
+  if (r.code !== 0) return null
+  if (r.out === 'below') return { below: c.band }
+  const yes = free ? 'Yes' : f.options?.find((o) => o.trim().toLowerCase() === 'yes')
+  return r.out === 'not below' && yes ? { yes } : null
+}
+
 export const linkedinClear = (): boolean => engine('outreach', 'cooldown').out === 'clear'
 
 // Only the script ever holds a pay figure. notice_days_max is a day count, which config prints.
@@ -118,7 +167,7 @@ export async function answerQuestions(job: Job, fields: Field[]): Promise<{ answ
   // `## Private pay` section is cut out here and never reaches the model. `stated` 2026-12-08
   const profile = readFileSync(join(C.profileDir(), 'profile.md'), 'utf8').replace(/^## Private pay$[\s\S]*?(?=^## |(?![\s\S]))/mu, '')
   if (/^## Private pay$/mu.test(profile)) throw new Error('profile.md: the Private pay section could not be cut out')
-  const prompt = `You fill one page of a LinkedIn Easy Apply form for the role "${job.role}" at ${job.company}. Answer only from the answer bank, the profile and the work portfolio below. The bank comes first; a fact the bank does not hold, such as a URL or a city, comes from the profile. Never invent a fact. Respect the caveats in the portfolio, and never claim work that is not the candidate's. A years-of-experience question, or a Yes/No asking whether the candidate has a skill, follows the bank's Years rule. Its floor of 1 for a skill with no evidence is the candidate's own chosen answer, so it is a bank answer and never a hold.
+  const prompt = `You fill one page of a LinkedIn Easy Apply form for the role "${job.role}" at ${job.company}. Answer only from the answer bank, the profile and the work portfolio below. The bank comes first; a fact the bank does not hold, such as a URL or a city, comes from the profile. Never invent a fact. Respect the caveats in the portfolio, and never claim work that is not the candidate's. A years-of-experience question, or a Yes/No asking whether the candidate has a skill, follows the bank: first the table row that covers it, including the row for a named technology that no other row covers, and only then the bank's Years rule. The figure either gives for a skill with no evidence is the candidate's own chosen answer, so it is a bank answer and never a hold.
 
 Reply with one JSON object and nothing else. Its keys are the field keys, and each value is one of:
 {"action":"answer","value":"..."}  the answer. For a select or radio, value is exactly one of the field's options. For a checkbox, "true" or "false". A number or years field takes a whole number only, so write 1.5 as 2.
@@ -127,6 +176,7 @@ Reply with one JSON object and nothing else. Its keys are the field keys, and ea
 {"action":"hold","reason":"..."}  the bank cannot answer it truthfully. A required field with no truthful answer must be a hold.
 Use pay only for a text or number field. For a select or radio about notice period, pay is also allowed and the script picks the option. A pay or notice question that offers only Yes and No gets {"action":"answer","value":"Yes"}, because it carries no figure.
 Where the bank and a pre-filled value conflict, the bank wins.
+A how-many-years question that offers only Yes and No gets {"action":"answer","value":"Yes"} when the bank supports the experience, and a hold when it does not.
 
 Fields:
 ${JSON.stringify(fields.map((f) => (PAY_LABEL.test(f.label) ? { ...f, value: '' } : f)))}
@@ -172,6 +222,7 @@ ${portfolio}`
 export type Result = {
   id: string; outcome: string; applied_date: string | null; ledger_key: string; reasons: string[]
   question: string | null; closed: boolean; notes: string
+  pay_below?: string // the band a form question stated, under the floor: nothing is sent and ingest skips the row
   dry_run: boolean; seconds: number; launch_to_form_s: number; form_to_review_s: number; pages: number
   llm_calls: number; llm_tokens: number; would_submit: boolean; route: 'script' | 'fallback'
   // what a real run would send: a pay value is never written, and the contact section is never read into the result
@@ -361,7 +412,18 @@ export async function setField(page: Page, modal: Locator, f: PF, a: Answer): Pr
       await press(page, (await lab.boundingBox({ timeout: 5000 }).catch(() => null))?.width ? lab : at(i).locator('xpath=../..'))
     }
     if (!(await isSet())) await settle(at(i).setChecked(f.kind === 'radio' || value === 'true', { force: true, timeout: 5000 }).catch(() => {}), 8000)
-    if (!(await isSet())) throw new Stop(`could not set: ${f.label}`)
+    // Some Yes/No radios are 0x0 inputs with an empty label (seen 23 Dec, CIBC): click the nearest box that holds this input alone, then the input itself
+    if (!(await isSet())) {
+      const own = await at(i).evaluateHandle((el) => {
+        let hit: Element | null = null
+        for (let a = el.parentElement; a && a.querySelectorAll('input').length === 1; a = a.parentElement) { const r = a.getBoundingClientRect(); if (r.width > 0 && r.height > 0) { hit = a; break } }
+        return hit
+      }).catch(() => null)
+      const el = own?.asElement()
+      if (el) await settle(el.click({ timeout: 5000 }).catch(() => {}), 8000)
+    }
+    if (!(await isSet())) await at(i).evaluate((el) => (el as HTMLInputElement).click()).catch(() => {})
+    if (!(await isSet())) throw new Stop(`could not set: ${f.label}${a.action === 'answer' ? ` (tried ${value})` : ''}`)
   } else if (value !== f.value) {
     await at(0).fill(value, { timeout: 10_000 })
     if (f.combo) {
@@ -598,6 +660,9 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
             let a: Answer = answers[f.key] ?? answers[f.label] ?? { action: 'hold', reason: 'no answer given' }
             if (isPay && a.action !== 'pay' && a.action !== 'hold' && !(yesNoOnly(f) && a.action === 'answer' && a.value === 'Yes')) a = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
             if (!isPay && a.action === 'pay') a = { action: 'hold', reason: 'pay action on a field that is not a pay question' }
+            const cap = ceilingAnswer(f)
+            if (cap && 'below' in cap) throw new Stop(`${C.PAY_SKIP_NOTE}, employer's own band ${cap.below}`, 'failed', 'script', { pay_below: cap.below })
+            if (cap) a = { action: 'answer', value: cap.yes }
             if (a.action === 'hold') { if (f.required) held.push({ label: f.label, reason: a.reason }); else notes.push(`optional left blank: ${f.label}`); continue }
             let value: string
             try { value = await setField(page, modal, f, a) } catch (e) {
@@ -614,13 +679,29 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
 
       const next = modal.getByRole('button', { name: /^(next|review|continue)/i }).first()
       if (!(await next.count())) throw new Stop('no Next or Review control on page ' + (i + 1))
-      await next.scrollIntoViewIfNeeded().catch(() => {})
-      await press(page, next)
-      let after = snap
-      for (let w = 0; w < 20; w++) {
-        await page.waitForTimeout(500)
-        after = await readPage(modal)
-        if (sig(after) !== sig(snap) || after.errors.length || (await modal.getByRole('button', { name: /submit application/i }).count())) break
+      const advance = async () => {
+        await next.scrollIntoViewIfNeeded().catch(() => {})
+        await press(page!, next)
+        let after = snap
+        for (let w = 0; w < 20; w++) {
+          await page!.waitForTimeout(500)
+          after = await readPage(modal)
+          if (sig(after) !== sig(snap) || after.errors.length || (await modal.getByRole('button', { name: /submit application/i }).count())) break
+        }
+        return after
+      }
+      let after = await advance()
+      // A "Do you have experience" text field may take a number only: retry once with the years figure from the answer.
+      if (sig(after) === sig(snap) && /invalid input/i.test(await modal.innerText().catch(() => ''))) {
+        let retry = false
+        for (const a of res.answers) {
+          const f = snap.fields.find((x) => x.kind === 'text' && x.label === a.label && /^do you have\b.*\bexperience\b/i.test(x.label))
+          const years = /(\d+(?:\.\d+)?)\s*(?:years?|yrs?)\b/i.exec(a.value)?.[1]
+          if (!f || !years) continue
+          a.value = await setField(page, modal, f, { action: 'answer', value: String(Math.floor(Number(years))) })
+          retry = true
+        }
+        if (retry) after = await advance()
       }
       if (sig(after) === sig(snap)) throw new Stop(after.errors.length ? 'validation errors: ' + after.errors.join(' | ') : 'page did not advance', 'failed', 'fallback')
     }
@@ -743,7 +824,7 @@ async function hunt(id: string, S: string, line: string): Promise<number> {
     }
     const body = [res.outcome === 'applied' ? 'submitted' : 'held', ...res.answers.map((a) => `${a.label} [${a.kind}, ${a.action}]: ${a.value}`),
       ...res.review.questions.map((q) => `review: ${q.label}: ${q.shown}`), ...res.reasons.map((r) => 'reason: ' + r), res.notes && 'notes: ' + res.notes].filter(Boolean).join('\n')
-    const r = spawnSync('node', [join(C.PROCESS, 'engine.ts'), '--session', S, 'session', 'send', 'add', '--id', id, '--kind', 'application', '--title', `${row.company}, ${row.role}, easy_apply`, '--body-file', '-'], { cwd: C.REPO, encoding: 'utf8', input: body })
+    const r = res.pay_below ? { status: 0 } : spawnSync('node', [join(C.PROCESS, 'engine.ts'), '--session', S, 'session', 'send', 'add', '--id', id, '--kind', 'application', '--title', `${row.company}, ${row.role}, easy_apply`, '--body-file', '-'], { cwd: C.REPO, encoding: 'utf8', input: body })
     fail('send add', { code: r.status ?? 1 })
   } catch (e) { res.notes += '; bookkeeping threw: ' + (e as Error).message.split('\n')[0] }
   const sec = res.reasons.find((r) => /SECURITY STOP/.test(r))

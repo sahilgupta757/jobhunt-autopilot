@@ -700,8 +700,20 @@ function resetInFlight(d: string, lanes: readonly string[] | null = null): [numb
 }
 
 // `started` of the newest closed session that swept a source, or null. A /retro or rerun session sweeps nothing, so it moves no harvest window.
+// A `/hunt --abroad` run marks its LinkedIn Sweeps lines `abroad yes`. It searched no home place, so the home windows ignore it. `ours` 2026-12-26
+const sweptAbroad = (n: Notes): boolean => n.lines('Sweeps').some((ln) => /\babroad yes\b/.test(ln))
+
+// `r<seconds>` for the next abroad sweep: the time since the newest closed abroad run that read a results page started, at least a day
+// and at most a week. The week when there is none.
+function abroadWindow(): string {
+  const runs = allSessions().filter((d) => phaseOf(d) === 'closed').map((d) => new Notes(d))
+    .filter((n) => n.lines('Sweeps').some((ln) => /\babroad yes\b/.test(ln) && /\bpages [1-9]/.test(ln)))
+  const at = runs.length ? Date.parse(pyStr(runs[runs.length - 1].front['started'])) : NaN
+  return `r${Number.isNaN(at) ? 604800 : Math.min(604800, Math.max(86400, Math.floor((Date.now() - at) / 1000)))}`
+}
+
 function lastStarted(): string | null {
-  const swept = allSessions().filter((d) => phaseOf(d) === 'closed').map((d) => readFront(join(d, NOTES)))
+  const swept = allSessions().filter((d) => phaseOf(d) === 'closed' && !sweptAbroad(new Notes(d))).map((d) => readFront(join(d, NOTES)))
     .filter((f) => ['sources_swept', 'sources_failed'].some((k) => Array.isArray(f[k]) && f[k].length))
   return swept.length ? pyStr(swept[swept.length - 1]['started']) : null
 }
@@ -715,7 +727,7 @@ function eaWindow(): string {
   const lo = c.linkedin_ea_window_min_minutes * 60
   const hi = c.linkedin_ea_window_max_minutes * 60
   const swept = allSessions().filter((d) => phaseOf(d) === 'closed').map((d) => new Notes(d))
-    .filter((n) => Array.isArray(n.front['sources_swept']) && n.front['sources_swept'].includes('linkedin-ea')
+    .filter((n) => Array.isArray(n.front['sources_swept']) && n.front['sources_swept'].includes('linkedin-ea') && !sweptAbroad(n)
       && n.lines('Sweeps').some((ln) => ln.startsWith('- linkedin-ea:') && /\bpages [1-9]/.test(ln)))
   const at = swept.length ? Date.parse(pyStr(swept[swept.length - 1].front['started'])) : NaN
   if (Number.isNaN(at)) return `r${hi}`
@@ -835,7 +847,18 @@ function eligible(_d: string, lane: string, rows: Row[], s: State, prows: Row[],
       Number(newest && Number.isNaN(posted)), Number.isNaN(posted) ? 0 : -posted, -jobId,
       -int(lane !== 'matching' ? p['match'] : p['prelim']), r['id'] as string]
   }))
+  if (lane === 'applying') strongFirst(pool)
   return pool
+}
+
+// naukri_search rows are sent in their own order: match NS_FIRST_MATCH and up first, newest first within each group.
+// They only swap the places they already hold, so no other lane moves. `stated` 2026-12-24
+function strongFirst(pool: [Row, Row][]): void {
+  const at = pool.flatMap(([, p], i) => (p['source'] === 'naukri_search' && !over(p) ? [i] : []))
+  const strong = (p: Row): number => Number(Number(p['match']) >= C.NS_FIRST_MATCH)
+  const posted = (p: Row): number => Date.parse(pyStrip(p['posted_at'] || '').replace(' ', 'T')) || 0
+  const sorted = at.map((i) => pool[i]).sort(([, a], [, b]) => strong(b) - strong(a) || posted(b) - posted(a))
+  at.forEach((i, k) => { pool[i] = sorted[k] })
 }
 
 function budgets(): Record<string, number> {
@@ -1058,7 +1081,8 @@ function settleOne(stage: string, data: Dict, br: Row, r: Row | null, s: State, 
       addTo(s, 'no_reclaim', rid)
     } else if (closed) {                                               // the listing is gone: never claimed again
       Object.assign(br, { lane: 'dropped', owner: '' })
-      noteAdd(br, 'skipped: closed at apply')
+      const byRule = st === 'skipped' && (pyTruthy(data['pay_below']) || /(^|;\s*)ACCOUNT:/u.test(heldReasons(data)))
+      noteAdd(br, byRule ? 'skipped by rule at apply' : 'skipped: closed at apply')
       addTo(s, 'no_reclaim', rid)
     } else if (C.CHANNELS.has(newChannel) && newChannel !== br['channel'] && (rerouted[rid] ?? 0) < MAX_REROUTES) {   // EA-7: wrong channel; not a failed attempt
       rerouted[rid] = (rerouted[rid] ?? 0) + 1
@@ -1326,7 +1350,15 @@ function sendAdd(d: string, rid: string, kind: string, titleIn: string, body: st
     const notes = new Notes(d)
     const have = sendEntries(notes.lines('Send list'))
     const dup = have.find((e) => rid && e.id === rid && e.kind === kind)
-    if (dup) return [dup.n, false]
+    if (dup) {
+      // a submit that failed after its item was added corrects the item. `ours` 2026-12-23
+      const cur = notes.lines('Send list')
+      const end = have.find((e) => e.line > dup.line)?.line ?? cur.length
+      cur.splice(dup.line, end - dup.line, `### ${dup.n}. ${title}`, cur[dup.line + 1], '', ...lines, ...(end < cur.length ? [''] : []))
+      notes.log(`send list ${dup.n}: replaced ${kind} ${rid}`)
+      commit(d, notes, rows, s, false)
+      return [dup.n, false]
+    }
     const n = 1 + Math.max(0, ...have.map((e) => e.n))
     notes.append('Send list', [`### ${n}. ${title}`, `<!-- id:${rid} kind:${kind} -->`, '', ...lines])
     notes.log(`send list ${n}: ${kind} ${rid}`)
@@ -1754,6 +1786,7 @@ const SPECS: Record<string, Spec> = {
   resume: { key: 'resume', opts: [], pos: [] },
   'last-started': { key: 'last-started', opts: [], pos: [] },
   'ea-window': { key: 'ea-window', opts: [], pos: [] },
+  'abroad-window': { key: 'abroad-window', opts: [], pos: [] },
   'close-abandoned': { key: 'close-abandoned', opts: [{ name: '--reason', dest: 'reason', kind: 'str', metavar: 'TEXT' }], pos: [{ dest: 'run', nargs: 1 }] },
   board: { key: 'board', opts: [], pos: [{ dest: 'action', nargs: 1, choices: ['set'] }, { dest: 'key', nargs: 1 }, { dest: 'pairs', nargs: '+' }] },
   log: { key: 'log', opts: [], pos: [{ dest: 'text', nargs: '+' }] },
@@ -1988,6 +2021,10 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     print(lastStarted() || 'none')
     return 0
   }
+  if (key === 'abroad-window') {
+    print(abroadWindow())
+    return 0
+  }
   if (key === 'ea-window') {
     print(eaWindow())
     return 0
@@ -2023,7 +2060,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   else if (key === 'note') print(`noted: ${note(d, str('section'), list('text').join(' '))}`)
   else if (key === 'send') {
     const [n, added] = sendAdd(d, (args['id'] as string | undefined) ?? '', str('kind'), str('title'), readBody(str('bodyFile')))
-    print(`send list: entry ${n}` + (added ? '' : ' (already listed)'))
+    print(`send list: entry ${n}` + (added ? '' : ' (replaced)'))
   } else if (key === 'sweep') print(sweepLine(d, str('source'), kv(list('pairs'))))
   else if (key === 'phase') {
     if (args['serial'] !== undefined && args['phase'] !== 'closed') {
@@ -2045,7 +2082,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
 
 // argparse help text, captured from `node process/engine.ts session <command> --help` with engine.ts changed to engine.ts.
 const HELP: Record<string, string> = {
-  "": "usage: engine.ts session [-h] [--session SESSION]\n                         {open,new,seed,find,resume,last-started,ea-window,close-abandoned,board,log,note,send,sweep,phase,started,next,tick,retro-done,finding} ...\n\nThe one writer of a hunt session folder. Every agent and the parent write through it.\n\n    node process/engine.ts [--session DIR] session <command> ...\n    node process/engine.ts [--session DIR] finding add --json '<obj>' | finding set F-n <state>\n\n`--session DIR` may come before `session`, between `session` and the command, or after the command.\nWithout it the open session is used (or JOBHUNT_SESSION).\n\nA session is `constants.SESSIONS/<DDMonYYYY-HHMM>-hunt/`, such as `13Oct2026-1155-hunt`. It shows `notes.md` and `board.csv`, and\nkeeps its machine state in `.stage/`, `.state.json` and `.lock`. notes.md is flat front-matter\nfollowed by the body sections in constants.NOTES_SECTIONS order, with `## Log` last. The schema is\nin process/contracts.md.\n\nCommands\n    open [--lanes L ...]          resume the newest open session, else start one. A resume clears\n                                  go_ahead, so the parent logs the go-ahead again. --lanes limits the\n                                  run to those live lanes; without it the run works every live lane\n    new [--browser ID] [--no-seed] [--lanes L ...] [--go-ahead TEXT]   start a session, seed its board from the queue,\n                                  print its path. --no-seed starts an empty board, for a /retro submit run.\n                                  --go-ahead logs the go-ahead as the folder is made. open, resume and new exit 2 while a\n                                  dashboard rerun's session is open, and while a /retro sitting is open. The one exception is\n                                  new --no-seed --go-ahead \"Retro submit ...\", which the sitting's own submit run makes.\n                                  open closes, and does not resume, an open session whose go-ahead starts \"Retro submit \"\n    seed <id> ...                 add named prospects rows to the board at the lane their status gives\n    find                          print the open session's path and phase, or \"none\". Writes nothing\n    resume                        reset rows left in flight by a killed hunt. Exit 3 if none is open\n    last-started                  start time of the newest closed session that swept a source, or \"none\"\n    ea-window                     `r<seconds>`: the time since the newest closed session that swept linkedin-ea started, held\n                                  between search.linkedin_ea_window_min_minutes and ..._max_minutes. The longest window if none\n    close-abandoned <run> [--reason TEXT]   close a run that was left open. Each row it had in flight is held with\n                                  STOPPED, because its form may have gone out, and the phase is set to closed\n    board set <id|link> k=v ...   set board fields on one row; a link that matches no row adds one\n    log <text>                    one timestamped line under `## Log`; prints `logged: <text>`.\n                                  `log \"go-ahead: <message>\"` also sets go_ahead to the message\n    note <section> <text>         add to any section but Resume here, Send list, Findings and Log.\n                                  A heading not in notes.md yet is created before `## Log`\n    send add --id X --kind application --title T --body-file F\n                                  add one numbered entry to `## Send list`, the record of every form\n                                  an applier submitted or held (F may be - for stdin)\n    sweep <source> k=v ...        merge into one source's line under `## Sweeps`. query=Q is appended to\n                                  queries; pages and kept add up; other keys replace. status=ok or a\n                                  failure ends the source\n    phase <phase> [--serial R]    running or closed. `closed` writes `fan_out`; --serial R records why\n                                  a phase ran one agent at a time\n    started <tag> ...             register background agents the loop must wait for\n    next <lane> [--limit N] [--claim]   rows eligible for a lane; --claim moves them in\n    tick [--returned TAG ...] [--no-ingest]   ingest, settle returns, recount, claim the next work.\n                                  A returned tag releases every row it holds. No tailoring or apply\n                                  claim while the row's matcher tag is still in flight. Only rows in\n                                  the run's lanes are claimed. Appliers go out only when go_ahead\n                                  is set. A returned a-<id> with no stage file whose opening is reserved\n                                  is held with STOPPED, not retried. Every apply stage file with outcome `applied` and no\n                                  folder yet is filed into my-applications/\n    retro-done                    set retro_done: yes\n    finding add --json '<obj>'    append one `### F-n` entry under `## Findings`; prints F-n\n    finding set F-n <state>       change one finding's state\n\nEvery write takes an exclusive lock on `<session>/.lock`, taken by making the folder `<session>/.lock.d`. Node built-ins only.\n\npositional arguments:\n  {open,new,seed,find,resume,last-started,ea-window,close-abandoned,board,log,note,send,sweep,phase,started,next,tick,retro-done,finding}\n\noptions:\n  -h, --help            show this help message and exit\n  --session SESSION     session folder; default is the open one\n\n--session DIR works before `session`, before the command or after it: `engine.ts --session DIR session tick`, `engine.ts session --session DIR tick`, `engine.ts session tick --session DIR`.\n",
+  "": "usage: engine.ts session [-h] [--session SESSION]\n                         {open,new,seed,find,resume,last-started,ea-window,abroad-window,close-abandoned,board,log,note,send,sweep,phase,started,next,tick,retro-done,finding} ...\n\nThe one writer of a hunt session folder. Every agent and the parent write through it.\n\n    node process/engine.ts [--session DIR] session <command> ...\n    node process/engine.ts [--session DIR] finding add --json '<obj>' | finding set F-n <state>\n\n`--session DIR` may come before `session`, between `session` and the command, or after the command.\nWithout it the open session is used (or JOBHUNT_SESSION).\n\nA session is `constants.SESSIONS/<DDMonYYYY-HHMM>-hunt/`, such as `13Oct2026-1155-hunt`. It shows `notes.md` and `board.csv`, and\nkeeps its machine state in `.stage/`, `.state.json` and `.lock`. notes.md is flat front-matter\nfollowed by the body sections in constants.NOTES_SECTIONS order, with `## Log` last. The schema is\nin process/contracts.md.\n\nCommands\n    open [--lanes L ...]          resume the newest open session, else start one. A resume clears\n                                  go_ahead, so the parent logs the go-ahead again. --lanes limits the\n                                  run to those live lanes; without it the run works every live lane\n    new [--browser ID] [--no-seed] [--lanes L ...] [--go-ahead TEXT]   start a session, seed its board from the queue,\n                                  print its path. --no-seed starts an empty board, for a /retro submit run.\n                                  --go-ahead logs the go-ahead as the folder is made. open, resume and new exit 2 while a\n                                  dashboard rerun's session is open, and while a /retro sitting is open. The one exception is\n                                  new --no-seed --go-ahead \"Retro submit ...\", which the sitting's own submit run makes.\n                                  open closes, and does not resume, an open session whose go-ahead starts \"Retro submit \"\n    seed <id> ...                 add named prospects rows to the board at the lane their status gives\n    find                          print the open session's path and phase, or \"none\". Writes nothing\n    resume                        reset rows left in flight by a killed hunt. Exit 3 if none is open\n    last-started                  start time of the newest closed session that swept a source, or \"none\"\n    ea-window                     `r<seconds>`: the time since the newest closed session that swept linkedin-ea started, held\n                                  between search.linkedin_ea_window_min_minutes and ..._max_minutes. The longest window if none\n    abroad-window                 `r<seconds>`: the same for the newest closed /hunt --abroad run, between a day and a week\n    close-abandoned <run> [--reason TEXT]   close a run that was left open. Each row it had in flight is held with\n                                  STOPPED, because its form may have gone out, and the phase is set to closed\n    board set <id|link> k=v ...   set board fields on one row; a link that matches no row adds one\n    log <text>                    one timestamped line under `## Log`; prints `logged: <text>`.\n                                  `log \"go-ahead: <message>\"` also sets go_ahead to the message\n    note <section> <text>         add to any section but Resume here, Send list, Findings and Log.\n                                  A heading not in notes.md yet is created before `## Log`\n    send add --id X --kind application --title T --body-file F\n                                  add one numbered entry to `## Send list`, the record of every form\n                                  an applier submitted or held (F may be - for stdin)\n    sweep <source> k=v ...        merge into one source's line under `## Sweeps`. query=Q is appended to\n                                  queries; pages and kept add up; other keys replace. status=ok or a\n                                  failure ends the source\n    phase <phase> [--serial R]    running or closed. `closed` writes `fan_out`; --serial R records why\n                                  a phase ran one agent at a time\n    started <tag> ...             register background agents the loop must wait for\n    next <lane> [--limit N] [--claim]   rows eligible for a lane; --claim moves them in\n    tick [--returned TAG ...] [--no-ingest]   ingest, settle returns, recount, claim the next work.\n                                  A returned tag releases every row it holds. No tailoring or apply\n                                  claim while the row's matcher tag is still in flight. Only rows in\n                                  the run's lanes are claimed. Appliers go out only when go_ahead\n                                  is set. A returned a-<id> with no stage file whose opening is reserved\n                                  is held with STOPPED, not retried. Every apply stage file with outcome `applied` and no\n                                  folder yet is filed into my-applications/\n    retro-done                    set retro_done: yes\n    finding add --json '<obj>'    append one `### F-n` entry under `## Findings`; prints F-n\n    finding set F-n <state>       change one finding's state\n\nEvery write takes an exclusive lock on `<session>/.lock`, taken by making the folder `<session>/.lock.d`. Node built-ins only.\n\npositional arguments:\n  {open,new,seed,find,resume,last-started,ea-window,abroad-window,close-abandoned,board,log,note,send,sweep,phase,started,next,tick,retro-done,finding}\n\noptions:\n  -h, --help            show this help message and exit\n  --session SESSION     session folder; default is the open one\n\n--session DIR works before `session`, before the command or after it: `engine.ts --session DIR session tick`, `engine.ts session --session DIR tick`, `engine.ts session tick --session DIR`.\n",
   "open": "usage: engine.ts session open [-h] [--session SESSION] [--browser BROWSER]\n                              [--lanes [LANES ...]]\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n  --browser BROWSER\n  --lanes [LANES ...]  live lanes this run works; default every live lane\n",
   "new": "usage: engine.ts session new [-h] [--session SESSION] [--browser BROWSER]\n                             [--no-seed] [--lanes [LANES ...]] [--go-ahead GO_AHEAD]\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n  --browser BROWSER\n  --no-seed\n  --lanes [LANES ...]  live lanes this run works; default every live lane\n  --go-ahead GO_AHEAD  the go-ahead to log as the folder is made\n",
   "seed": "usage: engine.ts session seed [-h] [--session SESSION] ids [ids ...]\n\npositional arguments:\n  ids\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
@@ -2053,6 +2090,7 @@ const HELP: Record<string, string> = {
   "resume": "usage: engine.ts session resume [-h] [--session SESSION]\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
   "last-started": "usage: engine.ts session last-started [-h] [--session SESSION]\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
   "ea-window": "usage: engine.ts session ea-window [-h] [--session SESSION]\n\nPrints r<seconds>: the time since the newest closed session whose linkedin-ea sweep finished its search pages started, held between\nsearch.linkedin_ea_window_min_minutes and search.linkedin_ea_window_max_minutes. With no such session it prints the longest window.\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
+  "abroad-window": "usage: engine.ts session abroad-window [-h] [--session SESSION]\n\nPrints r<seconds>: the time since the newest closed /hunt --abroad run that read a results page started, between a day and a week.\n",
   "close-abandoned": "usage: engine.ts session close-abandoned [-h] [--session SESSION]\n                                         [--reason TEXT]\n                                         run\n\nClose a run that was left open. Each row it had in flight is held with\n`STOPPED: <reason>. Check the employer site or your email before you send it again.`, its owners are cleared and the phase is set to closed.\n\npositional arguments:\n  run\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n  --reason TEXT      why the run is closed; default is that the run stopped before it finished\n",
   "board": "usage: engine.ts session board [-h] [--session SESSION]\n                               {set} key pairs [pairs ...]\n\npositional arguments:\n  {set}\n  key\n  pairs\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n\nA lane never moves backwards (matching to swept): the row keeps its lane and\nowner and `kept lane <lane>` is printed. force=yes lifts that for a reset.\n",
   "log": "usage: engine.ts session log [-h] [--session SESSION] text [text ...]\n\npositional arguments:\n  text\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",

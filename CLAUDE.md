@@ -125,7 +125,7 @@ rules are in `.claude/skills/profile/SKILL.md`. `stated` 2026-11-02
 
 `/hunt` runs the whole hunt with no one present and never stops to ask. It submits every clean form and
 holds the rest for `/retro`. For a `linkedin-ea` row it runs the Easy Apply script first, and it dispatches the applier agent only when the script hands the row back, or when Top choice is allowed for the row. `stated` 2026-11-25 `/hunt --linkedin-ea`, `/hunt --linkedin-ex`, `/hunt --naukri`, `/hunt --naukri-search`, `/hunt --hirist`, `/hunt --uplers` and `/hunt --remote-boards` run one
-lane only, except `/hunt --naukri`, which runs the invites and then the Naukri search (`ours` 2026-12-13), and `/hunt status` prints a read-only report. `/hunt --dry-run` runs the whole flow on a throwaway copy of the ledger and never submits, as the dry run section of `process/instructions.md` says. `stated` 2026-11-26 A recruiter's invite on Naukri gets an answer
+lane only, except `/hunt --naukri`, which runs the invites and then the Naukri search (`ours` 2026-12-13), `/hunt --abroad` runs the two LinkedIn lanes over the countries in the `[abroad]` table of `inputs.toml` (`stated` 2026-12-26), and `/hunt status` prints a read-only report. `/hunt --dry-run` runs the whole flow on a throwaway copy of the ledger and never submits, as the dry run section of `process/instructions.md` says. `stated` 2026-11-26 A recruiter's invite on Naukri gets an answer
 whatever its score: Apply, or Not interested when the role is plainly wrong. The `naukri` lane runs
 first. `stated` 2026-11-02 Speed is the reason for the Easy Apply window: the
 sooner an application lands, the higher it sits in the employer's pile. The hunt starts when the

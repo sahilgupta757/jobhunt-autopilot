@@ -22,7 +22,13 @@ A `direct` row is applied to on the employer's own site, using the mechanics in 
 
 ## Known quirks
 
-None yet.
+- Infor: careers root `https://careers.infor.com`. The hunts named its ATS three ways (unknown, Lever, then Infor's own in-house form), so read the apply page before choosing a recipe. `artefact` 2026-12-16 (2026-12-14-LI-108)
+- Harvey: careers on Ashby at `https://jobs.ashbyhq.com/harvey`. Use the Ashby quirks in `process/runners/external-ats.md`. `artefact` 2026-12-16 (2026-12-14-LI-012)
+- HighLevel: careers on Lever at `https://jobs.lever.co/gohighlevel`. Use the Lever quirks in `process/runners/external-ats.md`. `artefact` 2026-12-16 (2026-12-14-LI-087)
+- Inovalon: careers on Ashby at `https://jobs.ashbyhq.com/inovalon`. Use the Ashby quirks in `process/runners/external-ats.md`. `artefact` 2026-12-16 (2026-12-14-LI-102)
+- Cornerstone OnDemand: careers on its own Cornerstone (csod) ATS at `https://cornerstone.csod.com/ux/ats/careersite/2/home?c=cornerstone`. `artefact` 2026-12-16 (2026-12-14-LI-103)
+- Quorum Software: careers root `https://www.quorumsoftware.com/careers`, applied through Dynamics ATS (`portal.dynamicsats.com`). `artefact` 2026-12-16 (2026-12-10-LI-136)
+- Accenture: Apply goes to myCareer (`mycareer.accenture.com`), which needs a candidate account. It accepts only one active application at a time. With one open it shows "we can consider only one application at a time" and asks for a withdrawal first, which can take up to 3 hours to show. So check for an active Accenture application before opening a second one. A myCareer sign-in can also bounce straight to `/logout`. Clicking Apply for this job again from the job page, then signing in on the tab it opens, held the session. `artefact` 2026-12-17 (2026-12-16-LI-015)
 
 ## Open findings
 

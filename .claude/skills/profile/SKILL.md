@@ -308,6 +308,10 @@ each site gets its own wording for its own reader. Never paste resume bullets in
    a resume. Keep no copy of a variant PDF at the `resume/` level, because the Default column is the
    one pointer to the default resume and a second copy goes stale. `stated` 2026-10-21 Set the
    `On LinkedIn` cell to the date the applier reports.
+   Some sites send their own stored copy of the resume, and the file name never changes, so a rebuilt PDF is
+   uploaded to every site under `## Sync surfaces` in the same run. Before that upload, check that no hunt
+   is open, or tell the candidate that an open hunt may still send the older copy. A site that rewrites the
+   profile from an uploaded resume gets the upload first and its fields checked after it. `ours` 2026-12-26
 7. Record what was synced, and when, under `## Sync surfaces` in `profile.md`. A Naukri write also
    sets `Naukri last changed:` there to the time of the save, as `YYYY-MM-DD HH:MM IST`.
 

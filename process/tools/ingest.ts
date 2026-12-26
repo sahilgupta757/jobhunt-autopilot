@@ -564,6 +564,9 @@ function applyApply(rows: Row[], dataFiles: Loaded[], counts: Counts): string[] 
       r['status'] = 'applied'
       r['applied_date'] = date
       if (out === 'already_applied') note(r, C.EARLIER_NOTE)
+    } else if (sv(d['pay_below']) && !/(^|;\s*)STOPPED:/u.test(session_.heldReasons(d))) {
+      r['status'] = 'skipped'                               // a script read a pay ceiling under the floor in a form question (R6)
+      note(r, `${C.PAY_SKIP_NOTE}, employer's own band ${sv(d['pay_below'])}`)
     } else if (C.HELD_OUTCOMES.has(out) && /(^|;\s*)ACCOUNT:/u.test(session_.heldReasons(d))) {
       const why = session_.heldReasons(d)
       const made = [...(r['notes'] || '').matchAll(ACCOUNT_MADE)].pop()?.[1]
@@ -575,6 +578,9 @@ function applyApply(rows: Row[], dataFiles: Loaded[], counts: Counts): string[] 
         r['status'] = 'held'
         note(r, `held: ${why}, again after the account was created on ${made}`)
         note(r, `held_on ${today()}`)
+      } else if (/^\s*\d+(\.\d+)?\s*$/u.test(r['match'] || '') && Number(r['match']) < C.ACCOUNT_MIN_MATCH && !/(^|;\s*)STOPPED:/u.test(why)) {
+        r['status'] = 'skipped'                             // not worth an account (R6, stated 2026-12-24)
+        note(r, `${C.ACCOUNT_SKIP_NOTE} ${C.ACCOUNT_MIN_MATCH}: ${why}`)
       } else {                                              // account wall: the candidate makes the account (R6, stated 2026-11-26)
         r['status'] = 'account'
         note(r, `account: ${why}`)

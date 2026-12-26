@@ -95,6 +95,7 @@ An ungranted domain returns `held` with the reason `DOMAIN: <domain> not granted
 ### Upload the resume
 
 1. Use the file the row names in `resume_file`, the fixed variant the matcher picked. Upload it exactly as it is. Never edit, rebuild, rename, convert or regenerate it. If `resume_file` is empty, the file is missing or `resume_variant` still starts `PENDING`, return `failed` with `NO RESUME FILE`.
+1a. When the form or the employer account already holds a resume, remove it from this application and upload `resume_file`, even when the file name matches, because the PDF keeps its name when its text changes. Never choose "Use My Last Application". Check any work history the account saved against point 1 of "Fill the form". `ours` 2026-12-26
 2. Pass `file_upload` the absolute path of `resume_file`, which is repo-relative. If it is refused, return `failed` with the exact error text.
 3. If the form shows no file input that `find` can target, inject a proxy. Add a light-DOM `<input type="file" id="proxyUpload">` to `document.body`, then `find` it and `file_upload` to it.
 4. Copy the file to the real input with `new DataTransfer()`. In a separate JS call, dispatch `input` and `change` with `{bubbles: true, composed: true}`. Doing both in one call leaves `files.length === 0`.
@@ -102,12 +103,12 @@ An ungranted domain returns `held` with the reason `DOMAIN: <domain> not granted
 
 ### Fill the form
 
-1. Fill work history and education on every form that has such a section, whether the form marks it required or not. Every role in `my-profile/work-portfolio.md` goes in, with title, employer, dates and the description lines from the resume the triage names. Education comes from the profile. `stated` 2026-11-30
+1. Fill work history and education on every form that has such a section, whether the form marks it required or not. Every employer that `## Engagement structure` in `my-profile/profile.md` marks as employment goes in, with the titles and dates from `my-profile/profile.md` and the description lines from the resume the triage names. Never add a project as a job, even when `my-profile/work-portfolio.md` gives it a role and dates. `ours` 2026-12-26 Education comes from the profile. `stated` 2026-11-30
 1a. Every resume parser met so far writes the end client as the employer. Re-read every parsed role, and the first Experience entry above all, against `my-profile/work-portfolio.md`: Company, Country, City, title and dates. The Company field must name the vendor as employer of record and the end client as the engagement, written `<end client> via <vendor>`. Take the exact wording, country and city from `my-profile/work-portfolio.md`.
 1b. A form is not clean to submit while its work history is incomplete. Before the submit click, count the roles on the form's review page. If the count is short and you cannot fix it within your turns, do not submit. Leave the tab open and hold the row with the reason `work history incomplete` and what the review page shows. `stated` 2026-11-30
 1c. The apply stage JSON's `notes` and the Send list body record how many work history roles the submitted form held and whether education was filled, or `no such section` where the form has none. `stated` 2026-11-30
 2. Parsers also substitute real but wrong values from autocomplete databases, such as a similarly named company or a wrong country. Re-read every parsed field.
-3. When the form requires a cover letter, write it as `.claude/agents/applier.md` says and paste it where the form has a text field. Where it takes a file only, hold the row with the reason `COVER LETTER: file upload required`. Leave an optional cover letter empty.
+3. When the form requires a cover letter, write it as `.claude/agents/applier.md` says and paste it where the form has a text field. Where it takes a file only, hold the row with the reason `COVER LETTER: file upload required`. Leave an optional cover letter empty, except on a row with match 60 to 69, as R5 says.
 4. Controlled React inputs, as on Ashby, TurboHire and Eightfold, ignore programmatic values. Click and type for real.
 5. Never fill a honeypot field. Workday's `input[name=website]` is labelled "This input is for robots only".
 6. Tick the employer's standard consent to process the application data, because the go-ahead in the brief covers it. Leave every marketing opt-in unticked. Any other consent, such as an account's terms of service, holds the row with the reason `CONSENT: <text>`.
@@ -125,6 +126,7 @@ node process/engine.ts dedupe record --source <source> --company "<company>" --r
 
 ## Known quirks
 
+- Rhevia (`rhevia.app`): it takes a payment before it submits, and sends its own rewrite of the CV. Never apply through it and never pay. When an apply link leads there, run `node process/engine.ts --ledger my-sessions/ledger ingest skip <id> --reason "Rhevia takes a payment to submit"`, write no apply JSON and log the skip. `stated` 2026-12-24
 - Simplify: its sidebar overlays ATS pages and shifts click coordinates. Screenshot immediately before each coordinate click, and never use its buttons.
 - Greenhouse: an embedded board redirects to the employer's site, where the form sits in a cross-origin iframe. Go straight to `https://job-boards.greenhouse.io/embed/job_app?for=<company>&token=<jobid>`.
 - Greenhouse: dropdowns are custom comboboxes, and the chosen text does not appear in `input.value`. Click, type to filter, click the option, then verify visually.

@@ -24,7 +24,7 @@ No other [pay] value is ever printed.
 `
 
 // The pay keys faq.md names for the applier. notice_days_max is a day count and config prints it.
-const FORM_KEYS = ['current_total_inr_lakh', 'current_total_inr_month', 'expected_india_inr_month', 'current_inr_lakh', 'current_variable_inr_lakh', 'expected_india_inr_lakh', 'floor_abroad_usd_year', 'contract_floor_usd_hour', 'contract_ideal_usd_hour']
+const FORM_KEYS = ['current_total_inr_lakh', 'current_total_inr_month', 'expected_india_inr_month', 'current_inr_lakh', 'current_variable_inr_lakh', 'expected_india_inr_lakh', 'floor_abroad_usd_year', 'contract_floor_usd_hour', 'contract_ideal_usd_hour', 'offer_in_hand_inr_lakh', 'past_role_1_inr_lakh', 'past_role_2_inr_lakh']
 // Derived keys, so no agent adds two figures by hand. current_total is fixed plus variable, the figure a current-pay
 // field gets unless it asks for the fixed part alone. `stated` 2026-12-08
 const DERIVED: Record<string, () => number> = {

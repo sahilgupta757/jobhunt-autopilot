@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path'
 import { chromium, type Locator, type Page } from 'playwright-core'
 import * as C from '../constants.ts'
 import { readDicts } from '../lib/csv.ts'
-import { answerQuestions, engine, PAY_LABEL, payValue, type Answer, type Field } from './ea-apply.ts'
+import { answerQuestions, ceilingAnswer, engine, PAY_LABEL, payValue, yesNoOnly, type Answer, type Field } from './ea-apply.ts'
 
 const PROFILE = join(C.REPO, '.playwright/naukri')
 const INBOX = 'https://www.naukri.com/mnjuser/inbox'
@@ -104,7 +104,7 @@ function fileMailAsk(S: string, m0: { id: string; company: string; role: string;
     link: m.link,
     reason: `Naukri ${m.date || 'date unknown'}${noRow}, ${m.company}, ${m.role}: ${ask.quotes.map((q) => `"${q}"`).join(' ').slice(0, 600)}${pay ? ' /retro must fill the pay and notice details, which go only through the pay rule.' : ''}`,
     to: ask.to, subject: `${m.role} - application`,
-    body: `Hello,\n\nThank you for your note about the ${m.role} role${m.company && !/^client not named/i.test(m.company) ? ' with ' + m.company : ''}. I have applied on Naukri and attach my updated resume. The role matches my work building and deploying production GenAI and agentic systems.\n\nPlease tell me what else you need.\n\nBest regards`,
+    body: `Hello,\n\nThank you for your note about the ${m.role} role${m.company && !/^client not named/i.test(m.company) ? ' with ' + m.company : ''}. I have applied on Naukri and attach my resume.\n\nPlease tell me what else you need.\n\nBest regards`,
     attach_resume: true,
   }
   const f = { kind: 'email', stage: 'apply', id: m.id, summary: tidy(`${m.company} ${m.role} asks for a resume or details by email`).slice(0, 160), proposed }
@@ -490,11 +490,15 @@ async function readJobPage(p: Page, link: string): Promise<JobPage> {
 // The search lane's harvest. Reads Naukri's own /jobapi/v3/search replies, which the results page fetches, so no card markup is parsed.
 // A job whose Apply goes to the company's site is left out: this lane applies through Naukri's own Apply only. `out` holds the sweep JSON
 // and the summary, and the JD files go to `jdDir`, which the matcher reads. `hunt-sweep` passes the ledger's roles folder.
-async function searchSweep(out: string, jdDir = out): Promise<number> {
+// `wide` widens one run and never the profile's keys: days replaces posted_within_days, held to budgets.apply_posted_within_days, and page
+// reads that results page of every term. The scheduled runs pass neither. `ours` 2026-12-23
+type Wide = { days?: number; page?: number }
+async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<number> {
   mkdirSync(out, { recursive: true }); mkdirSync(jdDir, { recursive: true })
   const t0 = Date.now()
   const over = () => Date.now() - t0 > SEARCH_BUDGET_MS
   const si = searchInputs()
+  if (wide.days) si.posted_within_days = Math.min(wide.days, C.cfg().budgets['apply_posted_within_days'] || wide.days)
   const stats = { jobs_seen: 0, stale: 0, offsite: 0, in_ledger: 0, spent: 0, city_copies: 0, closed: 0, no_jd: 0, kept: 0, capped: 0, truncated: false }
   const perQuery: { q: string; pages: number; kept: number; found: number }[] = []
   const diag: { search_replies: number; jd_chars: number[]; miss_sample: string[]; urls: string[] } = { search_replies: 0, jd_chars: [], miss_sample: [], urls: [] }
@@ -537,13 +541,15 @@ async function searchSweep(out: string, jdDir = out): Promise<number> {
       perQuery.push({ q, pages: pg, kept: 0, found: jobs.size - before })
     }
     const clean = (q: string) => q.replace(/"/g, '').trim()
-    for (const q of conf.search_primary.map(clean).filter(Boolean)) await runQuery(q)
+    const all = [...conf.search_primary, ...conf.search_rotation].map(clean).filter(Boolean)
+    if (wide.page) for (const q of all) await runQuery(q, wide.page)
+    else for (const q of conf.search_primary.map(clean).filter(Boolean)) await runQuery(q)
     // Count only jobs inside the freshness window: on 13 Dec, 119 of 156 primary results were older than 2 days, which a raw
     // count hid. `ours` 2026-12-13
     const fresh = (): number => [...jobs.values()].filter((d) => { const c = Number(d.createdDate ?? 0); return !(c > 1e11 && Date.now() - c > si.posted_within_days * 86_400_000) }).length
-    if (fresh() < Math.max(SEARCH_LITTLE, 2 * si.min_rows_per_run)) for (const q of conf.search_rotation.map(clean).filter(Boolean)) await runQuery(q)
+    if (!wide.page && fresh() < Math.max(SEARCH_LITTLE, 2 * si.min_rows_per_run)) for (const q of conf.search_rotation.map(clean).filter(Boolean)) await runQuery(q)
     // Still short of fresh jobs after every term: read page 2 of each term, primaries first, within max_queries_per_run. `stated` 2026-12-13
-    if (fresh() < 2 * si.min_rows_per_run) for (const q of [...conf.search_primary, ...conf.search_rotation].map(clean).filter(Boolean)) { if (fresh() >= 2 * si.min_rows_per_run) break; await runQuery(q, 2) }
+    if (!wide.page && fresh() < 2 * si.min_rows_per_run) for (const q of [...conf.search_primary, ...conf.search_rotation].map(clean).filter(Boolean)) { if (fresh() >= 2 * si.min_rows_per_run) break; await runQuery(q, 2) }
     collecting = false
     if (!diag.search_replies) throw new Stop('no /jobapi/v3/search reply caught from any query (a changed page)')
     // newest first, so the row cap keeps the freshest roles, as the Easy Apply window's reason says
@@ -605,7 +611,7 @@ async function searchSweep(out: string, jdDir = out): Promise<number> {
       if (other.length) r['notes'] = [r['notes'], `also posted for ${other.slice(0, 12).join('; ')}${other.length > 12 ? ` and ${other.length - 12} more` : ''}`].filter(Boolean).join('; ')
       delete r['_cities']
     }
-    writeFileSync(join(out, `${firing}-${SEARCH}-1.json`), JSON.stringify({ source: SEARCH, firing, queries: perQuery.map((x) => x.q), rows }, null, 1) + '\n')
+    writeFileSync(join(out, `${firing}${wide.page ? `-p${wide.page}` : ''}-${SEARCH}-1.json`), JSON.stringify({ source: SEARCH, firing, queries: perQuery.map((x) => x.q), rows }, null, 1) + '\n')
     done('ok', '')
     return 0
   } catch (e) {
@@ -663,6 +669,7 @@ async function backfill(days: number, session: string | undefined, dry: boolean)
 
 type Res = {
   id: string; outcome: string; applied_date: string | null; ledger_key: string; reasons: string[]; question: string | null; closed: boolean; notes: string
+  pay_below?: string // the band a form question stated, under the floor: nothing is sent and ingest skips the row
   route: 'script' | 'fallback'; dry_run: boolean; plan: string; drawer_buttons: string[]; questions: { label: string; kind: string }[]
   answers: { label: string; kind: string; action: string; value: string }[]; llm_calls: number; llm_tokens: number; seconds: number
 }
@@ -703,7 +710,24 @@ async function readPanel(panel: Locator): Promise<PF[]> {
     const all = (Array.from(m.querySelectorAll(BOX)) as any[]).filter((e) => !(e.parentElement && e.parentElement.closest('[contenteditable="true"], [contenteditable=""]')))
     const chat = all.some((e) => e.isContentEditable)
     for (const e of all) {
+      // A chat question with tick boxes hides the boxes and shows their labels. It is read as a pick-one question, so one true choice is
+      // ticked. Seen 23 Dec 2026. `artefact` 2026-12-23
+      if (e.classList.contains('mcc__checkbox')) {
+        const lab = e.labels?.[0] as HTMLElement | undefined
+        if (!lab || lab.offsetParent === null) continue
+        const box = e.closest('.multicheckboxes-container') ?? e.parentElement, name = 'mcc:' + (box.id || '')
+        const idx = String(n++); e.setAttribute('data-nk', idx)
+        let g = groups.get(name)
+        if (!g) { g = { key: '', label: lastAbove(box), kind: 'radio', required: true, value: '', options: [], idx, idxs: [] }; groups.set(name, g); out.push(g) }
+        const opt = clean(lab.innerText)
+        g.options.push(opt); g.idxs.push(idx); if (e.checked) g.value = opt
+        continue
+      }
       if (e.type === 'hidden' || e.type === 'file' || e.offsetParent === null) continue
+      // the site header's job search boxes are not screening questions (seen 23 Dec on a job page)
+      if ([e.placeholder, e.getAttribute('aria-label'), e.isContentEditable ? '' : above(e)].some((x) => /^(enter keyword\W+designation\W+(or )?compan(y|ies)|select experience|enter location)$/i.test(clean(x)))) continue
+      // the drawer keeps an unused chat box in its footer while a question has choices
+      if (e.isContentEditable && (getComputedStyle(e).visibility === 'hidden' || !e.getBoundingClientRect().height)) continue
       const idx = String(n++); e.setAttribute('data-nk', idx)
       if (e.isContentEditable) {
         out.push({ key: '', label: lastAbove(e), idx, required: true, kind: 'textarea', value: clean(e.innerText), options: undefined })
@@ -738,13 +762,85 @@ async function fillField(panel: Locator, f: PF & { idxs?: string[] }, value: str
   else if (f.kind === 'radio') {
     const i = f.options?.indexOf(value) ?? -1
     if (i < 0 || !f.idxs) throw new Stop(`option not found for: ${f.label}`)
-    await at(f.idxs[i]).check({ force: true, timeout: 5000 })
+    const opt = at(f.idxs[i])
+    // the chat drawer scrolls inside itself, so a later choice can sit outside the viewport; click its label in the page instead (seen 23 Dec)
+    await opt.check({ force: true, timeout: 5000 }).catch(() => opt.evaluate((e: any) => (e.labels?.[0] ?? e).click()))
+    if (!(await opt.isChecked().catch(() => false))) throw new Stop(`could not set: ${f.label}`)
   } else if (f.kind === 'checkbox') await at(f.idx).setChecked(value === 'true', { force: true, timeout: 5000 })
   else {
     await at(f.idx).fill(value, { timeout: 10_000 }).catch(() => { throw new Stop(`filling failed: ${f.label}`) }) // the error text of a failed fill holds the value
     const now = await at(f.idx).evaluate((e: any) => (e.isContentEditable ? e.innerText : e.value) as string).catch(() => '')
     if (!isPay && now.replace(/\s+/g, ' ').trim() !== value.replace(/\s+/g, ' ').trim()) throw new Stop(`could not set: ${f.label}`)
   }
+}
+
+// A how-many-years question in the chat takes a bare number. The chat accepts a sentence and moves on, then Naukri refuses the whole
+// application at the end with code 406. Seen 14 Dec twice and 23 Dec; the same forms went through with "2" and "6". `artefact` 2026-12-23
+// A question that starts as a Yes/No is not one, and neither is one that asks for total and relevant years together.
+const YEARS_Q = /\bhow many (years|yrs)\b|\b(years|yrs)\b['’]?( of)?\b.*\bexperience\b|\bexperience\b.*\b(in|no\.? of|number of) (years|yrs)\b/i
+// "Relevant experience in GenAI?" asks for a number too, though it names no years: a sentence there got a 406 on 23 Dec (Kornferry).
+const EXPERIENCE_Q = /^\W*(your |total |relevant |overall )+(work |professional )?(experience|exp)\b[^.?]{0,60}\W*$/i
+const yearsQuestion = (label: string) => (YEARS_Q.test(label) || EXPERIENCE_Q.test(label)) && !/^\W*(do|does|did|are|is|have|has|can|could|will|would)\b/i.test(label) && !(/\btotal\b/i.test(label) && /\brelevant\b/i.test(label))
+const yearsOnly = (value: string) => { const n = /^\s*(\d+(?:\.\d+)?)\s*\+?\s*$/.exec(value)?.[1] ?? /(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b/i.exec(value)?.[1]; return n === undefined ? '' : String(Math.round(Number(n))) }
+
+// A pay or notice question can offer ranges in place of a number box. Returns the one option that holds the number, or '' when that is not
+// clear. Money options are in lakh or in rupees. For notice, when every option is shorter than the figure, the longest is right, as faq.md says.
+// Seen 23 Dec 2026 on a Current CTC and a notice period question. `artefact` 2026-12-23
+function rangeOption(options: string[], n: number, notice: boolean): string {
+  const spans = options.flatMap((o) => {
+    const t = o.toLowerCase().replace(/(\d),(?=\d)/g, '$1')
+    const unit = !notice ? 1 : /month/.test(t) ? 30 : /week/.test(t) ? 7 : 1
+    const v = (t.match(/\d+(\.\d+)?/g) ?? []).map((x) => Number(x) * unit).map((x) => (!notice && x >= 1000 ? x / 100_000 : x))
+    if (!v.length) return notice && /immediate/.test(t) ? [{ o, lo: 0, hi: 0 }] : []
+    if (v.length > 2) return []
+    if (v.length === 2) return [{ o, lo: Math.min(...v), hi: Math.max(...v) }]
+    if (/less|under|below|within|up ?to|<|\bmax/.test(t)) return [{ o, lo: 0, hi: v[0] }]
+    if (/more|above|over|>|\+|greater/.test(t)) return [{ o, lo: v[0] + (/\+/.test(t) ? 0 : 0.001), hi: Infinity }]
+    return [{ o, lo: v[0], hi: v[0] }]
+  })
+  const hit = spans.filter((x) => x.lo <= n && n <= x.hi).sort((a, b) => a.hi - b.hi)
+  if (hit.length === 1 || (notice && hit.length)) return hit[0].o
+  // a pay figure on the shared border of two ranges takes the higher one. `stated` 2026-12-24
+  if (hit.length === 2 && hit[0].lo < n && hit[0].hi === n && hit[1].lo === n && hit[1].hi > n) return hit[1].o
+  if (notice && spans.length && spans.every((x) => x.hi < n)) return [...spans].sort((a, b) => b.hi - a.hi)[0].o
+  return ''
+}
+
+// Naukri's own result for one job, from the /myapply/saveApply address: 200 is applied, 406 is refused. 0 means the address holds none.
+// An invite row knows no job id, so it reads the code only when the address holds one job. `artefact` 2026-12-23
+function applyCode(url: string, job: string): number {
+  try {
+    const u = new URL(url)
+    if (u.pathname !== '/myapply/saveApply') return 0
+    const codes = JSON.parse(u.searchParams.get('multiApplyResp') ?? '{}') as Record<string, number>
+    const all = Object.values(codes)
+    return Number(job ? codes[job] : all.length === 1 ? all[0] : 0) || 0
+  } catch { return 0 }
+}
+
+// "Currently serving notice period?" with only Yes and No carries no figure, so the pay action cannot answer it. The bank's own row does.
+// Returns '' when the question is another one or the bank has no plain Yes or No. Seen 23 Dec 2026. `artefact` 2026-12-23
+function servingNotice(f: { label: string; kind: string; options?: string[] }): string {
+  if (!yesNoOnly(f) || !/^\W*(are you |is )?(currently |presently |already )*serving (your |the |a )?notice( period)?\W*$/i.test(f.label)) return ''
+  const row = readFileSync(join(C.profileDir(), 'faq.md'), 'utf8').split('\n').map((l) => l.split('|')).find((c) => /currently serving your notice period/i.test(c[1] ?? ''))
+  const said = /^\s*(yes|no)\b/i.exec(row?.[2] ?? '')?.[1].toLowerCase()
+  return (said && f.options?.find((o) => o.trim().toLowerCase() === said)) || ''
+}
+
+// The chat asks a start or joining date as three number boxes, DD, MM and YYYY, under one label. The bank's answer is the day of filling plus
+// notice_days_max days. Returns nothing unless the boxes say which part each one takes. Seen 23 Dec 2026. `artefact` 2026-12-23
+async function startDate(panel: Locator, fields: (PF & { idxs?: string[] })[]): Promise<Record<string, Answer> | null> {
+  if (fields.length !== 3 || fields.some((f) => f.label !== fields[0].label || !['number', 'text'].includes(f.kind))) return null
+  if (!/\b(join|joining|start|available)\b/i.test(fields[0].label) || !/\b(date|when)\b/i.test(fields[0].label) || /\b(birth|last|end|previous)\b/i.test(fields[0].label)) return null
+  const day = new Date(Date.now() + Number(payValue('notice_days_max')) * 86_400_000).toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' }).split('-')
+  const out: Record<string, Answer> = {}
+  for (const f of fields) {
+    const hint = (await panel.locator(`[data-nk="${f.idx}"]`).evaluate((e: any) => `${e.placeholder || ''} ${e.name || ''} ${e.id || ''}`.trim())).toLowerCase()
+    const part = /^(dd?|day)\b/.test(hint) ? 2 : /^(mm?|month)\b/.test(hint) ? 1 : /^(yy(yy)?|year)\b/.test(hint) ? 0 : -1
+    if (part < 0) throw new Stop(`a date in three boxes with no DD, MM, YYYY hint (${hint.slice(0, 40)}): ${f.label}`)
+    out[f.key] = { action: 'answer', value: day[part] }
+  }
+  return new Set(Object.values(out).map((x) => JSON.stringify(x))).size === 3 ? out : null
 }
 
 // key is the invite key of an inbox row. job is the Naukri job id of a search row, whose link is the job page. Exactly one is set.
@@ -766,9 +862,10 @@ const either = (x: string, y: string) => !!nrm(x) && !!nrm(y) && (nrm(x).include
 // translate-y-0 (master's runner, 2 Dec), a disabled button reads Applied, or a plain Applied label stands where the Apply button was.
 // An unapplied Quick apply button holds the Applied span too, out of view, so the span counts only with translate-y-0.
 // GUESS: the classic page's #apply-button turning to Applied is the last form.
+// GUESS: the green Applied control may carry an id such as already-applied, which "apply" does not match.
 const jobApplied = (p: Page) => p.evaluate(() => {
   const slid = Array.from(document.querySelectorAll('button [class*="translate-y-0"]')).some((s) => /^\s*applied\s*$/i.test(s.textContent || ''))
-  return slid || Array.from(document.querySelectorAll('button, [id*="apply" i]')).some((b) => {
+  return slid || Array.from(document.querySelectorAll('button, [id*="apply" i], [id*="applied" i]')).some((b) => {
     const t = ((b as HTMLElement).innerText || '').replace(/\s+/g, ' ').trim()
     const r = (b as HTMLElement).getBoundingClientRect()
     return r.width > 0 && r.height > 0 && (/^applied$/i.test(t) || ((b as HTMLButtonElement).disabled && /\bapplied\b/i.test(t) && !/^(quick )?apply$/i.test(t)))
@@ -892,10 +989,16 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
     const c0 = clicks
     try { await press1(row.job ? /^quick apply$/i : /^apply$/i) } catch (e) { if (clicks === c0) { engine('dedupe', 'unreserve', '--id', id, '--reason', 'the Apply click was never sent'); reserved = false } throw e }
     // success: the card reads You shared interest. Otherwise a panel may open.
-    const savePanel = () => page.getByRole('button', { name: /^save$/i }).or(page.getByText(/^Save$/)).first()
+    // A job page's questions open in a side drawer whose Save is a div, while the page's own Save button only bookmarks the job. `artefact` 2026-12-23
+    const chatPane = page.locator('.chatbot_Drawer').filter({ has: page.locator('.sendMsg') }).filter({ visible: true }).first()
+    const savePanel = () => row.job ? chatPane.locator('.sendMsg').first() : page.getByRole('button', { name: /^save$/i }).or(page.getByText(/^Save$/)).first()
+    const saveReady = async (l: Locator) => row.job ? l.evaluate((e) => !/disabled/i.test(e.className + ' ' + (e.parentElement?.className ?? ''))).catch(() => false) : l.isEnabled().catch(() => false)
     // Seen 7 Dec: after the last answer the page can move to /myapply/saveApply ("Apply Confirmation"), which holds no inbox cards.
-    // That page is no proof either way, so go back to the inbox and read the card's tag.
+    // Its address holds Naukri's result code. A search row's 200 is proof, since its job page can show Applied late. An invite still reads its card's tag.
     const answeredInInbox = async () => {
+      const code = applyCode(page.url(), row.job)
+      if (code === 200 && row.job) return true
+      if (code && code !== 200) throw new Stop(`Naukri refused the application (code ${code})${res.answers.length ? ' after the answers' : ''}`)
       if (row.job) {
         // a search row: back on its job page, the Applied state is the proof. An apply that left Naukri is the applier's.
         if (!/(^|\.)naukri\.com$/.test(new URL(page.url()).hostname)) throw new Stop('the apply went off-site to ' + new URL(page.url()).hostname)
@@ -927,7 +1030,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
         while (a.parentElement && a.parentElement !== document.body && !a.parentElement.querySelector('[data-uniqueid]') && !(a.querySelector(BOX) && own(a) > 8)) a = a.parentElement
         a.setAttribute('data-nk-panel', '1')
       }, BOX)
-      const panel = page.locator('[data-nk-panel]').first()
+      const panel = row.job ? chatPane : page.locator('[data-nk-panel]').first()
       // A chat shows a typing indicator before the next question, and until then the newest text is our own last answer.
       let fields: PF[] = []
       for (let w = 0; w < 16; w++) {
@@ -937,7 +1040,13 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       }
       if (!fields.length) throw new Stop('a panel with a Save button but no readable question')
       res.questions.push(...fields.map((f) => ({ label: f.label, kind: f.kind })))
-      const r = await answerQuestions({ company: row.company, role: row.role }, fields.map(({ key, label, kind, required, value, options }) => ({ key, label, kind, required, value, options })))
+      // The clean form takes only the employer's data-processing consent. A question that asks to accept terms holds the row. 23 Dec 2026. `artefact` 2026-12-23
+      const terms = fields.find((f) => /\bterms\s*(and|&|&amp;)\s*conditions?\b|\bterms of (use|service)\b/i.test(f.label))
+      if (terms) throw new Stop('the form asks to accept terms and conditions: ' + terms.label.replace(/\s+/g, ' ').slice(0, 200), 'held', { route: 'script' })
+      const date = row.job ? await startDate(panel, fields) : null
+      const r: Awaited<ReturnType<typeof answerQuestions>> = date ? { answers: date, usage: { tokens: 0, seconds: 0, calls: 0 } } : await answerQuestions({ company: row.company, role: row.role }, fields.map(({ key, label, kind, required, value, options }) => (kind === 'radio' || kind === 'select') && PAY_LABEL.test(label) && options?.some((o) => /\d/.test(o))
+        ? { key, label, kind: 'number' as const, required, value }
+        : { key, label, kind: kind === 'textarea' && yearsQuestion(label) ? 'number' as const : kind, required, value, options }))
       res.llm_calls += r.usage.calls; res.llm_tokens += r.usage.tokens
       if (r.failed) throw new Stop('ANSWERS NEEDED: the model call failed')
       if (r.malformed) throw new Stop('MODEL REPLY MALFORMED')
@@ -945,21 +1054,36 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       for (const f of fields) {
         const isPay = PAY_LABEL.test(f.label)
         let a: Answer = r.answers[f.key] ?? { action: 'hold', reason: 'no answer given' }
-        if (isPay && a.action !== 'pay' && a.action !== 'hold') a = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
+        const serving = servingNotice(f)
+        if (serving) a = { action: 'answer', value: serving }
+        else if (!date && isPay && a.action !== 'pay' && a.action !== 'hold') a = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
         if (!isPay && a.action === 'pay') a = { action: 'hold', reason: 'pay action on a field that is not a pay question' }
+        const cap = row.job ? ceilingAnswer(f) : null // an invite keeps its own floor and is always answered
+        if (cap && 'below' in cap) throw new Stop(`${C.PAY_SKIP_NOTE}, employer's own band ${cap.below}`, 'failed', { pay_below: cap.below })
+        if (cap) a = { action: 'answer', value: cap.yes }
         if (a.action === 'hold') { held.push(f.label); res.reasons.push(`question: ${f.label} (${a.reason.slice(0, 120)})`); continue }
         if (a.action === 'keep') continue
         let value: string
         try { value = a.action === 'pay' ? payValue(a.key) : a.value } catch { throw new Stop('ERROR: reading a pay value failed') }
+        if (a.action === 'answer' && (f.kind === 'textarea' || f.kind === 'text') && yearsQuestion(f.label)) {
+          value = yearsOnly(value)
+          if (!value) { held.push(f.label); res.reasons.push(`question: ${f.label} (the answer holds no number of years)`); continue }
+        }
+        // Naukri refused two chats that held a long sentence, and took one of them once a relocation reply was cut to "Yes" (23 Dec 2026).
+        if (a.action === 'answer' && f.kind === 'textarea' && value.length > 60) value = /^(yes|no)\b(?=[,.;:\s])/i.exec(value)?.[1] ?? value
         if (a.action === 'pay' && !/^\d+(\.\d+)?$/u.test(value)) throw new Stop('pay value is not numeric')
+        if (a.action === 'pay' && (f.kind === 'radio' || f.kind === 'select')) {
+          value = rangeOption(f.options ?? [], Number(value), /notice/.test(a.key))
+          if (!value) throw new Stop(`no single choice holds the figure for: ${f.label}`)
+        }
         try { await fillField(panel, f, value, isPay) } catch (e) { throw isPay && !(e instanceof Stop) ? new Stop('ERROR: filling a pay answer failed') : e }
         res.answers.push({ label: f.label, kind: f.kind, action: a.action, value: isPay ? 'filled, not shown' : value })
         if (!isPay) typed.push(value.replace(/\s+/g, ' ').trim())
       }
       if (held.length) throw new Stop('screening questions the bank cannot answer', 'held', { question: held.join(' | '), reasons: res.reasons })
       const s2 = savePanel()
-      for (let w = 0; w < 10 && !(await s2.isEnabled().catch(() => false)); w++) await page.waitForTimeout(500)
-      if (!(await s2.isEnabled().catch(() => false))) throw new Stop('Save stayed disabled after the answers')
+      for (let w = 0; w < 10 && !(await saveReady(s2)); w++) await page.waitForTimeout(500)
+      if (!(await saveReady(s2))) throw new Stop('Save stayed disabled after the answers')
       await press(page, s2)
     }
     if (!ok) throw new Stop('the questions panel did not finish in 10 rounds')
@@ -978,8 +1102,20 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
         const pg = ctx.pages()[0]
         await pg.keyboard.press('Escape').catch(() => {})
         if (row.job) {
-          await pg.goto(row.link, { waitUntil: 'domcontentloaded' }); await checkWall(pg); await pg.waitForTimeout(2500)
-          if (!(await jobApplied(pg))) { engine('dedupe', 'unreserve', '--id', id, '--reason', s.message.slice(0, 150)); reserved = false }
+          // a search row's Applied state can come late (seen 23 Dec): reload three times, waiting longer each time, before freeing the opening
+          let shown = false
+          for (const ms of [2500, 10_000, 20_000]) {
+            await pg.goto(row.link, { waitUntil: 'domcontentloaded' }); await checkWall(pg); await pg.waitForTimeout(ms)
+            if ((shown = await jobApplied(pg))) break
+          }
+          if (!shown) { engine('dedupe', 'unreserve', '--id', id, '--reason', s.message.slice(0, 150)); reserved = false }
+          else {
+            Object.assign(res, { outcome: 'applied', applied_date: ist().slice(0, 10), route: 'script', reasons: [], question: null })
+            const rec = engine('dedupe', 'record', '--source', row.source, '--company', row.company, '--role', row.role, '--link', row.link, '--channel', 'direct', '--role-file', `my-sessions/ledger/roles/${id}.md`)
+            if (rec.code !== 0) notes.push('RECORD FAILED')
+            notes.push(`Applied showed on a later reload, after: ${s.message.slice(0, 150)}`)
+            reserved = false
+          }
         } else {
           await gotoInbox(pg)
           for (const chip of CHIPS) { if (await openChip(pg, chip).catch(() => false)) { const k = (await keysOf(pg)).find((x) => x.key === row.key); if (k) { if (!k.answered) { engine('dedupe', 'unreserve', '--id', id, '--reason', s.message.slice(0, 150)); reserved = false } break } } }
@@ -1003,7 +1139,7 @@ const walled = (why: string) => /SECURITY STOP|SIGNED OUT/.test(why)
 
 // The sweep of a live /hunt in one call: stdout ends in one NK-SWEEP line for the invites, or one NS-SWEEP line for the search lane.
 // The sweep JSON is staged only on success.
-async function huntSweep(S: string, lane: 'naukri' | typeof SEARCH = 'naukri'): Promise<number> {
+async function huntSweep(S: string, lane: 'naukri' | typeof SEARCH = 'naukri', wide: Wide = {}): Promise<number> {
   const eng = (...a: string[]) => engine('--session', S, ...a)
   const out = (s: string) => console.log(s)
   const tok = lane === 'naukri' ? 'NK-SWEEP' : 'NS-SWEEP'
@@ -1011,7 +1147,7 @@ async function huntSweep(S: string, lane: 'naukri' | typeof SEARCH = 'naukri'): 
   if (s0.code !== 0) { out(`${tok} fallback session started failed: ${first(s0.out)}`); return 0 }
   const work = join(S, '.nk', lane === 'naukri' ? 'sweep' : 'search-sweep')
   rmSync(work, { recursive: true, force: true })
-  const code = lane === 'naukri' ? await sweep(work, C.ROLES) : await searchSweep(work, C.ROLES)
+  const code = lane === 'naukri' ? await sweep(work, C.ROLES) : await searchSweep(work, C.ROLES, wide)
   for (const a of sweepAsks) { const r = fileMailAsk(S, { id: 'NK-' + a.link.split('#')[1], company: a.company, role: a.role, link: a.link, date: a.date }, a.ask); out(`NK-ASK ${a.company} | ${a.role}: ${r}`) }
   let sum: { kept?: number; reason?: string; no_jd?: number; truncated?: boolean; diag?: { drawer_errors?: string[] }; perQuery?: { q: string; pages: number; kept: number }[] } = {}
   try { sum = JSON.parse(readFileSync(join(work, lane === 'naukri' ? 'naukri-sweep-summary.json' : 'naukri-search-sweep-summary.json'), 'utf8')) } catch { /* no summary: fall back below */ }
@@ -1052,7 +1188,7 @@ function triageOf(S: string, id: string): Triage | undefined {
 }
 
 // One invite or search row from a live /hunt: bookkeeping is done here, and stdout holds NK-RESULT and NK-OFF lines, for both Naukri lanes.
-// Only an applied or declined result is staged.
+// Only an applied or declined result, or a pay ceiling under the floor, is staged.
 async function hunt(id: string, S: string, line: string): Promise<number> {
   const eng = (...a: string[]) => engine('--session', S, ...a)
   const out = (s: string) => console.log(s)
@@ -1097,8 +1233,16 @@ async function hunt(id: string, S: string, line: string): Promise<number> {
     writeFileSync(join(S, '.stage/apply', `${id}.json`), JSON.stringify(res, null, 1) + '\n')
     out(`NK-RESULT security ${id} ${res.reasons[0]}`); out(`NK-OFF ${msg}`); return 0
   }
-  if (!res || !(res.outcome === 'applied' || res.outcome === 'declined') || res.dry_run) { out(`NK-RESULT fallback ${id} ${why}`); return 0 }
-  try {
+  // Code 403009 came with the banner "Your daily quota has been expired." on 23 Dec 2026, near the 50th apply of the day. It covers the account, so an applier cannot help.
+  if (res?.reasons.some((r) => /\(code 403009\)/.test(r))) {
+    const msg = 'Naukri daily apply quota reached: send nothing more today, dispatch no applier, leave the row scored for the next day'
+    writeFileSync(off, msg + '\n')
+    out(`NK-RESULT fallback ${id} ${msg}`); out(`NK-OFF ${msg}`); return 0
+  }
+  // a ceiling under the floor is staged so ingest skips the row, unless the opening is still reserved
+  const under = !!res?.pay_below && !/^STOPPED:/.test(why)
+  if (!res || !(res.outcome === 'applied' || res.outcome === 'declined' || under) || res.dry_run) { out(`NK-RESULT fallback ${id} ${why}`); return 0 }
+  if (!under) try {
     const row = loadPlan(id)
     const body = [res.outcome === 'applied' ? 'submitted' : 'declined', ...res.answers.map((a) => `${a.label} [${a.kind}, ${a.action}]: ${a.value}`), ...res.reasons.map((r) => 'reason: ' + r), res.notes && 'notes: ' + res.notes].filter(Boolean).join('\n')
     const r = spawnSync('node', [join(C.PROCESS, 'engine.ts'), '--session', S, 'session', 'send', 'add', '--id', id, '--kind', 'application', '--title', `${row.company}, ${row.role}, ${row.source}`, '--body-file', '-'], { cwd: C.REPO, encoding: 'utf8', input: body })
@@ -1184,6 +1328,9 @@ async function headlineWrite(mode: 'set' | 'refresh', S: string, line: string, t
 async function main(argv: string[]): Promise<number> {
   const [cmd, arg] = argv
   const val = (n: string) => argv[argv.indexOf(n) + 1]
+  const num = (n: string) => (argv.includes(n) ? Number(val(n)) : undefined)
+  const wide: Wide = { days: num('--days'), page: num('--page') }
+  if (cmd === 'search-sweep' && Object.values(wide).some((v) => v !== undefined && !(Number.isInteger(v) && v >= 1))) { console.error('usage: --days and --page take an integer of 1 or more'); return 2 }
   if (cmd === 'login') return login()
   if (cmd === 'hunt-sweep' && argv.includes('--session')) {
     if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
@@ -1191,9 +1338,9 @@ async function main(argv: string[]): Promise<number> {
   }
   if (cmd === 'search-sweep' && argv.includes('--session')) {
     if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
-    return huntSweep(val('--session'), SEARCH)
+    return huntSweep(val('--session'), SEARCH, wide)
   }
-  if (cmd === 'search-sweep' && argv.includes('--out')) return searchSweep(val('--out'))
+  if (cmd === 'search-sweep' && argv.includes('--out')) return searchSweep(val('--out'), val('--out'), wide)
   // search is the same command for a naukri_search row: hunt reads the row's source
   if ((cmd === 'hunt' || cmd === 'search') && arg && argv.includes('--session') && argv.includes('--go-ahead')) {
     if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
@@ -1212,7 +1359,7 @@ async function main(argv: string[]): Promise<number> {
     if (/SECURITY STOP/.test(why)) { console.error('SECURITY STOP. Tell the candidate; never retry.'); return 4 }
     return /SIGNED OUT/.test(why) ? 5 : 0
   }
-  console.error('usage: naukri.ts login | refresh --session <R> --go-ahead "<line>" | headline --set "<text>" --session <R> --go-ahead "<line>" | hunt-sweep --session <S> | search-sweep --session <S> | hunt <row-id> --session <S> --go-ahead "<line>" | search <row-id> --session <S> --go-ahead "<line>" | sweep --out <dir> | search-sweep --out <dir> | backfill-email-asks [--days 30] [--session <S>] [--dry-run] | apply <row-id> --out <dir> [--press] [--triage-reason "<matcher reason>"]')
+  console.error('usage: naukri.ts login | refresh --session <R> --go-ahead "<line>" | headline --set "<text>" --session <R> --go-ahead "<line>" | hunt-sweep --session <S> | search-sweep --session <S> [--days <n>] [--page <n>] | hunt <row-id> --session <S> --go-ahead "<line>" | search <row-id> --session <S> --go-ahead "<line>" | sweep --out <dir> | search-sweep --out <dir> | backfill-email-asks [--days 30] [--session <S>] [--dry-run] | apply <row-id> --out <dir> [--press] [--triage-reason "<matcher reason>"]')
   return 2
 }
 

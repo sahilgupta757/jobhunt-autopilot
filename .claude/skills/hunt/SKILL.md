@@ -1,7 +1,7 @@
 ---
 name: hunt
-description: Runs one job hunt from sweep to submit without stopping. /hunt go (or a bare /hunt) follows process/instructions.md steps 0 to 4 on every live lane, submits every clean form and holds the rest for /retro. /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --naukri-search, /hunt --hirist, /hunt --uplers or /hunt --remote-boards runs one lane only. /hunt status prints a read-only report. /hunt --dry-run runs the whole flow, with or without a lane flag, and submits nothing.
-argument-hint: "[go | --dry-run | --linkedin-ea | --linkedin-ex | --naukri | --naukri-search | --hirist | --uplers | --remote-boards | status]"
+description: Runs one job hunt from sweep to submit without stopping. /hunt go (or a bare /hunt) follows process/instructions.md steps 0 to 4 on every live lane, submits every clean form and holds the rest for /retro. /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --naukri-search, /hunt --hirist, /hunt --uplers or /hunt --remote-boards runs one lane only. /hunt --abroad runs the LinkedIn lanes over the countries abroad. /hunt status prints a read-only report. /hunt --dry-run runs the whole flow, with or without a lane flag, and submits nothing.
+argument-hint: "[go | --dry-run | --linkedin-ea | --linkedin-ex | --naukri | --naukri-search | --hirist | --uplers | --remote-boards | --abroad | status]"
 allowed-tools: Read, Write, Edit, Grep, Glob, Agent, Bash(node process/engine.ts:*), Bash(cp -R my-sessions/ledger:*), Bash(node process/tools/ea-apply.ts:*), Bash(node process/tools/naukri.ts:*), Bash(node process/tools/li-harvest.ts:*), Bash(node process/tools/li-score.ts:*), Bash(git status:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*)
 ---
 
@@ -47,6 +47,13 @@ open no browser page, because each browser agent pins Chrome itself. The things 
 candidate anything. A row that needs them is held, and `/retro` takes it up when they choose. Name
 the model on every Agent call, as each step says.
 
+## /hunt --abroad
+
+`--abroad` hunts roles outside the home market, on LinkedIn only. Pass `--lanes linkedin-ea linkedin-ex` to `session open`, or
+whichever of the two is live, and add `--abroad` to the `li-harvest.ts hunt-sweep` call, as step 2 says. The countries, titles and
+quotas are in the `[abroad]` table of `inputs.toml`. If the table is missing, stop and say so. It combines with `--dry-run` and
+`go`, and with no lane flag. While the LinkedIn cooldown runs, there is nothing to work, so the run closes. `stated` 2026-12-26
+
 ## /hunt --dry-run
 
 `--dry-run` runs steps 0 to 4 on a copy of the ledger and never submits, presses or sends. It combines
@@ -61,5 +68,5 @@ Run `node process/engine.ts status`, show its output and stop. It changes nothin
 
 ## Arguments
 
-The arguments are `go`, `status`, `--dry-run`, `--linkedin-ea`, `--linkedin-ex`, `--naukri`, `--naukri-search`, `--hirist`, `--uplers` and `--remote-boards`. Any other argument
-gets a one-line reply naming the ten that exist. The lane flags may be combined.
+The arguments are `go`, `status`, `--dry-run`, `--linkedin-ea`, `--linkedin-ex`, `--naukri`, `--naukri-search`, `--hirist`, `--uplers`, `--remote-boards` and `--abroad`. Any other argument
+gets a one-line reply naming the eleven that exist. The lane flags may be combined.
