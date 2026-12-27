@@ -2,7 +2,6 @@
 name: outreach
 description: Writes first contacts on LinkedIn, in lanes. The roles lane finds one person at each applied or held role above the bar. The posts lane searches LinkedIn posts for open roles and judges each one. The connections lane drafts messages to existing connections for /retro. /outreach runs every live lane, roles first. /outreach --roles, --posts or --connections runs one, and --connect-only sends bare connection requests with no note from the roles and posts lanes. It drafts, sends within the prospect caps, checks which requests were accepted and withdraws stale connection requests, in one run. It is AFK, asks nothing and never sends email. It does not touch the inbox, because /retro reads, drafts and sends every reply. /outreach status prints a read-only report. /outreach --dry-run runs the whole flow, with or without a lane flag, and sends nothing.
 argument-hint: "[--dry-run | --roles | --posts | --connect-only | --connections | status]"
-disable-model-invocation: true
 allowed-tools: Read, Grep, Glob, Agent, Bash(node process/engine.ts:*), Bash(cp -R my-sessions/ledger:*), Bash(node process/tools/li-msg.ts:*), Bash(git status:*)
 ---
 

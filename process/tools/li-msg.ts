@@ -4,7 +4,7 @@
 // Other first messages, InMails and email items are not its job: it answers route fallback for them.
 // Every selector the runner does not name is a guess. Each is marked GUESS, so a first live run that fails points at it.
 import { cpus, tmpdir } from 'node:os'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, readlinkSync, renameSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { chromium, type Locator, type Page } from 'playwright-core'
 import * as C from '../constants.ts'
@@ -13,8 +13,8 @@ import { decodeStrict } from '../lib/py.ts'
 import { exportPath } from './connections.ts'
 import { normaliseCompany } from './dedupe.ts'
 import { engine, linkedinClear } from './ea-apply.ts'
+import { PROFILE, profileBusy, profileFree } from './li-profile.ts'
 
-const PROFILE = join(C.REPO, '.playwright/linkedin')
 const BASE = 'https://www.linkedin.com'
 const OVERALL_MS = 1_200_000 // the parent runs the script in the background, so the only limit is a hang; typing 3000 characters takes about 12 minutes
 const TEXT_MAX = 3000 // at the typing pace below, 3000 characters take about 12 minutes
@@ -37,14 +37,13 @@ export function launch(headless: boolean) {
   })
 }
 
-// Chrome keeps SingletonLock in the profile folder as a link to `<host>-<pid>`. A live pid means ea-apply (or another script) holds the profile.
-export function profileBusy(): boolean {
-  try {
-    const pid = Number(/-(\d+)$/u.exec(readlinkSync(join(PROFILE, 'SingletonLock')))?.[1])
-    if (!pid) return false
-    process.kill(pid, 0)
-    return true
-  } catch { return false }
+// `--wait <seconds>`: how long a command waits for the shared profile before it answers `fallback profile in use`. 0 without the flag. The
+// cooldown is read again after a wait, because another script may have started it. `ours` 2026-12-27
+let waitMs = 0
+async function turn(): Promise<'' | 'busy' | 'cooldown'> {
+  if (!profileBusy()) return ''
+  if (!(await profileFree(waitMs, (s) => console.error(s)))) return 'busy'
+  return linkedinClear() ? '' : 'cooldown'
 }
 
 // kind: fallback means nothing was clicked that could send, so the messenger may take the item. stopped means a Send click went
@@ -270,7 +269,9 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
   if (pressIt && reply && !approvalLogged(R)) return fb('no logged approval in the run, so a reply is not pressed')
   if (pressIt && firstMsg && !approvalLogged(R)) return fb('refused: no logged approval in the run, so a first message is not pressed')
   if (!linkedinClear()) { res.outcome = 'security'; res.reason = 'LinkedIn security cooldown is running'; exit = 4; return fin() }
-  if (profileBusy()) return fb('profile in use')
+  const mine = await turn()
+  if (mine === 'busy') return fb('profile in use')
+  if (mine) { res.outcome = 'security'; res.reason = 'LinkedIn security cooldown is running'; exit = 4; return fin() }
   const attach = it.attach ? resolve(C.REPO, it.attach) : ''
   if (attach && !existsSync(attach)) return fb('attachment missing: ' + it.attach)
   res.attach = attach ? basename(attach) : ''
@@ -528,11 +529,14 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
     throw new Stop(bare ? 'no-note send not confirmed' : 'no invitation dialog after Connect')
   }
   const dismiss = async () => { await page.keyboard.press('Escape').catch(() => {}); await sleep(800) }
+  // What the dialog says, kept in the result: a free account with no personalized invitations left this month gets one with no Add a note
+  const dialogText = async () => (await dialog.innerText({ timeout: 3000 }).catch(() => '')).replace(/\s+/gu, ' ').trim().slice(0, 300)
   if (await dialog.locator('input[type=email], input[name=email]').count().catch(() => 0)) { await dismiss(); throw new Stop('asks for email') } // GUESS
   if (bare) {
     // a note: none item is the one connect that sends with no note; every other connect keeps its note
     const go = dialog.getByRole('button', { name: /send without a note/i }).first() // GUESS: confirmed at the first live send
     if (!(await go.isEnabled({ timeout: 5000 }).catch(() => false))) { await missSample(page, res.miss_sample, 'no Send without a note'); await dismiss(); throw new Stop('no Send without a note control') }
+    res.notes.push(`dialog: ${await dialogText()}`)
     await sleep(between(800, 2000))
     await press(page, go)
     if (!(await limitAfter()) && !(await waitSent(15_000)) && !(await limitAfter())) throw new Stop('no-note send not confirmed')
@@ -540,7 +544,18 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
     return
   }
   const add = dialog.getByRole('button', { name: /add a note/i }).first()
-  if (!(await add.count().catch(() => 0))) { await dismiss(); await missSample(page, res.miss_sample, 'no Add a note'); throw new Stop('no Add a note control') }
+  // The dialog can open before its buttons are in, so the button gets time. On 2026-12-22 and 2026-12-26 a check with no wait stopped 6 noted
+  // items, and none had gone out. The dialog is read before it is dismissed, because afterwards nothing shows why.
+  // artefact 2026-12-26: the dialog for both of that day's people did hold Add a note, so the missing wait was the cause.
+  if (!(await add.waitFor({ timeout: 8000 }).then(() => true, () => false))) {
+    const said = await dialogText()
+    res.notes.push(`dialog: ${said || 'empty'}`)
+    await missSample(page, res.miss_sample, 'no Add a note')
+    await dismiss()
+    if (await waitSent(2000)) return early()
+    const still = !!(await connectFor(card, CONNECT_SEL, it.name)).el
+    throw new Stop(`no Add a note control${/personali[sz]ed invitation|custom (invite|invitation|note)/i.test(said) ? ', personalized invitations look used up' : ''}; dialog dismissed, ${still ? 'the profile still shows Connect, so nothing went out' : 'no Pending shows, check the sent invitations page'}`)
+  }
   await press(page, add)
   // The note box or the upsell, whichever shows first. The upsell sends nothing, so the profile is loaded again and the request goes out as a
   // bare one. The load closes the upsell, and a Pending on the fresh page stops the item before any second click.
@@ -805,7 +820,8 @@ async function current(picksPath: string, R: string): Promise<number> {
   }
   if (!picks.length) { out('LM-RESULT current 0 read'); return 0 }
   if (!linkedinClear()) { out('LM-RESULT fallback security cooldown is running'); return 4 }
-  if (profileBusy()) { out('LM-RESULT fallback profile in use'); return 3 }
+  const mine = await turn()
+  if (mine) { out(`LM-RESULT fallback ${mine === 'busy' ? 'profile in use' : 'security cooldown is running'}`); return mine === 'busy' ? 3 : 4 }
   let ctx: Awaited<ReturnType<typeof launch>>
   try { ctx = await launch(true) } catch (e) { out(`LM-RESULT fallback ${profileBusy() ? 'profile in use' : 'launch failed: ' + first((e as Error).message)}`); return 3 }
   let closing = false
@@ -934,7 +950,8 @@ async function inbox(R: string): Promise<number> {
   const outDir = join(resolve(C.REPO, R), C.STAGE_DIR, 'mail')
   const diag: string[] = []
   if (!linkedinClear()) { out('LM-INBOX fallback security cooldown is running'); return 0 }
-  if (profileBusy()) { out('LM-INBOX fallback profile in use'); return 0 }
+  const mine = await turn()
+  if (mine) { out(`LM-INBOX fallback ${mine === 'busy' ? 'profile in use' : 'security cooldown is running'}`); return 0 }
   let ctx: Awaited<ReturnType<typeof launch>>
   try { ctx = await launch(true) } catch (e) { out(`LM-INBOX fallback ${profileBusy() ? 'profile in use' : 'launch failed: ' + first((e as Error).message)}`); return 0 }
   let closing = false, written = 0
@@ -1023,7 +1040,8 @@ async function accepted(R: string): Promise<number> {
   for (const l of pend.out.split('\n')) { const m = /^(\S+) (\d{4}-\d{2}-\d{2})$/u.exec(l.trim()); if (m) pending.set(m[1], m[2]) }
   if (!pending.size) { out('LM-RESULT accepted 0 nothing pending'); return 0 }
   const oldest = [...pending.values()].sort()[0]
-  if (profileBusy()) { out('LM-RESULT fallback profile in use'); return 3 }
+  const mine = await turn()
+  if (mine) { out(`LM-RESULT fallback ${mine === 'busy' ? 'profile in use' : 'security cooldown is running'}`); return mine === 'busy' ? 3 : 4 }
   let ctx: Awaited<ReturnType<typeof launch>>
   try { ctx = await launch(true) } catch (e) { out(`LM-RESULT fallback ${profileBusy() ? 'profile in use' : 'launch failed: ' + first((e as Error).message)}`); return 3 }
   let closing = false
@@ -1106,10 +1124,14 @@ const connDate = (text: string): string => {
   return m && i >= 0 ? `${m[2].padStart(2, '0')} ${MON3[i]} ${m[3]}` : ''
 }
 
-async function connections(max: number, outPath: string, R: string): Promise<number> {
+// --new is the daily read once the list holds everyone: the page lists the newest first, so it stops at a run of this many known cards.
+const CONN_KNOWN_RUN = 40
+
+async function connections(max: number, outPath: string, R: string, newOnly = false): Promise<number> {
   const out = (s: string) => console.log(s)
   if (!linkedinClear()) { out('LM-RESULT fallback security cooldown is running'); return 4 }
-  if (profileBusy()) { out('LM-RESULT fallback profile in use'); return 3 }
+  const mine = await turn()
+  if (mine) { out(`LM-RESULT fallback ${mine === 'busy' ? 'profile in use' : 'security cooldown is running'}`); return mine === 'busy' ? 3 : 4 }
   let ctx: Awaited<ReturnType<typeof launch>>
   try { ctx = await launch(true) } catch (e) { out(`LM-RESULT fallback ${profileBusy() ? 'profile in use' : 'launch failed: ' + first((e as Error).message)}`); return 3 }
   let closing = false
@@ -1135,14 +1157,15 @@ async function connections(max: number, outPath: string, R: string): Promise<num
     if (oldCols.includes('Headline')) for (const r of oldRows) { const v = vanityOf(r['URL'] ?? ''); if (v) known.add(v) }
     const oldBy = new Map<string, Record<string, string | undefined>>()
     if (oldCols.includes('Headline')) for (const r of oldRows) { const v = vanityOf(r['URL'] ?? ''); if (v) oldBy.set(v, r) }
+    const linked = new Set<string>()
+    let caughtUp = false
     let idle = 0, timedOut = false, newN = 0, pageTotal = 0, strictEnd = false, idleH = -1
     for (let round = 0; round < 400; round++) {
       if (Date.now() > soft) { timedOut = true; break }
       await checkWall(page)
-      const read = await page.evaluate(() => {
-        const res: { href: string; name: string; headline: string; text: string }[] = []
+      const { cards: read, links } = await page.evaluate(() => {
         const main = document.querySelector('main')
-        if (!main) return res
+        if (!main) return { cards: [] as { href: string; name: string; headline: string; text: string }[], links: [] as string[] }
         const van = (h: string) => /\/in\/([^/?#]+)/.exec(h)?.[1]?.toLowerCase() ?? ''
         const best = new Map<string, { href: string; name: string; headline: string; text: string }>()
         // Only links inside <main> count, and a card is an ancestor that holds exactly one distinct /in/ vanity.
@@ -1169,8 +1192,10 @@ async function connections(max: number, outPath: string, R: string): Promise<num
           const cur = best.get(v)
           if (!cur || (!cur.name && name) || (!cur.headline && headline)) best.set(v, { href, name: name || cur?.name || '', headline: headline || cur?.headline || '', text: el.textContent ?? '' })
         }
-        return [...best.values()]
+        const links = Array.from(main.querySelectorAll('a[href*="/in/"]')).map((x) => van(x.getAttribute('href') ?? '')).filter(Boolean)
+        return { cards: [...best.values()], links }
       })
+      for (const v of links) linked.add(vanityOf(`/in/${v}`))
       if (pageTotal === 0) {
         // The page heading, tried every round until it shows "<n> connections". artefact 2026-12-13
         const heads = await page.locator('h1, h2, h3, [role="heading"]').allInnerTexts().catch(() => [] as string[])
@@ -1204,6 +1229,7 @@ async function connections(max: number, outPath: string, R: string): Promise<num
         if (newN >= max) break
       }
       if (newN >= max) break
+      if (newOnly && read.length >= CONN_KNOWN_RUN && read.slice(-CONN_KNOWN_RUN).every((c) => known.has(vanityOf(c.href)))) { caughtUp = true; break }
       idle = fresh ? 0 : idle + 1
       const h = await page.locator('main').first().evaluate((el) => el.scrollHeight)
       if (idle === 1) idleH = h
@@ -1230,8 +1256,9 @@ async function connections(max: number, outPath: string, R: string): Promise<num
     renameSync(tmp, outPath)
     const withCo = [...got.values()].filter((r) => r['Company']).length
     const withHl = [...got.values()].filter((r) => r['Headline']).length
+    const unparsed = [...linked].filter((v) => !got.has(v)).length
     const complete = pageTotal > 0 ? rows.size >= pageTotal : strictEnd
-    line = `LM-RESULT connections ${got.size} read, ${newN} new, ${rows.size} in file${pageTotal > 0 ? ` of ${pageTotal} on the page` : ''}, ${withCo} with a company, ${withHl} with a headline${complete ? ', complete' : ''}${timedOut ? ', stopped at the time limit' : ''}`
+    line = `LM-RESULT connections ${got.size} read, ${newN} new, ${rows.size} in file${pageTotal > 0 ? ` of ${pageTotal} on the page` : ''}, ${withCo} with a company, ${withHl} with a headline${complete ? ', complete' : ''}${timedOut ? ', stopped at the time limit' : ''}${unparsed ? `, ${unparsed} profile links without a card` : ''}${caughtUp ? ', caught up with the known list' : ''}`
   } catch (e) {
     const s = e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message))
     if (s.kind === 'security') {
@@ -1246,6 +1273,11 @@ async function connections(max: number, outPath: string, R: string): Promise<num
 async function main(argv: string[]): Promise<number> {
   const [cmd, arg] = argv
   const val = (n: string) => (argv.includes(n) ? argv[argv.indexOf(n) + 1] ?? '' : '')
+  if (argv.includes('--wait')) {
+    const w = Number(val('--wait'))
+    if (!Number.isInteger(w) || w < 0 || w > 3600) { console.error('usage: --wait takes whole seconds, 0 to 3600'); return 2 }
+    waitMs = w * 1000
+  }
   if (cmd === 'send' && arg && !arg.startsWith('--')) return send(arg, val('--run'), argv.includes('--press'))
   if (cmd === 'inbox') return inbox(val('--run'))
   if (cmd === 'accepted') return accepted(val('--run'))
@@ -1254,13 +1286,14 @@ async function main(argv: string[]): Promise<number> {
     const dflt = typeof t?.['connections_read_max'] === 'number' && (t['connections_read_max'] as number) >= 1 ? (t['connections_read_max'] as number) : 1000
     const m = argv.includes('--max') ? Number(val('--max')) : dflt
     if (!Number.isInteger(m) || m < 1 || !val('--run')) { console.error('usage: li-msg.ts connections --run <run folder> [--max N] [--out PATH]'); return 2 }
-    return connections(m, val('--out') || exportPath(), val('--run'))
+    return connections(m, val('--out') || exportPath(), val('--run'), argv.includes('--new'))
   }
   if (cmd === 'current') {
     if (!val('--run') || !val('--picks')) { console.error('usage: li-msg.ts current --run <run folder> --picks <file holding the outreach connections output>'); return 2 }
     return current(resolve(C.REPO, val('--picks')), val('--run'))
   }
-  console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder> | accepted --run <run folder> | connections --run <run folder> [--max N] [--out PATH] | current --run <run folder> --picks <file>\n' +
+  console.error('usage: li-msg.ts send <item-file or number> --run <run folder> [--press] | inbox --run <run folder> | accepted --run <run folder> | connections --run <run folder> [--new] [--max N] [--out PATH] | current --run <run folder> --picks <file>\n' +
+    'any command takes --wait <seconds>: wait that long for the shared Chrome profile before it answers profile in use. Never wait with a shell loop on pgrep\n' +
     'exit 0 any LM-RESULT or LM-INBOX line, 2 usage, 3 timeout, 4 security stop, 5 signed out (run node process/tools/ea-apply.ts login), ' +
     '6 LM-RESULT limit: LinkedIn showed its invitation limit, so send no more invitations this run')
   return 2

@@ -113,6 +113,13 @@ it: `session new` prints the same STOP line in both of those cases. Use
 `node process/engine.ts --ledger my-sessions/ledger session new 2>&1` only when a fresh folder is
 wanted on purpose. `session log` prints `logged: <text>`. `ours` 2026-10-23
 
+`session open` and `session new` also exit 2 with a STOP line when another hunt is open and was written in the last
+15 minutes, because that hunt is still running. The check and the new folder sit under one lock, so of two hunts that
+start in the same second only one opens. A scheduled run that meets this line does what its task prompt says for an
+open session. An open session older than that is a run that stopped, and `session open` resumes it as before. When the
+candidate says in chat that a newer one has died, `--session my-sessions/<hunt> session open` resumes it by name. A
+/retro submit run may still open beside another submit run. `ours` 2026-12-27
+
 The go-ahead line sets `go_ahead` in the front-matter, as R7 says. Log it once per run, on a resume
 too, because a resume clears it. Without it the tick dispatches no applier.
 
@@ -155,9 +162,9 @@ reads the recruiter invites page, and its rows are exempt from the score floors,
 The `hirist` lane works the same way. Before dispatching any sweep agent, the parent runs `node process/tools/hirist.ts hunt-sweep --session <S>` itself, as one foreground Bash call with a timeout of 480000 milliseconds. The script registers `s-hirist`, stages the sweep file, writes the JD files to `my-sessions/ledger/roles/hirist-<job id>.jd.md` and records the sweep line. It prints one line. `HR-SWEEP ok <kept>` means the lane's sweep is done, so dispatch no `hirist` agent. `HR-SWEEP security` or `HR-SWEEP signed-out` means the lane ends, the script has filed the `blocked` finding, and no `hirist` agent runs. A signed-out profile alone does not stop the sweep, because search is public. Only a redirect to a sign-in page does. `HR-SWEEP fallback <reason>`, no line, a Bash error or a timeout means dispatch the `hirist` sweep agent as usual. The tag `s-hirist` is already registered, so do not run `session started` for it again. `ours` 2026-11-26
 The `uplers` lane has no script: its sweep agent harvests in the pinned Chrome as `process/runners/uplers.md` says. `stated` 2026-12-02
 The `naukri_search` lane works the same way, straight after the `naukri` call and never beside it, because both use the one Naukri profile. The parent runs `node process/tools/naukri.ts search-sweep --session <S>` itself, as one foreground Bash call with a timeout of 480000 milliseconds. The script searches Naukri with the `[search]` terms within the `[naukri_search]` caps, registers `s-naukri_search`, stages the sweep file, writes the JD files to `my-sessions/ledger/roles/naukri-search-<job id>.jd.md` and records the sweep lines. It prints one line. `NS-SWEEP ok <kept>` means the lane's sweep is done, so dispatch no `naukri_search` agent. `NS-SWEEP security` or `NS-SWEEP signed-out` means the lane ends, the script has filed the `blocked` finding, and no `naukri_search` agent runs. `NS-SWEEP fallback <reason>`, no line, a Bash error or a timeout means dispatch the `naukri_search` sweep agent as usual. The tag `s-naukri_search` is already registered, so do not run `session started` for it again. `ours` 2026-12-13
-The two LinkedIn lanes have a script too, and it runs in the background. Before the Naukri script and before dispatching any sweep agent, the parent starts `node process/tools/li-harvest.ts hunt-sweep --session <S>` once for every LinkedIn lane that this run works, as one Bash call with `run_in_background: true`. One call carries the wall state from one lane to the other. `--lane <lane>` is only for a single-lane run, `/hunt --linkedin-ea` or `/hunt --linkedin-ex`. The script searches signed in, as R9 says, and uses the guest endpoints only when that route cannot run. Pass no `--max-views` and no `--max-requests`, so it takes the run's fair share from R9 and prints it on an `LH-SHARE` line first. `stated` 2026-12-01 Its next line is `LH-ROUTE signed` or `LH-ROUTE guest <reason>`. It registers `s-<lane>`, stages the sweep files, writes the JD files to `my-sessions/ledger/roles/linkedin-<id>.jd.md` and records the sweep line. It then prints one `LH-SWEEP <lane>` line for each lane, and a wall also prints `LH-OFF`. The script exits 0 on a wall, so read its lines, not its exit code. `stated` 2026-11-28
+The two LinkedIn lanes have a script too, and it runs in the background. Before the Naukri script and before dispatching any sweep agent, the parent starts `node process/tools/li-harvest.ts hunt-sweep --session <S>` once for every LinkedIn lane that this run works, as one Bash call with `run_in_background: true`. One call carries the wall state from one lane to the other. `--lane <lane>` is only for a single-lane run, `/hunt --linkedin-ea` or `/hunt --linkedin-ex`. The script searches signed in, as R9 says, and uses the guest endpoints only when that route cannot run. When another script holds the Chrome profile, or the hour's search pages are spent, it first waits inside the script, up to 50 minutes in all, and prints an `LH-WAIT <reason>` line for each wait. An `LH-WAIT` line needs no action. `ours` 2026-12-27 Pass no `--max-views` and no `--max-requests`, so it takes the run's fair share from R9 and prints it on an `LH-SHARE` line first. `stated` 2026-12-01 Its next line is `LH-ROUTE signed` or `LH-ROUTE guest <reason>`. It registers `s-<lane>`, stages the sweep files, writes the JD files to `my-sessions/ledger/roles/linkedin-<id>.jd.md` and records the sweep line. It then prints one `LH-SWEEP <lane>` line for each lane, and a wall also prints `LH-OFF`. The script exits 0 on a wall, so read its lines, not its exit code. `stated` 2026-11-28
 
-1. `ok <kept>` means the lane's sweep is done, so dispatch no agent for it. A trailing `(time budget reached)` still means done. A run keeps at most the smaller of `budgets.find` and its view share in rows, taken in turns across the queries with the newest posting first, and `(<n> over the find cap left out)` counts the rest, so every kept row is scored in its hunt. `stated` 2026-12-14 A wall during the JD reads keeps the lane `ok`, `LH-OFF` follows its line, and the matcher reads a missing JD as usual.
+1. `ok <kept>` means the lane's sweep is done, so dispatch no agent for it. A trailing `(time budget reached)` still means done. A run keeps at most the smaller of `budgets.find` and its view share in rows, taken in turns across the queries with the newest posting first, and `(<n> over the find cap left out)` counts the rest, so every kept row is scored in its hunt. `stated` 2026-12-14 A wall during the JD reads keeps the lane `ok`, `LH-OFF` follows its line, and the matcher reads a missing JD as usual. A lane whose main queries finished is also `ok` when a rotation query stops early, and the line then ends `rotation queries stopped: <reason>`. Only a security check there still prints `security`. `ours` 2026-12-27
 2. `partial <kept>: <reason>` means the sweep stopped partway, on a throttle, a spent budget, a search pause or the time budget. Its rows are staged, so act on it as on `ok`. `stated` 2026-11-28
 3. `security` means a checkpoint, a captcha or a security page. The rows found so far are staged, the script has run `outreach stop`, both lanes print `security`, and R9 applies.
 4. `paused` means the security cooldown was already running, so the lane does not run.
@@ -167,13 +174,13 @@ The two LinkedIn lanes have a script too, and it runs in the background. Before 
 
 `/hunt --abroad` runs the same two LinkedIn lanes with `--abroad` added to the `li-harvest.ts hunt-sweep` call and no `--lane`. The script then searches the places in the `[abroad]` table of `inputs.toml` in place of the home geo, within `abroad.pages_per_run` and `abroad.keep_per_run`, and marks the lanes' Sweeps lines `abroad yes`, so the home hunts' posting windows ignore the run. It never uses the guest endpoints, and no sweep agent runs for it, whatever its lines say. Everything after the sweep is the same as in any hunt. The matcher follows `## Roles abroad` in `P/match-rubric.md`. `stated` 2026-12-26 for the run, `ours` for how it works
 
-While the LinkedIn sweep runs, the parent goes on with every other lane: the Naukri script, the other sweep agents, `boards sweep` and step 3. The sweep waits 30 to 60 seconds before each page and each JD, so it can run for its whole 1800-second budget and about 5 minutes of grace. The script stages each sweep file whole, so a tick that runs meanwhile ingests only finished files. When its exit notice arrives, the parent reads the output file and acts on each `LH-SWEEP` and `LH-OFF` line as above. For a lane that printed `ok`, `partial` or `security`, it runs `session tick --returned s-<lane>`. That tick ingests the lane's sweep files, so its rows reach the matcher queue and 3a-1. A `fallback` lane keeps its tag for the sweep agent, which the parent dispatches then. `stated` 2026-11-26
+While the LinkedIn sweep runs, the parent goes on with every other lane: the Naukri script, the other sweep agents, `boards sweep` and step 3. The sweep waits 30 to 60 seconds before each page and each JD, so it can run for its whole 1800-second budget and about 5 minutes of grace. A wait for the profile or for the search hour comes on top of that, up to 50 minutes, so the call never runs in the foreground, where a Bash call ends at 10 minutes. `ours` 2026-12-27 The script stages each sweep file whole, so a tick that runs meanwhile ingests only finished files. When its exit notice arrives, the parent reads the output file and acts on each `LH-SWEEP` and `LH-OFF` line as above. For a lane that printed `ok`, `partial` or `security`, it runs `session tick --returned s-<lane>`. That tick ingests the lane's sweep files, so its rows reach the matcher queue and 3a-1. A `fallback` lane keeps its tag for the sweep agent, which the parent dispatches then. `stated` 2026-11-26
 
 1. A background call that fails, or ends with no `LH-SWEEP` line for a lane, is `fallback` for that lane. The parent dispatches the `<lane>` sweep agent, as for `LH-SWEEP timeout`.
 2. The tick never prints `drained: true` while a `s-<lane>` tag is still registered. So when every other lane has drained, the parent waits for the exit notice and acts on it before step 4. It never closes a session while the sweep runs.
 3. The security cooldown and `outreach stop` work as before. The script checks the cooldown before each lane and runs `outreach stop` itself on a checkpoint. The Easy Apply script checks the cooldown before each row, so a stop that the sweep starts holds the next Easy Apply row even before the exit notice arrives. Once the parent reads `security`, it works neither LinkedIn lane for the rest of the run, as R9 says.
 4. On a resume, a `s-linkedin-ea` or `s-linkedin-ex` tag in `redispatch_background` means the sweep died with the session. Start the background call again, with `--lane <lane>` when only one LinkedIn tag is listed.
-5. The signed-in sweep holds the `.playwright/linkedin` profile for 12 to 35 minutes. While the call runs, the parent runs no `ea-apply.ts` and dispatches no applier for a `linkedin-ea` or `linkedin-ex` row. It works the other lanes' rows and takes the LinkedIn rows after the script's exit. `stated` 2026-11-28
+5. The signed-in sweep holds the `.playwright/linkedin` profile for 12 to 35 minutes. While the call runs, the parent runs no `ea-apply.ts` and dispatches no applier for a `linkedin-ea` or `linkedin-ex` row. It works the other lanes' rows and takes the LinkedIn rows after the script's exit. `stated` 2026-11-28 A wait before the search starts holds no profile. `ours` 2026-12-27
 6. A parent that is itself a subagent, such as a cron runner, starts the call with `run_in_background: true`. It then waits with a foreground Bash call that blocks until the output file shows the last `LH-SWEEP` line, for example `tail -n +1 -f <output file> | grep -m <number of lanes> 'LH-SWEEP'` with a timeout of 590000 milliseconds. It repeats the call until every lane's line is there, and never ends its turn while the sweep runs. `timeout` is not installed on this Mac, so do not use it. `stated` 2026-11-28
 
 ```bash
@@ -374,6 +381,11 @@ An `easy_apply` row is worked by `process/tools/ea-apply.ts` before any applier 
 6. A dry-run result never goes into `.stage/apply/`, because it would hold the row as
    `stopped_before_submit`. The `hunt` command always submits, and a live hunt never calls any other form.
    A dry run of the hunt is the one exception, as R15 says, because its folder is a copy.
+
+7. When another script holds the Chrome profile, the script waits up to 180 seconds for it, inside its 420-second limit, and
+   then prints `fallback profile in use`. Never put it behind a shell loop that waits with `pgrep`. `ours` 2026-12-27
+8. The script leaves a Work experience or Education page as LinkedIn pre-filled it when the page only lists entries. When
+   such a page shows a field to fill, it hands the row back, and the applier checks the entry against the profile. `ours` 2026-12-27
 
 While the script runs, the tick loop waits, and agents already dispatched keep running in the background.
 
@@ -969,6 +981,12 @@ company than the listing's, a band that is not credible, and a band whose owner 
 doubt, and the row is held for `/retro` with a `PAY:` reason. A top that prints `not below` never holds or
 skips. The Naukri invite rule, `pay below invite`, is unchanged. `stated` 2026-12-19
 
+For an Easy Apply row, `ea-apply.ts` makes this check before it opens the browser. It reads the band from the
+`pay=` note the extract wrote, and it compares only a rupee band with a clear ceiling, a year or a month. On
+`below` it stages `pay_below`, and ingest settles the row as `skipped`, whoever posted the job. Any other wording
+goes on to the form as before. An `override`, or a release after a `PAY:` hold, turns the check off for that row.
+`stated` 2026-12-27
+
 A form question that plainly states the role's pay ceiling, one annual or monthly rupee figure or range that a
 Yes accepts, is the employer's own band too. The Easy Apply and Naukri scripts read it from the question, run the
 `pay below india` comparison on its top and answer Yes on `not below`. On `below` they discard the form, never
@@ -1056,6 +1074,18 @@ holds it as `held`, with the reason ending `again after the account was created 
 goes back to `account`. A row whose `match` is under 50 is not worth an account: ingest sets it to `skipped`, with the
 note `account wall under match 50`, and a blank `match` is not under 50. `stated` 2026-12-24 A Naukri or Hirist `session lapsed` reason is the exception: that script keeps
 its own sign-in, its `login` command fixes it, and the row is held for `/retro`. `ours` 2026-12-14
+Before the applier writes an `ACCOUNT:` reason, it makes three checks, because the candidate should never be asked
+to sign in for a role they would drop. `stated` 2026-12-26
+1. The job number. Take it from the employer's page, which often shows it before the wall, and run step 2 of One pass
+   with it. A match is `already_applied`.
+2. Java. When the JD requires Java, as the strict-stack deal-breaker in R1 reads it, run `engine.ts ingest skip <id>
+   --reason "Java required: <the JD's words>"`. A JD that lists Java as one choice among others passes.
+3. Pay. When the listing states a pay band for this role and its top prints `below` on the `pay below` command that
+   fits, run `engine.ts ingest skip <id> --reason "stated pay below floor: <band as published>"`. At an account wall
+   the band need not be the employer's own, but a site's estimate never counts.
+
+A row skipped by check 2 or 3 gets no apply JSON, and the applier logs the skip. A check that cannot be made, such as
+a page that shows no number, passes.
 Nothing else about holds changes: `DOMAIN:`, `ANSWER GAP:`, `STOPPED:` and
 the rest still hold. The apply JSON has no account outcome. The applier writes outcome `held` with
 the `ACCOUNT:` reason, and ingest does the rest. `stated` 2026-11-26
@@ -1125,7 +1155,7 @@ LinkedIn job search runs signed in. `li-harvest.ts` searches in the Easy Apply s
 
 A sweep that stops partway keeps every row it found, on either route. Each of its lanes is recorded `partial` with the reason, and `session ea-window` does not count it as finished. `stated` 2026-11-28
 
-The guest endpoints are only the fallback. They run when the profile is in use, Chrome does not launch, or the signed-in search reads no results page, as when it is signed out. The guest route waits 30 to 60 seconds between requests and 2 to 4 minutes between the lanes. A guest 429 starts the guest backoff and nothing else. `li-harvest.ts` stamps it for that lane, and for `prospect.guest_backoff_hours` that lane's guest route prints `LH-SWEEP <lane> backoff`, makes no request and is recorded `failed` with the reason `guest 429 backoff`. The backoff never stops the signed-in route, and a guest 429 never hands the lane to the sweep-source agent. `stated` 2026-11-28
+The guest endpoints are only the last resort. They run when Chrome does not launch, when the signed-in search reads no results page, as when it is signed out, or when the profile is still in use or the search hour still spent after the script's own wait. Before the search the script waits until the hour has about two pages open for each main query, or as many as open within its 50 minutes, and until the profile is free. In the middle of a main query it waits up to 10 minutes for the next page. Every page still passes `outreach search-tick`, no cap changes, and the cooldown is checked again after a wait. Rotation queries run only while the hour has a page left, and never wait. `ours` 2026-12-27 The guest route waits 30 to 60 seconds between requests and 2 to 4 minutes between the lanes. A guest 429 starts the guest backoff and nothing else. `li-harvest.ts` stamps it for that lane, and for `prospect.guest_backoff_hours` that lane's guest route prints `LH-SWEEP <lane> backoff`, makes no request and is recorded `failed` with the reason `guest 429 backoff`. The backoff never stops the signed-in route, and a guest 429 never hands the lane to the sweep-source agent. `stated` 2026-11-28
 
 The Easy Apply slots at 02:00, 05:00, 11:00, 14:00, 17:00, 20:00 and 23:00 are identical. The 08:00 hunt sweeps both lanes and applies. These eight are the day's LinkedIn runs, listed in `prospect.linkedin_run_times`. `stated` 2026-12-01
 

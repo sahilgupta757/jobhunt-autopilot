@@ -63,6 +63,8 @@ expected_india_inr_lakh = 0  # set me
 naukri_invite_floor_inr_lakh = 0  # set me
 # Floor for a salaried role paid outside the home country. A band wholly below it is held under R1 decision row 2.
 floor_abroad_usd_year = 0  # set me
+# Optional. The yearly pay to ask for from a job in one country, in its own currency, named expected_<place>_<currency>_year.
+# expected_japan_jpy_year = 0
 # The ask shown to founders on Work at a Startup.
 waas_ask_usd_year = 0  # set me
 # The longest notice period they will accept, in days.

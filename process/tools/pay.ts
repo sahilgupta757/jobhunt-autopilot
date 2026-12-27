@@ -20,6 +20,7 @@ below prints "below" when the top of the band is at least pay_tolerance.below_pc
 abroad takes US dollars a year, india and invite take lakh rupees a year and hourly takes US dollars an hour.
 ask prints the founder ask.
 value prints one key of an allow-list, for an application form that asks for it. Any other key exits 2.
+It also prints expected_<place>_<currency>_year for a country abroad, and the same key ending in _month.
 No other [pay] value is ever printed.
 `
 
@@ -44,6 +45,11 @@ function tolerancePct(): number {
 
 class PayError extends Error {}
 
+// The expected pay for one country abroad, in its own currency: `expected_<place>_<currency>_year` in [pay], such as expected_japan_jpy_year.
+// The same name ending in _month is that figure over 12. Only a key inputs.toml holds is printed. `ours` 2026-12-26
+const ABROAD_KEY = /^expected_[a-z_]+_(?!inr_)[a-z]{3}_(year|month)$/u
+const abroadFigure = (key: string): number => key.endsWith('_month') ? Math.round(figure(key.replace(/_month$/u, '_year')) / 12) : figure(key)
+
 function figure(key: string): number {
   const v = cfg().pay[key]
   if (typeof v !== 'number' || !Number.isFinite(v)) throw new PayError(`pay.${key} is missing or not a number in inputs.toml`)
@@ -55,6 +61,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   try {
     if (argv.length === 1 && argv[0] === 'ask') { out(`${figure('waas_ask_usd_year')}\n`); return 0 }
     if (argv.length === 2 && argv[0] === 'value') {
+      if (ABROAD_KEY.test(argv[1])) { out(`${abroadFigure(argv[1])}\n`); return 0 }
       if (!FORM_KEYS.includes(argv[1])) throw new PayError(`pay.${argv[1].slice(0, 60)} is not a key that pay value prints`)
       out(`${(DERIVED[argv[1]] ?? (() => figure(argv[1])))()}\n`); return 0
     }

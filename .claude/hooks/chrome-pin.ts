@@ -1,6 +1,7 @@
 // Chrome pin. MODE=post records the device chosen by select_browser; MODE=pre denies any
 // Chrome call until select_browser has picked chrome_device_id from process/local.json.
 import { readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 type HookInput = { session_id?: unknown; tool_name?: string; tool_input?: Record<string, unknown> }
@@ -16,7 +17,7 @@ let d: HookInput = {}
 try { d = JSON.parse(process.env.HOOK_INPUT || '{}') } catch { process.exit(0) }
 const proj = process.env.PROJ ?? process.cwd()
 const sid = String(d.session_id || 'nosession').replace(/[^A-Za-z0-9_-]/gu, '_')
-const marker = join(process.env.TMPDIR || '/tmp', `jobhunt-chrome-pin-${sid}`)
+const marker = join(tmpdir(), `jobhunt-chrome-pin-${sid}`)
 const tool = d.tool_name || ''
 const local = join(proj, 'process', 'local.json')
 

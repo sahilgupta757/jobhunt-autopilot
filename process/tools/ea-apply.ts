@@ -8,6 +8,7 @@ import { chromium, type Locator, type Page } from 'playwright-core'
 import * as C from '../constants.ts'
 import { readDicts } from '../lib/csv.ts'
 import { extractJson } from '../../server/claude.ts'
+import { PROFILE, profileFree } from './li-profile.ts'
 
 export type Kind = 'text' | 'number' | 'select' | 'radio' | 'checkbox' | 'textarea'
 export type Field = { key: string; label: string; kind: Kind; required: boolean; value: string; options?: string[] }
@@ -16,9 +17,9 @@ export type Answer =
   | { action: 'keep' }
   | { action: 'pay'; key: string }
   | { action: 'hold'; reason: string }
-export type Job = { company: string; role: string }
+export type Job = { company: string; role: string; location?: string; abroad?: string } // abroad: the [abroad] place the row was found in
 export type Usage = { tokens: number; seconds: number }
-export type Row = { id: string; company: string; role: string; link: string; jobId: string; match: number; resume: string }
+export type Row = { id: string; company: string; role: string; link: string; jobId: string; match: number; resume: string; location: string; abroad: string; pay: string } // pay: the band the JD states, as the extract read it, or ''
 
 export const engine = (...args: string[]): { out: string; code: number } => {
   const r = spawnSync('node', [join(C.PROCESS, 'engine.ts'), ...args], { cwd: C.REPO, encoding: 'utf8' })
@@ -41,7 +42,10 @@ export function loadRow(id: string): Row {
   if (!existsSync(resume)) throw new Error(`resume PDF missing: ${resume}`)
   const jobId = /\/jobs\/view\/(\d+)/u.exec(r['link'] ?? '')?.[1]
   if (!jobId) throw new Error(`row ${id} has no LinkedIn job id in its link`)
-  return { id, company: r['company'] ?? '', role: r['role'] ?? '', link: r['link'] ?? '', jobId, match: Number(r['match']) || 0, resume }
+  return { id, company: r['company'] ?? '', role: r['role'] ?? '', link: r['link'] ?? '', jobId, match: Number(r['match']) || 0, resume,
+    location: r['location'] ?? '', abroad: /abroad search: ([^;|]+)/u.exec(r['notes'] ?? '')?.[1].trim() ?? '',
+    // The candidate's own go-ahead on the pay, an override or a release after a PAY: hold, turns the check off.
+    pay: r['override'] === 'yes' || /PAY:.*\breleased \d{4}-/su.test(r['notes'] ?? '') ? '' : /(?:extract: |; )pay=([^;|]*)/u.exec(r['notes'] ?? '')?.[1].trim() ?? '' }
 }
 
 // The phone in profile.md's `## Identity`, as "Phone: +<code>-<number>", and the country that ends its Location.
@@ -97,6 +101,35 @@ export function payCeiling(label: string): { top: number; band: string } | null 
   }
   if (!(top >= 1 && top <= 1000)) return null
   return { top: Math.round(top * 100) / 100, band: m[0].trim() }
+}
+
+// The top in lakh a year of a rupee band the posting states, such as "₹22–38 LPA" or "INR 1.5M/yr - 4M/yr". null for anything
+// that is not plainly a yearly or monthly rupee band with a ceiling, and the form then opens as before. `stated` 2026-12-27
+export function postedTop(pay: string): number | null {
+  const t = pay.replace(/\s+/gu, ' ').replace(/(\d),(?=\d)/gu, '$1').trim()
+  if (!/₹|\binr|\brs\b|\d ?lpa\b|\blpa\b|\blakhs?\b|\blacs?\b/iu.test(t)) return null
+  // another currency, another period, a band with no ceiling, or pay on top of the band
+  if (/[$€£+%]|\b(usd|eur|gbp|jpy|aed|sgd|hour(ly)?|hr|day|daily|week(ly)?|plus|minimum|min|least|starting|start|from|above|over|onwards|excluding|variable|bonus|esops?|equity|stocks?|crores?|cr)\b/iu.test(t)) return null
+  const monthly = /\bmonth(ly)?\b|\/ ?mo\b|\bp\.?m\b/iu.test(t)
+  const annual = /lpa\b|\bannum\b|\b(per|a) year\b|\byearly\b|\bannual(ly)?\b|\/ ?(yr|year)\b|\bp\.?a\b|\bctc\b/iu.test(t)
+  if (monthly === annual) return null
+  const nums = [...t.matchAll(/(?<![\w.])(\d+(?:\.\d+)?) ?(lpa|lakhs?|lacs?|l|m|k)?(?![\w%])/giu)]
+  let top = 0
+  for (const [i, m] of nums.entries()) {
+    const unit = (m[2] ?? (Number(m[1]) < 1000 ? nums.slice(i + 1).find((x) => x[2])?.[2] : '') ?? '').toLowerCase()
+    const n = Number(m[1]), rupees = unit === 'm' ? n * 1e6 : unit === 'k' ? n * 1e3 : unit ? n * 1e5 : n
+    if (rupees < 10_000) return null // a bare small number is not a rupee figure
+    top = Math.max(top, (monthly ? rupees * 12 : rupees) / 1e5)
+  }
+  return top >= 1 && top <= 1000 ? Math.round(top * 100) / 100 : null
+}
+
+// True when the posting's own band sits below the floor, by the comparison `pay below india` makes.
+export function postedBelow(pay: string): boolean {
+  const top = postedTop(pay)
+  if (top === null) return false
+  const r = engine('pay', 'below', 'india', String(top))
+  return r.code === 0 && r.out === 'below'
 }
 
 // The answer to a question that states its ceiling, by the comparison `pay below india` makes: Yes when the top is not
@@ -159,6 +192,22 @@ function claudeJson(prompt: string): Promise<{ text: string; tokens: number }> {
   })
 }
 
+// Why a pay key may not fill this field on a job abroad, or ''. A rupee figure in a box that expects yen or dirhams would be wrong by a
+// factor of thousands, so the script checks the model's choice. `ours` 2026-12-26
+export function abroadPayMiss(abroad: string | undefined, label: string, key: string): string {
+  const k = key.replace(/^pay\./u, '')
+  if (!abroad || k === 'notice_days_max') return ''
+  const rupees = /\binr\b|rupee|₹|lakh|\blpa\b/i.test(label)
+  if (/_inr_/.test(k)) return rupees ? '' : `a rupee figure on a job in ${abroad}`
+  const m = /^expected_([a-z_]+)_([a-z]{3})_(year|month)$/u.exec(k)
+  if (!m || m[1] !== abroad.toLowerCase().replace(/[^a-z]+/gu, '_')) return `no pay figure recorded for ${abroad}`
+  if (/current|present|last|previous|existing|bonus|variable/i.test(label)) return 'an expected figure on a question about other pay'
+  const named: Record<string, RegExp> = { jpy: /\bjpy\b|\byen\b|[¥円]/i, aed: /\baed\b|dirham|\bdhs?\b/i, usd: /\busd\b|\$|dollar/i, eur: /\beur\b|euro|€/i, gbp: /\bgbp\b|pound|£/i }
+  if (rupees || Object.entries(named).some(([c, re]) => c !== m[2] && re.test(label))) return 'the form asks in another currency'
+  if (/million|thousand|万|\bman[- ]?yen|\(m\)|\bk\b|hour|\bday\b|daily|week/i.test(label)) return 'the form asks in another unit'
+  return /month/i.test(label) === (m[3] === 'month') ? '' : 'the form asks for another period'
+}
+
 // One call for one form page. A reply that does not parse, or that skips a field, holds every field.
 export async function answerQuestions(job: Job, fields: Field[]): Promise<{ answers: Record<string, Answer>; usage: Usage & { calls: number }; failed?: boolean; malformed?: boolean }> {
   const faq = readFileSync(join(C.profileDir(), 'faq.md'), 'utf8')
@@ -167,7 +216,7 @@ export async function answerQuestions(job: Job, fields: Field[]): Promise<{ answ
   // `## Private pay` section is cut out here and never reaches the model. `stated` 2026-12-08
   const profile = readFileSync(join(C.profileDir(), 'profile.md'), 'utf8').replace(/^## Private pay$[\s\S]*?(?=^## |(?![\s\S]))/mu, '')
   if (/^## Private pay$/mu.test(profile)) throw new Error('profile.md: the Private pay section could not be cut out')
-  const prompt = `You fill one page of a LinkedIn Easy Apply form for the role "${job.role}" at ${job.company}. Answer only from the answer bank, the profile and the work portfolio below. The bank comes first; a fact the bank does not hold, such as a URL or a city, comes from the profile. Never invent a fact. Respect the caveats in the portfolio, and never claim work that is not the candidate's. A years-of-experience question, or a Yes/No asking whether the candidate has a skill, follows the bank: first the table row that covers it, including the row for a named technology that no other row covers, and only then the bank's Years rule. The figure either gives for a skill with no evidence is the candidate's own chosen answer, so it is a bank answer and never a hold.
+  const prompt = `You fill one page of a LinkedIn Easy Apply form for the role "${job.role}" at ${job.company}${job.location || job.abroad ? `, located in ${[job.location, job.abroad].filter(Boolean).join(', ')}` : ''}. Answer only from the answer bank, the profile and the work portfolio below. The bank comes first; a fact the bank does not hold, such as a URL or a city, comes from the profile. Never invent a fact. Respect the caveats in the portfolio, and never claim work that is not the candidate's. A years-of-experience question, or a Yes/No asking whether the candidate has a skill, follows the bank: first the table row that covers it, including the row for a named technology that no other row covers, and only then the bank's Years rule. The figure either gives for a skill with no evidence is the candidate's own chosen answer, so it is a bank answer and never a hold.
 
 Reply with one JSON object and nothing else. Its keys are the field keys, and each value is one of:
 {"action":"answer","value":"..."}  the answer. For a select or radio, value is exactly one of the field's options. For a checkbox, "true" or "false". A number or years field takes a whole number only, so write 1.5 as 2.
@@ -209,6 +258,7 @@ ${portfolio}`
     if (a?.action === 'hold' && s('reason')) answers[f.key] = { action: 'hold', reason: s('reason') }
     else if (payField && a?.action === 'answer' && yesNoOnly(f) && s('value') === 'Yes' && f.options?.includes('Yes')) answers[f.key] = { action: 'answer', value: 'Yes' }
     else if (payField && a?.action !== 'pay') answers[f.key] = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
+    else if (a?.action === 'pay' && payField && abroadPayMiss(job.abroad, f.label, s('key'))) answers[f.key] = { action: 'hold', reason: abroadPayMiss(job.abroad, f.label, s('key')) }
     else if (a?.action === 'pay' && /^(pay\.)?[a-z_]+$/u.test(s('key'))) answers[f.key] = payField ? { action: 'pay', key: s('key') } : { action: 'hold', reason: 'pay action on a field that is not a pay question' }
     else if (a?.action === 'keep') answers[f.key] = { action: 'keep' }
     else if (a?.action === 'answer' && s('value') !== '' &&
@@ -222,7 +272,7 @@ ${portfolio}`
 export type Result = {
   id: string; outcome: string; applied_date: string | null; ledger_key: string; reasons: string[]
   question: string | null; closed: boolean; notes: string
-  pay_below?: string // the band a form question stated, under the floor: nothing is sent and ingest skips the row
+  pay_below?: string // the band the posting or a form question stated, under the floor: nothing is sent and ingest skips the row
   dry_run: boolean; seconds: number; launch_to_form_s: number; form_to_review_s: number; pages: number
   llm_calls: number; llm_tokens: number; would_submit: boolean; route: 'script' | 'fallback'
   // what a real run would send: a pay value is never written, and the contact section is never read into the result
@@ -240,7 +290,27 @@ export function writeResult(dir: string, result: Result): string {
 
 // ---- browser flow -------------------------------------------------------------------------------------------
 
-const PROFILE = join(C.REPO, '.playwright/linkedin')
+// The form's dialog. A page with no input has no field to find it by: the Work experience and Education pages list pre-filled entries, and
+// the Review page of a company with no Follow box has none. The old locator asked for an input, so it matched nothing there and evaluate waited
+// 30 s. The 49 timeouts to 26 Dec 2026 all fit that: 34 came on the step to Review, the rest on a step after Resume. The form's title and its "N/M pages" line are
+// on every page, so either also names the dialog. `ours` 2026-12-27, inferred from the results, not seen in the DOM
+const withInputs = (page: Page): Locator => page.getByRole('dialog').filter({ has: page.locator('input, select, textarea') })
+const formDialog = (page: Page): Locator => withInputs(page)
+  .or(page.getByRole('dialog').filter({ has: page.locator('#dialog-header', { hasText: /^\s*apply to\s/i }) }))
+  .or(page.getByRole('dialog').filter({ hasText: /\d+\s*\/\s*\d+\s*pages?/i }))
+const PROFILE_PAGE = /work experience|education/i
+const PROFILE_WAIT_MS = 180_000 // for another script to let go of the profile. The run's 420 s limit counts it, so the caller's 480 s call still fits.
+
+// What dialogs are on screen, for a page that could not be read: titles, page counts and control counts. Never a value or a question.
+async function shape(page: Page): Promise<string> {
+  // getByRole, because it also sees a dialog inside a shadow root
+  const seen = await settle(page.getByRole('dialog').evaluateAll((els) => els.map((d) => {
+    const count = (q: string) => d.querySelectorAll(q).length
+    const title = (d.querySelector('#dialog-header')?.textContent ?? '').replace(/\s+/g, ' ').trim().slice(0, 60)
+    return `"${title}" ${/\d+\s*\/\s*\d+\s*pages?/u.exec(d.textContent ?? '')?.[0] ?? 'no page count'}, ${count('input, select, textarea')} inputs, ${count('button')} buttons`
+  })).catch(() => ['unreadable']), 5000)
+  return seen === 'PENDING' ? 'the page did not answer' : `${seen.length} dialogs${seen.length ? ': ' + seen.join(' / ') : ''}`
+}
 
 // An x64 node on Apple silicon runs Chrome under Rosetta, where LinkedIn's render blocks for 10-40 s and every click waits.
 // The wrapper forces Chrome's arm64 slice and keeps Playwright's flags, so the profile's cookies stay readable.
@@ -358,7 +428,7 @@ export async function readPage(modal: Locator): Promise<Snap> {
       progress: /\d+\s*\/\s*\d+\s*pages?/u.exec((m as HTMLElement).innerText)?.[0] ?? '',
       fields: out, errors: Array.from(new Set(errors)),
     }
-  })
+  }, undefined, { timeout: 15_000 })
   const seen = new Map<string, number>()
   for (const f of s.fields as PF[]) { const k = seen.get(f.label) ?? 0; seen.set(f.label, k + 1); f.key = k ? `${f.label}#${k + 1}` : f.label }
   return s as Snap
@@ -507,7 +577,19 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
       else res.reasons.push('STOPPED: opening reserved, outcome unknown')
     }
     res.seconds = +((Date.now() - t0) / 1000).toFixed(1); res.notes = notes.join('; '); writeResult(o.out, res); return res }
+  // Before the browser, the view budget and the form: a posting whose own band is below the floor is skipped, never applied to.
+  // An opening an earlier run reserved goes on, so the dedupe check below holds it. `stated` 2026-12-27
+  if (postedBelow(row.pay) && engine('dedupe', 'check', row.company, row.role, row.link).code === 0) {
+    res.route = 'script'; res.pay_below = row.pay; res.reasons.push(`${C.PAY_SKIP_NOTE}, employer's own band ${row.pay}`); return fin()
+  }
   if (!linkedinClear()) { res.outcome = 'held'; res.route = 'script'; res.reasons.push('LinkedIn security cooldown'); return fin() }
+  const tw = Date.now()
+  if (!(await profileFree(PROFILE_WAIT_MS, (s) => console.error(s)))) { res.reasons.push('profile in use'); return fin() }
+  const waited = Date.now() - tw
+  if (waited > 1000) {
+    notes.push(`waited ${Math.round(waited / 1000)} s for the Chrome profile`)
+    if (!linkedinClear()) { res.outcome = 'held'; res.route = 'script'; res.reasons.push('LinkedIn security cooldown'); return fin() }
+  }
   // One account job view is counted before the job page loads. A refusal hands the row back (route stays fallback), and it loads nothing. stated 2026-11-27
   const vt = engine('outreach', 'view-tick', '--kind', 'job')
   if (vt.code !== 0) { res.outcome = 'failed'; res.reasons.push('job view budget: ' + (vt.out.split('\n')[0] || 'refused')); return fin() }
@@ -527,7 +609,7 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
   let page: Page | undefined
   let formOpened = false, submitted = false, closing = false, curStep = ''
   const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) }
-  const formsOpen = () => page!.getByRole('dialog').filter({ has: page!.locator('input, select, textarea') }).count().catch(() => -1)
+  const formsOpen = () => formDialog(page!).count().catch(() => -1)
   // Always try Dismiss then Discard, so no saved draft is left behind. Chrome closes whatever happens here.
   const cleanup = async () => {
     try {
@@ -554,7 +636,7 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
     res.reasons.push('overall timeout')
     await Promise.race([cleanup(), new Promise((r) => setTimeout(r, 40_000))])
     fin(); process.exit(3)
-  }, 420_000)
+  }, Math.max(60_000, 420_000 - waited))
 
   try {
     page = ctx.pages()[0] ?? (await ctx.newPage())
@@ -605,8 +687,8 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
     formOpened = true // before the click, so cleanup always runs
     await press(page, easy)
     // a native <dialog open data-testid="dialog">, so CSS [role=dialog] misses it; getByRole matches the implicit role
-    const modal = page.getByRole('dialog').filter({ has: page.locator('input, select, textarea') }).first()
-    await modal.waitFor({ timeout: 30_000 }).catch(() => { throw new Stop('no form dialog opened') })
+    const modal = formDialog(page).first()
+    await withInputs(page).first().waitFor({ timeout: 30_000 }).catch(() => { throw new Stop('no form dialog opened') })
     const formTitle = ((await modal.locator('#dialog-header').innerText().catch(() => '')) || '').replace(/^\s*apply to\s+/i, '')
     if (!either(formTitle, row.company)) throw new Stop('FOCUS COLLISION DETECTED: the form does not name the company', 'held', 'script')
     res.launch_to_form_s = +((Date.now() - t0) / 1000).toFixed(1)
@@ -638,6 +720,9 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
         }
       } else if (/resume/i.test(snap.step)) {
         await pickResume(page, modal, row.resume)
+      } else if (PROFILE_PAGE.test(snap.step) && snap.fields.length) {
+        // an entry's edit panel is open, or an entry is missing. The applier checks entries against the profile, so it takes the row
+        throw new Stop(`the ${snap.step.slice(0, 60)} page asks for an entry to be edited`)
       } else if (/top choice/i.test(snap.step)) {
         notes.push('top choice page left alone')
       } else {
@@ -673,7 +758,8 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
             res.answers.push({ label: f.label, kind: f.kind, action: a.action, value: isPay ? 'filled, not shown' : value })
           }
           notes.push(`page ${i + 1}: ${qs.length} questions`)
-        } else notes.push(`page ${i + 1}: nothing to fill`)
+        } else if (!snap.fields.length && !PROFILE_PAGE.test(snap.step)) throw new Stop(`page ${i + 1} has no field and is not a known page: "${snap.step.slice(0, 60)}"`)
+        else notes.push(snap.fields.length ? `page ${i + 1}: nothing to fill` : `page ${i + 1}: ${snap.step.slice(0, 60)} left as pre-filled`)
       }
       if (held.length) throw new Stop('screening questions the bank cannot answer', 'held', 'script', { question: held.map((h) => h.label).join(' | '), reasons: held.map((h) => `question: ${h.label} (${h.reason.slice(0, 120)})`) })
 
@@ -687,6 +773,14 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
           await page!.waitForTimeout(500)
           after = await readPage(modal)
           if (sig(after) !== sig(snap) || after.errors.length || (await modal.getByRole('button', { name: /submit application/i }).count())) break
+        }
+        // A page with no field may still be loading. It counts once it reads the same three times and shows a control that moves the form.
+        for (let w = 0, same = 0; w < 20 && same < 2 && !after.fields.length && !after.errors.length; w++) {
+          await page!.waitForTimeout(500)
+          const again = await readPage(modal)
+          const ready = await modal.getByRole('button', { name: /submit application|^(next|review|continue)/i }).count()
+          same = ready && again.step && sig(again) === sig(after) ? same + 1 : 0
+          after = again
         }
         return after
       }
@@ -764,6 +858,7 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
     return res
   } catch (e) {
     const s = e instanceof Stop ? e : new Stop('ERROR: ' + (e as Error).message.split('\n')[0])
+    if (page && !(e instanceof Stop)) notes.push(`stopped after "${curStep.slice(0, 60)}", on screen: ${await shape(page).catch(() => 'unreadable')}`)
     Object.assign(res, { outcome: s.outcome, route: s.route }, s.extra)
     if (!s.extra.reasons) res.reasons.push(s.message)
     if (page && process.env.EA_CAPTURE && !private_(curStep)) {

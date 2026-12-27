@@ -1897,6 +1897,59 @@ function syncProspects(out: Out): void {
   try { prospectLog.main(['sync'], out) } catch (e) { process.stderr.write(`warning: prospects sync failed: ${(e as Error).message}\n`) }
 }
 
+// One lock on the sessions folder covers every check and the creation, so two hunts that start in the same second open one session. On 26 Dec
+// 2026 each looked for an open session before the other had made its folder. `ours` 2026-12-27
+const OPEN_LOCK = '.open-lock'
+// An open session written this recently has a live run in it, so `open` and `new` stop. An older one is a run that stopped, which `open`
+// resumes as before. A scheduled hunt looks for an open session a few minutes before it opens its own, and this covers that gap.
+const LIVE_OPEN_MIN = 15
+
+// `new`, `open` and the checks before `resume`, run under OPEN_LOCK. null means the command goes on after the lock.
+function startRun(key: string, args: Record<string, unknown>, arg: string | null, lanes: string[], print: (s: string) => void): number | null {
+  // A /retro sitting owns the ledger and the browser. Its own submit run may start a folder, and nothing else may.
+  const submit = key === 'new' && !!args['noSeed'] && pyStr(args['goAhead'] ?? '').startsWith(RETRO_SUBMIT)
+  const retro = submit ? [] : C.liveRuns([C.RETRO_SUFFIX])
+  if (retro.length) {
+    process.stderr.write(`STOP: a /retro sitting is open in ${rel(retro[retro.length - 1])}. Stop the hunt and report this line to the candidate. Do not close that folder or start another session.\n`)
+    return 2
+  }
+  // Test the folder each command would act on, so a hunt never resumes a rerun's session (go-ahead set by server/held.ts) or starts one beside it.
+  const busy = key === 'new' ? findOpen() : resolve(arg, false)
+  if (busy && phaseOf(busy) !== 'closed') {
+    const front = readFront(join(busy, NOTES))
+    if (pyStr(front['go_ahead'] ?? '').startsWith('Dashboard rerun ')) {
+      process.stderr.write(`STOP: a dashboard rerun is working in ${rel(busy)}. Stop the hunt and report this line to the candidate. Do not close that folder or start another session.\n`)
+      return 2
+    }
+    // `resume`, and `open` with the folder named, take the session on purpose. A submit run may sit beside another submit run.
+    const named = key === 'resume' || !!(arg || pyStrip(process.env['JOBHUNT_SESSION'] ?? ''))
+    const age = Math.round((Date.now() - Date.parse(pyStr(front['updated'] ?? '') || pyStr(front['started'] ?? ''))) / 1000)
+    if (!named && !submit && !isRetroSubmit(busy) && age < LIVE_OPEN_MIN * 60) {
+      process.stderr.write(`STOP: a hunt is already open in ${rel(busy)}, last written ${age} s ago. Stop this hunt and report this line to the candidate. Do not close that folder or start another session.\n`)
+      return 2
+    }
+  }
+  if (key === 'new') {
+    print(rel(newSession((args['browser'] as string | undefined) ?? null, !args['noSeed'], lanes, (args['goAhead'] as string | undefined) ?? '')))
+    return 0
+  }
+  if (key === 'open') {
+    let d = resolve(arg, false)
+    let lost: string[] = []
+    let mode = 'resumed'
+    while (d && isRetroSubmit(d)) {                                    // a /retro submit run left open is closed, never resumed
+      closeAbandoned(d, 'a new hunt opened while this /retro submit run was still open')
+      d = arg ? null : resolve(null, false)
+    }
+    if (d) lost = resetInFlight(d, lanes)[1]
+    else { d = newSession((args['browser'] as string | undefined) ?? null, true, lanes); mode = 'new' }
+    const front = readFront(join(d, NOTES))
+    print(pyJson({ session: rel(d), path: d, mode, phase: front['phase'] ?? '', browser: front['browser'] ?? '', redispatch_background: lost }))
+    return 0
+  }
+  return null
+}
+
 export function main(argv: string[], out: Out = (s) => { process.stdout.write(s) }): number {
   const session: { value: string | null } = { value: null }
   let key = ''
@@ -1968,39 +2021,9 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   const paused = key === 'new' || key === 'open' ? pausedLine(lanes.length ? lanes : C.cfg().live_sources) : ''
   if (paused) process.stderr.write(paused + '\n')
   if (key === 'new' || key === 'open' || key === 'resume') {
-    // A /retro sitting owns the ledger and the browser. Its own submit run may start a folder, and nothing else may.
-    const submit = key === 'new' && !!args['noSeed'] && pyStr(args['goAhead'] ?? '').startsWith(RETRO_SUBMIT)
-    const retro = submit ? [] : C.liveRuns([C.RETRO_SUFFIX])
-    if (retro.length) {
-      process.stderr.write(`STOP: a /retro sitting is open in ${rel(retro[retro.length - 1])}. Stop the hunt and report this line to the candidate. Do not close that folder or start another session.\n`)
-      return 2
-    }
-  }
-  // Test the folder each command would act on, so a hunt never resumes a rerun's session (go-ahead set by server/held.ts) or starts one beside it.
-  if (key === 'new' || key === 'open' || key === 'resume') {
-    const busy = key === 'new' ? findOpen() : resolve(arg, false)
-    if (busy && phaseOf(busy) !== 'closed' && pyStr(readFront(join(busy, NOTES))['go_ahead'] ?? '').startsWith('Dashboard rerun ')) {
-      process.stderr.write(`STOP: a dashboard rerun is working in ${rel(busy)}. Stop the hunt and report this line to the candidate. Do not close that folder or start another session.\n`)
-      return 2
-    }
-  }
-  if (key === 'new') {
-    print(rel(newSession((args['browser'] as string | undefined) ?? null, !args['noSeed'], lanes, (args['goAhead'] as string | undefined) ?? '')))
-    return 0
-  }
-  if (key === 'open') {
-    let d = resolve(arg, false)
-    let lost: string[] = []
-    let mode = 'resumed'
-    while (d && isRetroSubmit(d)) {                                    // a /retro submit run left open is closed, never resumed
-      closeAbandoned(d, 'a new hunt opened while this /retro submit run was still open')
-      d = arg ? null : resolve(null, false)
-    }
-    if (d) lost = resetInFlight(d, lanes)[1]
-    else { d = newSession((args['browser'] as string | undefined) ?? null, true, lanes); mode = 'new' }
-    const front = readFront(join(d, NOTES))
-    print(pyJson({ session: rel(d), path: d, mode, phase: front['phase'] ?? '', browser: front['browser'] ?? '', redispatch_background: lost }))
-    return 0
+    mkdirSync(C.SESSIONS, { recursive: true })
+    const code = withLock(join(C.SESSIONS, OPEN_LOCK), () => startRun(key, args, arg, lanes, print))
+    if (code !== null) return code
   }
   if (key === 'find') {
     const d = resolve(arg, false)

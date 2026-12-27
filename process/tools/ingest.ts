@@ -565,7 +565,7 @@ function applyApply(rows: Row[], dataFiles: Loaded[], counts: Counts): string[] 
       r['applied_date'] = date
       if (out === 'already_applied') note(r, C.EARLIER_NOTE)
     } else if (sv(d['pay_below']) && !/(^|;\s*)STOPPED:/u.test(session_.heldReasons(d))) {
-      r['status'] = 'skipped'                               // a script read a pay ceiling under the floor in a form question (R6)
+      r['status'] = 'skipped'                               // a script read a pay ceiling under the floor, in the posting or a form question (R6)
       note(r, `${C.PAY_SKIP_NOTE}, employer's own band ${sv(d['pay_below'])}`)
     } else if (C.HELD_OUTCOMES.has(out) && /(^|;\s*)ACCOUNT:/u.test(session_.heldReasons(d))) {
       const why = session_.heldReasons(d)

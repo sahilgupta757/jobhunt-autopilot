@@ -2,6 +2,7 @@
 // Chrome profile at .playwright/linkedin, headless through Playwright: one sweep serves both lanes, each card is Easy Apply or external by its
 // label, and each kept row's JD is read from its signed-in job page. The guest endpoints, by plain fetch, are the fallback when that profile
 // is in use, cannot launch, is signed out or reads no results page. stated 2026-11-28
+// A busy profile or a spent search hour is waited out first, for up to WAIT_MAX_MS a run, so the guest endpoints are the last resort. `ours` 2026-12-27
 // Every signed-in results page runs `outreach search-tick --kind jobs` first and every job page `outreach view-tick --kind job`, and a refusal
 // ends that part of the sweep cleanly. Both routes wait a random 30 to 60 s before each page and JD open. stated 2026-11-28
 // `sweep --out <dir>` writes the sweep JSON and JD files into <dir> only, runs `dedupe check` only, and on the signed-in route logs its searches and views.
@@ -18,7 +19,9 @@ import type { Page } from 'playwright-core'
 import * as C from '../constants.ts'
 import { engine } from './ea-apply.ts'
 import { canon, readCsv } from './ingest.ts'
-import { launch, profileBusy } from './li-msg.ts'
+import { launch } from './li-msg.ts'
+import { profileBusy } from './li-profile.ts'
+import { searchRoom } from './outreach.ts'
 import { liJdSaved } from './session.ts'
 
 const SEARCH = 'https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search'
@@ -38,6 +41,11 @@ const GAP_SPAN = 30_000
 const LANE_GAP_MIN = 120_000 // guest fallback only: a random 2 to 4 minutes between the two lanes. stated 2026-11-28
 const LANE_GAP_SPAN = 120_000
 const GRACE_MS = 150_000 // the hard timeout's room past the budget: one gap, one slow page load and the clean-up
+// One run waits this long in all, for the shared Chrome profile and for the rolling search hour. An hour's pages come back within 60 minutes of
+// being spent. Longer would run into the next scheduled hunt. `ours` 2026-12-27
+const WAIT_MAX_MS = 50 * 60_000
+const MID_WAIT_MS = 10 * 60_000 // the longest one wait in the middle of a search, because the sweep then holds the profile while it waits
+const WAIT_POLL_MS = 15_000
 const RETRY_429_MS = 65_000 // a 65 s wait let the search pages through after a 429 on 26 Nov 2026
 const RETRIES_429 = 2 // per run, so the hard timeout below needs at most 2 x 65 s more
 // shortcut: a backlog row found more than 3 days ago is not read again by a sweep, so a posting that never loads stops costing a view each run. Raise it if old Easy Apply rows still apply well.
@@ -57,14 +65,59 @@ class Off extends Error {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
 const first = (s: string) => s.split('\n')[0]
-const ist = () => new Date(Date.now() + 5.5 * 3600_000).toISOString()
+const ist = (at = Date.now()) => new Date(at + 5.5 * 3600_000).toISOString()
 const nrm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '')
 
 // ---- requests --------------------------------------------------------------------------------------------------
 
-const ctx = { reqs: 0, views: 0, maxViews: 0, pagesOk: 0, deadline: 0, lastAt: 0, waits: 0, waitedMs: 0, maxReqs: 0, throttle: undefined as undefined | { status: number; retry_after: string; body: string } }
+const ctx = { waiting: false, idleMs: 0, reqs: 0, views: 0, maxViews: 0, pagesOk: 0, deadline: 0, lastAt: 0, waits: 0, waitedMs: 0, maxReqs: 0, throttle: undefined as undefined | { status: number; retry_after: string; body: string } }
 const over = () => Date.now() > ctx.deadline || (ctx.maxReqs > 0 && ctx.reqs >= ctx.maxReqs)
 const pace = async () => { const w = GAP_MIN + Math.random() * GAP_SPAN - (Date.now() - ctx.lastAt); if (ctx.lastAt && w > 0) await sleep(w) }
+
+// Where a wait is reported: stderr for `sweep`, stdout and the run's log for `hunt-sweep`.
+let note = (s: string): void => console.error(s)
+// Time spent waiting for a turn is not reading time, so it moves the time budget and the watchdog stands still.
+async function idle(ms: number): Promise<void> {
+  const at = Date.now()
+  ctx.waiting = true
+  await sleep(ms)
+  ctx.waiting = false
+  const d = Date.now() - at
+  ctx.idleMs += d; ctx.waitedMs += d; ctx.deadline += d
+}
+// The last page of the hour may be gone by the time a sweep starts, so a sweep waits for `need` pages, or for as many as open inside its
+// bound. '' means go. Anything else is why the signed-in search cannot run. search-tick still gates every page. `ours` 2026-12-27
+async function waitTurn(need: number): Promise<string> {
+  let said = ''
+  for (;;) {
+    const now = Date.now(), end = now + WAIT_MAX_MS - ctx.idleMs
+    const room = searchRoom()
+    let why = '', until = now + WAIT_POLL_MS
+    if (!room.blocked) {
+      let n = Math.min(need, room.cap)
+      while (n > room.hour && room.freeAt(n) > end) n--
+      if (n < 1) return `the hour's search pages are spent, and none opens within the ${Math.max(0, Math.round((end - now) / 60_000))} minutes left to wait`
+      if (n > room.hour) { until = room.freeAt(n); why = `${room.hour} of ${room.cap} search pages are left this hour, and ${n} are open at ${ist(until).slice(11, 16)} IST` }
+    }
+    if (!why && profileBusy()) why = 'another script holds the .playwright/linkedin profile'
+    if (!why) return ''
+    if (now >= end) return why
+    const kind = why.replace(/\d+/g, '')
+    if (kind !== said) { note(`waiting, up to ${Math.ceil((end - now) / 60_000)} minutes: ${why}`); said = kind }
+    await idle(Math.max(1000, Math.min(until - now, 60_000, end - now)))
+  }
+}
+// Fires `stop` after `limit` ms of running time. Waits do not count, and a long gap between two ticks, such as a sleeping Mac, counts as 2 minutes at most.
+function watchdog(limit: number, stop: () => void): () => void {
+  let ran = 0, last = Date.now()
+  const t = setInterval(() => {
+    const now = Date.now()
+    if (!ctx.waiting) ran += Math.min(now - last, 120_000)
+    last = now
+    if (ran > limit) stop()
+  }, 5000)
+  return () => clearInterval(t)
+}
 
 // The guest endpoint throttles the IP address, so a 429 is remembered between runs: the next sweep inside prospect.guest_backoff_hours makes no
 // guest request, and the hunt applies the queue with no new sweep. It never sends the harvest to the signed-in Chrome. stated 2026-11-27
@@ -292,6 +345,9 @@ function readAbout(): string {
   return ((box ?? old)?.innerText ?? '').replace(/^\s*about the job\s*/i, '').trim()
 }
 
+// True while the rotation queries run, after the main ones have finished.
+let rotating = false
+
 function signedSrc(page: Page, window: string): Src {
   let shots = 0
   const capture = async (name: string) => { // LH_CAPTURE=<dir> keeps the first pages' HTML, to fix a selector without another live run
@@ -306,6 +362,12 @@ function signedSrc(page: Page, window: string): Src {
     async page(q, n, alOnly, geo) {
       const next = n ? page.locator(`button[aria-label="Page ${n + 1}"]`).first() : null
       if (next && !(await next.count().catch(() => 0))) return null
+      // a main query waits a few minutes for the hour's next page. A rotation query never waits, because it is extra. `ours` 2026-12-27
+      const room = rotating ? null : searchRoom()
+      if (room && !room.blocked && room.hour < 1) {
+        const ms = room.freeAt(1) - Date.now()
+        if (ms > 0 && ms <= Math.min(MID_WAIT_MS, WAIT_MAX_MS - ctx.idleMs)) { note(`waiting ${Math.ceil(ms / 60_000)} minutes for the next search page of the hour`); await idle(ms) }
+      }
       await pace()
       const t = tick('search-tick', 'jobs')
       if (t) throw new Off('budget', t)
@@ -368,7 +430,7 @@ type Row = Record<string, string | null>
 type PerQuery = { q: string; pages: number; kept: number; discarded: number; discarded_titles: string[] }
 type Summary = {
   status: string; reason: string; lane: string; route: string; firing: string; window: string; windowFromLast: boolean; seconds: number; requests: number; views: number
-  cards_seen: number; kept: number; dropped: number; jd_expected: number; known: number; backlog: number; backlog_read: number; jd_saved: number; jd_failed: number; over_cap: number; same_title: number; truncated: boolean; off: string; offKind: string; throttle?: { status: number; retry_after: string; body: string }
+  cards_seen: number; kept: number; dropped: number; jd_expected: number; known: number; backlog: number; backlog_read: number; jd_saved: number; jd_failed: number; over_cap: number; same_title: number; truncated: boolean; off: string; offKind: string; rotation: string; throttle?: { status: number; retry_after: string; body: string }
   alPass: { q: string; ids: number; pages: number; complete: boolean }[]; perQuery: PerQuery[]; collapsed: string[]
 }
 type Res = { sum: Summary; files: string[] }
@@ -415,8 +477,8 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
   const eaOnly = lanes.length === 1 && lanes[0] === 'linkedin-ea'
   const exIn = lanes.includes('linkedin-ex')
   const sums = new Map<Lane, Summary>(lanes.map((l) => [l, { status: 'ok', reason: '', lane: l, route: src.guest ? 'guest' : 'signed', firing, window, windowFromLast: wins.get(l)!.fromLast, seconds: 0, requests: 0, views: 0,
-    cards_seen: 0, kept: 0, dropped: 0, jd_expected: 0, known: 0, backlog: 0, backlog_read: 0, jd_saved: 0, jd_failed: 0, over_cap: 0, same_title: 0, truncated: false, off: '', offKind: '', alPass: [], perQuery: [], collapsed: [] }]))
-  ctx.deadline = deadline; ctx.throttle = undefined
+    cards_seen: 0, kept: 0, dropped: 0, jd_expected: 0, known: 0, backlog: 0, backlog_read: 0, jd_saved: 0, jd_failed: 0, over_cap: 0, same_title: 0, truncated: false, off: '', offKind: '', rotation: '', alPass: [], perQuery: [], collapsed: [] }]))
+  ctx.deadline = deadline; ctx.throttle = undefined; rotating = false
   const reqs0 = ctx.reqs, views0 = ctx.views
   type R = Row & { _page: string; _q: string; _id: string; _lane: Lane }
   const rows: R[] = []
@@ -425,6 +487,8 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
   const spent = new Map<string, Spent>()
   let halt: Off | Stop | null = null
   let searchCut = false, jdCut = false
+  let mainDone = false, rotation = '' // every main query ended by itself; why the rotation queries stopped early
+  const hourSpent = () => !src.guest && searchRoom().hour < 1
 
   // Walk one pass: pages until an empty page, two pages under 30% on-phrase, or the cap. Each page's cards go to `take` at once,
   // so a stop on a later page keeps them.
@@ -435,6 +499,7 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
       // the search takes at most half of --max-requests, so the JD reads keep the rest
       if (over() || (ctx.maxReqs > 0 && ctx.reqs >= Math.ceil(ctx.maxReqs / 2))) { searchCut = true; break }
       if (abroad && searchPages >= abroad.pages_per_run) break
+      if (rotating && hourSpent()) { rotation = "the hour's search pages are spent"; break }
       const got = await src.page(q, n, alOnly, geo)
       pages++; searchPages++
       if (!got) { complete = true; break }
@@ -500,9 +565,23 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
     if (!abroad && !searchCut && rows.filter((r) => !r.drop_reason).length < LITTLE) { // shortcut: rotation is three keywords the last hunt did not run, in file order
       const ran = new Set(lanes.flatMap((l) => [...lastQueries(l, skipDir)]))
       const rest = conf.search_rotation.filter((q) => !ran.has(normKw(q)))
-      for (const q of (ran.size ? rest : conf.search_rotation).slice(0, 3)) await runQuery(q)
+      // The main queries have finished, so nothing that stops a rotation query makes the lane partial, except a security check. A rotation query
+      // starts only while the hour has a search page left. `ours` 2026-12-27
+      mainDone = rotating = true
+      for (const q of (ran.size ? rest : conf.search_rotation).slice(0, 3)) {
+        if (hourSpent()) rotation = "the hour's search pages are spent"
+        if (rotation) break
+        try { await runQuery(q) } catch (e) {
+          if (!(e instanceof Off && e.kind === 'budget')) { rotation = first((e as Error).message); throw e }
+          rotation = e.message
+        }
+        if (searchCut) { searchCut = false; rotation = 'the time or request budget ran out' }
+      }
     }
   } catch (e) { halt = e instanceof Off || e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message)) }
+  rotating = false
+  // a query that was refused before its first page did not run, so the next hunt may still take it
+  if (rotation) for (const s of sums.values()) s.perQuery = s.perQuery.filter((q) => q.pages > 0)
   if (halt instanceof Off && halt.kind === 'throttle' && src.guest) for (const l of lanes) stampBackoff(l)
 
   // R2 step 2: collapse one role posted in several places to one row, and name the variants. Distinct titles stay distinct, so seniority and requisition numbers hold.
@@ -590,9 +669,12 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
     const mine = keep.filter((r) => r._lane === lane)
     sum.kept = mine.filter((r) => !r.drop_reason).length
     sum.dropped = mine.length - sum.kept
+    sum.rotation = rotation
     if (halt) {
-      sum.status = 'partial'
-      sum.reason = halt instanceof Off ? `${halt.kind}: ${halt.message}` : halt.message
+      if (!mainDone || (halt instanceof Off && halt.kind === 'checkpoint')) {
+        sum.status = 'partial'
+        sum.reason = halt instanceof Off ? `${halt.kind}: ${halt.message}` : halt.message
+      }
       sum.off = halt.message; sum.offKind = halt instanceof Off ? halt.kind : ''
     } else if (searchCut) { sum.status = 'partial'; sum.reason = 'the time or request budget ran out during the search' }
     if (jdHalt && (!sum.offKind || jdHalt.kind === 'checkpoint' || jdHalt.kind === 'searchpause')) { sum.off = jdHalt.message; sum.offKind = jdHalt.kind }
@@ -616,10 +698,20 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
 
 // The signed-in route, or the reason it cannot run. It cannot run when the profile is in use, Chrome does not launch, or the sweep read no
 // results page for any reason but a checkpoint, such as signed out or a spent search budget. A search pause is logged here whichever way it ends.
-async function signedRun(lanes: Lane[], outOf: (l: Lane) => string, jdDir: string, deadline: number, S: string | null): Promise<RunOut | { fallback: string }> {
-  if (profileBusy()) return { fallback: 'the .playwright/linkedin profile is in use' }
+// A busy profile and a spent hour are waited out before Chrome starts, so the wait holds nothing another script needs. `ours` 2026-12-27
+async function signedRun(lanes: Lane[], outOf: (l: Lane) => string, jdDir: string, t0: number, budgetS: number, S: string | null): Promise<RunOut | { fallback: string }> {
+  const mains = abroad ? abroad.queries.length : C.cfg().search_primary.length
   let b: Awaited<ReturnType<typeof launch>>
-  try { b = await launch(true) } catch (e) { return { fallback: 'launch failed: ' + first((e as Error).message) } }
+  for (;;) {
+    const no = await waitTurn(Math.max(1, 2 * mains)) // GUESS: about two results pages a main query, as the 27 Dec 2026 sweeps used
+    if (ctx.idleMs && engine('outreach', 'cooldown').code === 2) return { fallback: 'the security cooldown started during the wait' }
+    if (no) return { fallback: no }
+    try { b = await launch(true); break } catch (e) {
+      if (!profileBusy() || ctx.idleMs >= WAIT_MAX_MS) return { fallback: 'launch failed: ' + first((e as Error).message) }
+      await idle(WAIT_POLL_MS) // another script took the profile between the check and the launch
+    }
+  }
+  const deadline = t0 + budgetS * 1000 + ctx.waitedMs
   try {
     const page = b.pages()[0] ?? (await b.newPage())
     const ok0 = ctx.pagesOk
@@ -648,18 +740,19 @@ const hardMs = (budgetS: number) => budgetS * 1000 + GRACE_MS + RETRIES_429 * RE
 async function sweep(out: string, lanesIn: Lane[], budgetS: number): Promise<number> {
   const lanes = exFirst(lanesIn)
   const t0 = Date.now()
-  const hard = setTimeout(() => { console.log('LH-SWEEP timeout'); process.exit(3) }, hardMs(budgetS))
+  const calm = watchdog(hardMs(budgetS), () => { console.log('LH-SWEEP timeout'); process.exit(3) })
   let worst = 0
   const say = ({ sum: s }: Res) => {
-    console.log(`${s.status} ${s.lane} (${s.route})${s.reason ? ': ' + s.reason : ''}. cards seen ${s.cards_seen}, kept ${s.kept}, dropped ${s.dropped}, requests ${s.requests}, views ${s.views}, JDs ${s.jd_saved} of ${s.jd_expected}, known ${s.known}, backlog read ${s.backlog_read} of ${s.backlog}, over cap ${s.over_cap}, same title left out ${s.same_title}, ${s.seconds}s, window ${s.window}${s.truncated ? ', stopped at the time or request budget' : ''}${s.off && s.status === 'ok' ? ', JD reads stopped: ' + s.off : ''}`)
+    console.log(`${s.status} ${s.lane} (${s.route})${s.reason ? ': ' + s.reason : ''}. cards seen ${s.cards_seen}, kept ${s.kept}, dropped ${s.dropped}, requests ${s.requests}, views ${s.views}, JDs ${s.jd_saved} of ${s.jd_expected}, known ${s.known}, backlog read ${s.backlog_read} of ${s.backlog}, over cap ${s.over_cap}, same title left out ${s.same_title}, ${s.seconds}s, window ${s.window}${s.truncated ? ', stopped at the time or request budget' : ''}${s.off && s.status === 'ok' && !s.rotation ? ', JD reads stopped: ' + s.off : ''}${s.rotation ? ', rotation queries stopped: ' + s.rotation : ''}`)
     if (['checkpoint', 'throttle', 'authwall'].includes(s.offKind)) worst = 4
     if (s.offKind === 'checkpoint') console.log(`LH-OFF ${s.lane} checkpoint: ${s.off}. Start the cooldown: node process/engine.ts --session <run> outreach stop --reason "${s.off}"`)
   }
   try {
     if (engine('outreach', 'cooldown').code === 2) { console.log('LH-SWEEP paused'); return 4 }
-    const signed = await signedRun(lanes, () => out, out, t0 + budgetS * 1000, null)
+    const signed = await signedRun(lanes, () => out, out, t0, budgetS, null)
     if (!('fallback' in signed)) { console.log('LH-ROUTE signed'); for (const l of lanes) say(signed.res.get(l)!); return worst }
     if (abroad) { console.log(`LH-SWEEP abroad off: ${signed.fallback}`); return 4 }
+    if (engine('outreach', 'cooldown').code === 2) { console.log('LH-SWEEP paused'); return 4 }
     console.log(`LH-ROUTE guest ${signed.fallback}`)
     const bo = lanes.map((l) => backoffUntil(l)).find(Boolean)
     if (bo) { console.log(`LH-SWEEP backoff until ${bo.toISOString()}`); return 4 }
@@ -669,7 +762,7 @@ async function sweep(out: string, lanesIn: Lane[], budgetS: number): Promise<num
       say((await sweepRun([lanes[i]], guestSrc, () => out, out, Date.now() + left / (lanes.length - i), null)).res.get(lanes[i])!)
       if (worst) break // a wall closes both LinkedIn lanes
     }
-  } finally { clearTimeout(hard) }
+  } finally { calm() }
   return worst
 }
 
@@ -680,7 +773,8 @@ async function huntSweep(S: string, lanesIn: Lane[], budgetS: number): Promise<n
   const out = (s: string) => console.log(s)
   const eng = (...a: string[]) => engine('--session', S, ...a)
   const t0 = Date.now()
-  const hard = setTimeout(() => { out('LH-SWEEP timeout'); process.exit(3) }, hardMs(budgetS))
+  const calm = watchdog(hardMs(budgetS), () => { out('LH-SWEEP timeout'); process.exit(3) })
+  note = (s) => { out('LH-WAIT ' + s); eng('session', 'log', 'li-harvest: ' + s) }
   const work = (l: Lane) => join(S, '.li', 'sweep', l)
   let wall = ''
   const report = (lane: Lane, { sum, files }: Res) => {
@@ -696,9 +790,9 @@ async function huntSweep(S: string, lanesIn: Lane[], budgetS: number): Promise<n
       return
     }
     if (sum.status === 'partial') { eng('session', 'sweep', lane, 'status=partial', `reason=${sum.reason}`); out(`LH-SWEEP ${lane} partial ${sum.kept} (known ${sum.known}, backlog read ${sum.backlog_read} of ${sum.backlog}${sum.over_cap ? `, ${sum.over_cap} over the find cap left out` : ''}, same title left out ${sum.same_title}): ${sum.reason}`.slice(0, 200)); return }
-    eng('session', 'sweep', lane, 'status=ok')
-    out(`LH-SWEEP ${lane} ok ${sum.kept} (known ${sum.known}, backlog read ${sum.backlog_read} of ${sum.backlog})${sum.truncated ? ' (time budget reached)' : ''}${sum.over_cap ? ` (${sum.over_cap} over the find cap left out)` : ''}, same title left out ${sum.same_title}`)
-    if (sum.off) out(`LH-OFF ${lane} ${sum.offKind} on a JD read: ${sum.off}`.slice(0, 200))
+    eng('session', 'sweep', lane, 'status=ok', `reason=${sum.rotation ? 'rotation queries stopped: ' + sum.rotation : ''}`) // an empty reason clears one an earlier sweep of this run left
+    out(`LH-SWEEP ${lane} ok ${sum.kept} (known ${sum.known}, backlog read ${sum.backlog_read} of ${sum.backlog})${sum.truncated ? ' (time budget reached)' : ''}${sum.over_cap ? ` (${sum.over_cap} over the find cap left out)` : ''}, same title left out ${sum.same_title}${sum.rotation ? `, rotation queries stopped: ${sum.rotation}` : ''}`)
+    if (sum.off) out(`LH-OFF ${lane} ${sum.offKind || 'error'} on a ${sum.rotation ? 'rotation query' : 'JD read'}: ${sum.off}`.slice(0, 200))
   }
   try {
     if (engine('outreach', 'cooldown').code === 2) { for (const l of lanes) out(`LH-SWEEP ${l} paused`); return 0 }
@@ -709,12 +803,13 @@ async function huntSweep(S: string, lanesIn: Lane[], budgetS: number): Promise<n
       else { live.push(lane); rmSync(work(lane), { recursive: true, force: true }) }
     }
     if (!live.length) return 0
-    const signed = await signedRun(live, work, C.ROLES, t0 + budgetS * 1000, S)
+    const signed = await signedRun(live, work, C.ROLES, t0, budgetS, S)
     if (!('fallback' in signed)) { out('LH-ROUTE signed'); for (const l of live) report(l, signed.res.get(l)!); return 0 }
     if (abroad) { // signed in only: the guest endpoints throttle after a few pages, and the home sweeps need them
       for (const l of live) { eng('session', 'sweep', l, 'status=failed', `reason=abroad search did not run: ${signed.fallback}`, 'abroad=yes'); out(`LH-SWEEP ${l} off ${signed.fallback}`.slice(0, 200)) }
       return 0
     }
+    if (engine('outreach', 'cooldown').code === 2) { for (const l of live) out(`LH-SWEEP ${l} paused`); return 0 }
     out(`LH-ROUTE guest ${signed.fallback}`.slice(0, 300))
     eng('session', 'log', `li-harvest: the signed-in search did not run (${signed.fallback}), so the guest route sweeps`)
     let soft = '' // an authwall on the first guest lane
@@ -735,7 +830,7 @@ async function huntSweep(S: string, lanesIn: Lane[], budgetS: number): Promise<n
       if (r.sum.status === 'partial' && r.sum.offKind === 'authwall' && !r.files.length) { out(`LH-SWEEP ${lane} fallback authwall: ${r.sum.reason}`.slice(0, 200)); soft = 'authwall'; continue }
       report(lane, r)
     }
-  } finally { clearTimeout(hard) }
+  } finally { calm() }
   return 0
 }
 

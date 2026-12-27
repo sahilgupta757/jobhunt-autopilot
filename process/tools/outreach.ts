@@ -473,6 +473,23 @@ function searchRefusal(p: ProspectInputs, kind: SearchKind, n: Record<string, nu
   return ''
 }
 
+// What the rolling hour still allows, for a sweep that plans its pages. It logs nothing, and `search-tick` stays the gate on every page.
+// `blocked` is a refusal that waiting an hour does not clear, such as the cooldown, a search pause or the day's cap. `freeAt(n)` is when
+// n pages are open. `ours` 2026-12-27
+export function searchRoom(): { cap: number; hour: number; blocked: string; freeAt: (n: number) => number } {
+  const p = prospectInputs()
+  const cap = Math.floor(p.searches_per_hour / (halfBudget(p) ? 2 : 1))
+  const used = searchRows().map((r) => r.at).filter((at) => at > Date.now() - 3_600_000).sort((a, b) => a - b)
+  const n = searchToday()
+  const why = searchRefusal(p, 'jobs', n)
+  // the hourly refusal is tested before the day's cap, so a spent day is looked for here
+  const spent = n['posts'] + n['people'] + n['jobs'] + 1 > Math.floor(p.account_searches_per_day / (halfBudget(p) ? 2 : 1))
+  return {
+    cap, hour: Math.max(0, cap - used.length), blocked: !why.startsWith('hourly ') ? why : spent ? 'account search budget spent for today' : '',
+    freeAt: (n) => { const k = used.length - (cap - n); return k <= 0 ? Date.now() : n > cap ? Infinity : used[k - 1] + 3_600_000 + 1000 },
+  }
+}
+
 // ------------------------------------------------------------------ the account view budget
 // Job views (/jobs/view/ and Voyager) and profile views (/in/) loaded in the candidate's account. Each is logged here first,
 // and a view past the day's cap is refused. Guest requests are not account traffic and are not counted. stated 2026-11-27
