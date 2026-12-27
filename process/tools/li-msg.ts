@@ -93,6 +93,10 @@ async function limitWall(p: Page): Promise<boolean> {
   if (hit) wallWhy = `the words "${hit[0]}" in a dialog or heading`
   return !!hit
 }
+// The free custom notes are used up: Add a note opens a Premium upsell in place of the note box. artefact 2026-12-27 for the words. It is no
+// invitation limit and no wall, so the same request goes out with no note. stated 2026-12-27
+const NOTES_OUT_RE = /out of (free )?custom notes/i // the upsell's other line, unlimited personalized invites, may be a promo beside a working note box
+const NOTES_OUT = 'free custom notes are used up, so the note was left out'
 const limitStop = (p: Page) => new Stop(`INVITATION LIMIT: ${new URL(p.url()).pathname}, ${wallWhy}`, 'limit')
 async function checkLimit(p: Page) {
   if (await limitWall(p)) throw limitStop(p)
@@ -298,14 +302,15 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
     if (!pressIt) { res.outcome = 'dry'; res.reason = res.reason || `would send ${text.length} characters${attach ? ' with ' + basename(attach) : ''}` }
     else {
       res.outcome = 'sent'
+      const noteLeftOut = res.notes.includes(NOTES_OUT)
       const rec = reply
         ? engine('--session', R, 'outreach', 'record', '--thread', it.thread_id, '--vanity', it.vanity, '--name', it.name, '--company', it.company, '--status', 'sent', '--notes', 'reply sent')
         : firstMsg
         ? engine('--session', R, 'outreach', 'record', '--vanity', it.vanity, '--name', it.name, '--company', it.company, ...(res.thread_id ? ['--thread', res.thread_id] : []),
                  '--status', 'sent', '--lane', 'connections', '--notes', res.thread_id ? 'first message sent' : 'first message sent; thread id not read')
-        : engine('--session', R, 'outreach', 'record', ...(it.post_url ? ['--post', it.post_url] : ['--role', it.role_id ?? '']), '--vanity', it.vanity, '--name', it.name, '--company', it.company, '--channel', 'connect', '--status', 'sent', '--notes', bare ? 'invitation sent with no note' : 'invitation sent')
+        : engine('--session', R, 'outreach', 'record', ...(it.post_url ? ['--post', it.post_url] : ['--role', it.role_id ?? '']), '--vanity', it.vanity, '--name', it.name, '--company', it.company, '--channel', 'connect', '--status', 'sent', '--notes', bare ? 'invitation sent with no note' : noteLeftOut ? `invitation sent with no note: ${NOTES_OUT}` : 'invitation sent')
       res.recorded = rec.code === 0
-      res.reason = res.recorded ? (reply ? 'reply sent' : firstMsg ? 'first message sent' : 'invitation sent') : `SENT, NOT RECORDED: ${rec.code} ${first(rec.out)}`
+      res.reason = res.recorded ? (reply ? 'reply sent' : firstMsg ? 'first message sent' : noteLeftOut ? `invitation sent with no note: ${NOTES_OUT}` : 'invitation sent') : `SENT, NOT RECORDED: ${rec.code} ${first(rec.out)}`
     }
   } catch (e) {
     wrap(e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message)))
@@ -433,7 +438,7 @@ async function connectFor(scope: Page | Locator, sel: string, name: string): Pro
 }
 
 // A connect item, noted or bare (note: none). Without pressIt nothing is clicked: the page is read, and the result is dry. A dry run
-// does not close chat overlays or open the More menu; it says it would.
+// does not close chat overlays or open the More menu; it says it would. A noted item goes out with no note when the free custom notes are used up.
 async function sendConnect(page: Page, it: Sent, text: string, max: number, bare: boolean, pressIt: boolean, res: Result, mark: () => void) {
   profileView()
   await page.goto(`${BASE}/in/${encodeURIComponent(it.vanity)}/`, { waitUntil: 'domcontentloaded' })
@@ -537,6 +542,16 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
   const add = dialog.getByRole('button', { name: /add a note/i }).first()
   if (!(await add.count().catch(() => 0))) { await dismiss(); await missSample(page, res.miss_sample, 'no Add a note'); throw new Stop('no Add a note control') }
   await press(page, add)
+  // The note box or the upsell, whichever shows first. The upsell sends nothing, so the profile is loaded again and the request goes out as a
+  // bare one. The load closes the upsell, and a Pending on the fresh page stops the item before any second click.
+  const upsell = page.getByText(NOTES_OUT_RE).filter({ visible: true }).first()
+  const box = page.getByRole('dialog').locator('textarea:visible').first()
+  await box.or(upsell).first().waitFor({ timeout: 8000 }).catch(() => {})
+  if (!(await box.isVisible().catch(() => false)) && await upsell.isVisible().catch(() => false)) {
+    res.notes.push(NOTES_OUT)
+    await dismiss()
+    return sendConnect(page, it, '', max, true, pressIt, res, mark)
+  }
   const note = dialog.locator('textarea').first() // GUESS: textarea#custom-message
   await note.waitFor({ timeout: 8000 }).catch(async () => { await dismiss(); throw new Stop('note box not found') })
   await sleep(between(2500, 5000))

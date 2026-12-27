@@ -93,7 +93,7 @@ steps of limits 1, 5, 6 and 7. Every other limit still applies. The mechanics ar
 first message`, `### Sending an InMail` and `### Sending a connection request` in
 `process/runners/linkedin.md`. `ours` 2026-10-23
 
-0. Run `node process/engine.ts --session <run> outreach view-tick --kind profile` before the profile loads. If it exits 2, report `NOT SENT: profile view budget` and leave the item at `drafted`. The "Add a note?" dialog is a normal step: add the note and send, and report `INVITE LIMIT:` only for LinkedIn's own limit wording. Never send a connection request without a note. `stated` 2026-11-27
+0. Run `node process/engine.ts --session <run> outreach view-tick --kind profile` before the profile loads. If it exits 2, report `NOT SENT: profile view budget` and leave the item at `drafted`. The "Add a note?" dialog is a normal step: add the note and send, and report `INVITE LIMIT:` only for LinkedIn's own limit wording. Never send a connection request without a note, except when LinkedIn says "You're out of free custom notes" and opens no note box. Then send it with Send without a note, as `### Sending a connection request` step 3 in the runner says, and report `SENT WITH NO NOTE: <n>`. `stated` 2026-11-27, the exception `stated` 2026-12-27
 1. Open only the profile `https://www.linkedin.com/in/<vanity>/` of the item's `vanity`, and never
    another one.
 2. Before each send, run `outreach check --post <post_url>` for a post item, or `outreach check --vanity <vanity>` for a role item, in place of `--thread`. Skip the item on
@@ -106,7 +106,7 @@ first message`, `### Sending an InMail` and `### Sending a connection request` i
    so it is not sent if the composer shows an InMail credit line. An `inmail` item types the
    `subject` from `approved.json` and then the body from the `text_file`, and it is held when the
    credit line shows 0 credits or no credit line. A `connect` item types the `text_file` as the note
-   and never sends without one. A bare item (`note: none`) never reaches you, because the parent sends it with `li-msg.ts`. If the brief names one anyway, report `NOT SENT: bare item, the parent sends it` and carry on. `ours` 2026-12-11
+   and never sends without one, except as step 0 says. A bare item (`note: none`) never reaches you, because the parent sends it with `li-msg.ts`. If the brief names one anyway, report `NOT SENT: bare item, the parent sends it` and carry on. `ours` 2026-12-11
 5. Hold the item, leave it at `drafted` and report `NOT SENT: <reason>` when a profile asks for the
    member's email before it will connect, offers Follow only, or shows a note counter over
    `prospect.note_max_chars`. A held item is never recorded.
@@ -116,7 +116,7 @@ first message`, `### Sending an InMail` and `### Sending a connection request` i
    --notes "<first message, InMail or invitation> sent"`. A `message` or `inmail` item adds `--thread
    <id>`, read from the new thread, and a `connect` item has none.
 7. When LinkedIn shows its invitation limit after a Connect or Send click (a dialog or message saying the weekly limit is reached), quote the page's words verbatim, because the wording is not recorded yet. Send no further `connect` item. Report `INVITE LIMIT: <what the page showed>`, then carry on with any `message` or `inmail` items left, and report each `connect` item left as `NOT SENT: invite limit`. `stated` 2026-11-26
-8. Never click Send without a note on a noted item, and never click Accept, Ignore or Withdraw. Withdrawing belongs to the
+8. Never click Send without a note on a noted item, except as step 0 says, and never click Accept, Ignore or Withdraw. Withdrawing belongs to the
    post-reader.
 
 A connections item has `lane: connections`, a `vanity` and no thread, post or role. It is a first message to an existing
@@ -139,6 +139,6 @@ When the brief says `dry run: yes`, fill the message and stop before the final S
 ## Report back
 
 One line per item: the number, the thread id, the post URL or the role id, and `sent`, `already sent`,
-`NOT SENT: <reason>`, `THREAD MISMATCH`, `PROFILE MISMATCH`, `SENT, NOT RECORDED: <n>` or
+`NOT SENT: <reason>`, `THREAD MISMATCH`, `PROFILE MISMATCH`, `SENT WITH NO NOTE: <n>`, `SENT, NOT RECORDED: <n>` or
 `INVITE LIMIT: <what the page showed>` or
 `STOPPED: <reason>`.

@@ -2331,7 +2331,8 @@ sends no email and no reply. `stated` 2026-10-23
 3. In a dry run, see R15: leave out `--press` and add `dry run: yes` to the messenger's brief.
    If approve printed items to send, run the script first for each `connect` item, one at a time, in the order of the `send` list in `approved.json`: `node process/tools/li-msg.ts send
    <n> --run my-sessions/<run> --press`, as a Bash call with `run_in_background`, and read `LM-RESULT` on its exit notice.
-   On `sent` the item is done and recorded. On `fallback` a noted item stays on the messenger's list, with the reason in its brief.
+   On `sent` the item is done and recorded. When the free custom notes are used up the script sends a noted item with no note and says so
+   on the `LM-RESULT` line, so log that line. `stated` 2026-12-27 On `fallback` a noted item stays on the messenger's list, with the reason in its brief.
    On `stopped` the Connect or Send click went out and the result is unconfirmed, so never send the item again, never give it to the messenger, and
    leave it for /retro, which settles it with the candidate. The script has filed a finding. On `security` (exit 4) the script has run
    `outreach stop`, so send nothing more and go to step 5. On `limit` (exit 6) the script has run `outreach limit`, so send nothing more and go to step 5, as `### When a step stops` item 6 says. On
@@ -2577,7 +2578,9 @@ The post-reader tries these in order and stops at the first that applies. The or
 3. The post is `strong` and the composer shows InMail credit: `inmail`. An InMail goes to a strong fit only. The
    composer's credit line is the true balance, because credits renew on the billing date and come back when an
    InMail is answered.
-4. Otherwise `connect`, with a note of at most `prospect.note_max_chars`. A request without a note is never sent,
+4. Otherwise `connect`, with a note of at most `prospect.note_max_chars`. A request without a note is sent in two cases only: a
+   bare item of a `--connect-only` run, and a noted item when LinkedIn says the free custom notes are used up. The reader still writes
+   the note, and O1c leaves it out at the send. `stated` 2026-12-27 Any other request keeps its note,
    because ignored requests and "I don't know this person" replies are LinkedIn's reason for restricting invitations. A 2nd or 3rd-degree person
    is never passed over because no InMail is left. The reader writes the draft even when today's
    invitations are spent, and O1c holds it as `over budget`, as R14 says above for 3 days. `stated` 2026-11-27

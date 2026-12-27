@@ -490,7 +490,10 @@ This serves a prospect item with `channel` `connect`. The item's text is the not
 2. Find Connect in the profile's button row. Connect is an anchor, and the 2026-12-11 quirk lines give its selector and the `document.title` name for the step 1 check. If it is not there, open More and look for Connect there. A profile that shows Message, Follow and More has Connect under More. Treat the profile as Follow only only when More lacks Connect too. Then report `NOT SENT: no Connect button` and leave the item `drafted`. `artefact` 2026-10-28
    A profile that shows Message and no Connect, in the button row or under More, is a connection already: report `NOT SENT: already a connection`. `ours` 2026-12-11
 3. Click Connect. A dialog asks whether to add a note. The item's `note` field decides the button. `ours` 2026-12-11
-   - An item with a note: click Add a note, and never click Send without a note.
+   - An item with a note: click Add a note, and never click Send without a note while a note can be added. When no note box opens and
+     the page says "You're out of free custom notes", close that dialog, load the profile again and check that it shows no Pending. Then
+     click Connect and Send without a note, skip steps 4 and 6, and add `--notes "invitation sent with no note: free custom notes are
+     used up"` to step 8. `li-msg.ts send` does this by itself. `stated` 2026-12-27
    - A `note: none` item: always click Send without a note, and skip steps 4 to 7. `li-msg.ts send` sends these items. It confirms each
      by a visible Pending control or a new "Invitation sent" toast. If no dialog opens and a visible Pending shows, the request went out
      with no note, which is the send a `note: none` item wants. The label `Send without a note` is unconfirmed until the first live send.
