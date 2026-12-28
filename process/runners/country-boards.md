@@ -49,8 +49,8 @@ The applier follows `external-ats.md` from the `apply link:` in the row's notes,
 
 - Japan Dev keeps each job's fields in a flat list inside `__NUXT_DATA__`, where a field holds the index of its value. `sponsors_visas` and `candidate_location` are filled on every job seen. `artefact` 2026-12-28
 - Japan Dev lists jobs posted up to two years ago. The change date in its sitemap is the one that says a job is still looked after. `artefact` 2026-12-28
-- Relocate.me sends some Apply buttons to its own sign-in, which also wants its profile 60 per cent full, and others straight to the employer. `artefact` 2026-12-28
-- A Japan Dev job with no apply link carries an address at Japan Dev itself, so it is applied to on the page. How that form looks is not seen yet. `artefact` 2026-12-28
+- Relocate.me sends some Apply buttons to its own `/user/apply/<job number>`, and others straight to the employer. A signed-in page that says `Fill out 60% of your profile to apply` cannot be applied to yet: hold the row with the reason `ACCOUNT: Relocate.me profile is under 60 per cent`. `artefact` 2026-12-28
+- A Japan Dev job with no apply link carries an address at Japan Dev itself, so it is applied to on the page with the button APPLY NOW, signed in. What that button does is not seen yet, and with a saved profile it may send at once. So run `dedupe check` and `dedupe reserve`, and check the resume on the portal's profile, before pressing it. `artefact` 2026-12-28
 - Arbeitnow's `visa_sponsorship` flag is unreliable, so the engine reads the advert: it needs words that offer a visa or a move, and none that refuse. `artefact` 2026-12-28
 - Arbeitnow gives a city and often no country. `process/lib/places.ts` holds the large cities. A place it does not know is left out and counted as `place unknown`. `artefact` 2026-12-28
 
