@@ -1,7 +1,7 @@
 import { parseCsv } from '../../process/lib/csv.ts'
 import { sessionStamp } from '../../process/lib/sessionName.ts'
 import { currentStatus } from '../../process/lib/vocab.ts'
-import { parseMissingKeywords } from '../../process/lib/rolesMarkdown.ts'
+import { missing } from 'virtual:role-files'
 import { MON } from '../util.ts'
 import { pdfUrl, readText, textPaths } from './files.ts'
 import type { Analytics, Board, Card, SessionInfo, Tally } from './types.ts'
@@ -27,7 +27,19 @@ export const COLUMN_OF: Readonly<Record<string, string>> = {
   skipped: 'dropped', wrong_job: 'dropped', dropped: 'dropped',
 }
 
+// The files cannot change without a page reload, and several callers read the same ones, so each is parsed once.
+const parsed = new Map<string, { text: string; rows: Rec[]; problems: string[] }>()
 function records(text: string, label: string, problems: string[]): Rec[] {
+  let hit = parsed.get(label)
+  if (hit?.text !== text) {
+    const found: string[] = []
+    parsed.set(label, hit = { text, rows: parseRecords(text, label, found), problems: found })
+  }
+  problems.push(...hit.problems)
+  return hit.rows
+}
+
+function parseRecords(text: string, label: string, problems: string[]): Rec[] {
   const [head = [], ...rows] = parseCsv(text)
   const out: Rec[] = []
   rows.forEach((r, i) => {
@@ -110,8 +122,6 @@ function buildCard(id: string, key: string, led: Rec | undefined, board: Rec | u
   const warnings: string[] = []
   if (!led) warnings.push('not in the ledger')
   for (const w of [led?.__warn, board?.__warn]) if (w) warnings.push(w)
-  const rawJd = (app && readText(`/my-applications/${app.folder}/jd.md`)) ?? readText(`/my-sessions/ledger/roles/${id}.jd.md`)
-  const jd = rawJd?.replace(/<!--[\s\S]*?-->\s*/gu, '') ?? rawJd   // the saved JD opens with a source comment, which is not for the reader
   let resume: Card['resume'] = null
   if (app?.resume) {
     const url = pdfUrl(`/my-applications/${app.folder}/${app.resume}`)
@@ -125,7 +135,6 @@ function buildCard(id: string, key: string, led: Rec | undefined, board: Rec | u
     const url = path && pdfUrl(`/${path}`)
     if (url) resume = { url, tailored: path.startsWith('my-sessions/'), variant: /^my-profile\/resume\/([^/]+)\//.exec(path)?.[1] }
   }
-  const roleMd = readText(`/my-sessions/ledger/roles/${id}.md`)
   // A row held after this hunt worked it shows its hold, whatever lane this hunt left it in.
   const holds = holdReasons(WAITING.has(led?.status ?? '') && !HOLD_LANES.has(key) ? 'held' : key, led?.notes ?? '', board?.note ?? '', WAITING.has(led?.status ?? ''))
   const base = COLUMN_OF[key] ?? key
@@ -146,8 +155,8 @@ function buildCard(id: string, key: string, led: Rec | undefined, board: Rec | u
     link: r.link ?? '',
     dateFound: r.date_found ?? '',
     appliedDate: r.applied_date ?? '',
-    missing: roleMd ? parseMissingKeywords(roleMd) : [],
-    jd,
+    missing: missing[id] ?? [],
+    jdPaths: [...(app ? [`/my-applications/${app.folder}/jd.md`] : []), `/my-sessions/ledger/roles/${id}.jd.md`],
     resume,
     warnings,
     // A row held after this hunt worked it shows its hold, whatever lane this hunt left it in.

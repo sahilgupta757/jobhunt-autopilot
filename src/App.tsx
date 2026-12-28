@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { getBoard, ledgerCount, listSessions } from './data/board.ts'
 import type { Card } from './data/types.ts'
 import { HuntActions, HuntFilters, type Mode } from './components/Toolbar.tsx'
@@ -164,7 +164,7 @@ export function App() {
     setOpenId(null)
     setCollapsed(new Set())
   }
-  const open = (c: Card) => { setSelectedId(c.id); setOpenId(c.id) }
+  const open = useCallback((c: Card) => { setSelectedId(c.id); setOpenId(c.id) }, [])
 
   // Closing the drawer while focus is inside it would strand focus on an inert element, so hand it back
   // to the selected card or row.

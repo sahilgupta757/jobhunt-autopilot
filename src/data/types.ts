@@ -22,7 +22,7 @@ export interface Card {
   dateFound: string
   appliedDate: string
   missing: MissingKeyword[]
-  jd: string | null          // markdown
+  jdPaths: string[]          // where the JD may be saved, best first; readJd fetches it when the drawer shows it
   resume: { url: string; tailored: boolean; variant?: string } | null // variant: the my-profile/resume/<folder> name of a fixed variant
   warnings: string[]
   holdReasons: string[] | null // why a held or blocked row waits, one reason each, prefix intact; null for any other row

@@ -9,6 +9,7 @@ import type { Target } from '../reading/router.ts'
 import { BookmarkButton } from '../reading/Bookmark.tsx'
 import { INFO, classify } from '../data/holds.ts'
 import { COLUMN_OF } from '../data/board.ts'
+import { readJd } from '../data/files.ts'
 import { rowHistory, type HeldStatus, type HistoryEvent } from '../data/heldApi.ts'
 import { HeldActions } from './HeldActions.tsx'
 import { isDropped, shownStatus } from '../data/drops.ts'
@@ -94,7 +95,7 @@ export function Drawer({ card, session, onClose, jump, appTab }: { card: Card | 
         </header>
         <div className={`dr-body tab-${tab}`} ref={body} id="drawer-panel" role="tabpanel" aria-labelledby={`tab-${tab}`}>
           {tab === 'overview' && <Overview card={c} session={session} setLeadHost={setLeadHost} />}
-          {tab === 'jd' && <Jd card={c} />}
+          {tab === 'jd' && <Jd key={c.id} card={c} />}
           {tab === 'resume' && <Resume card={c} />}
         </div>
       </>}
@@ -280,7 +281,16 @@ function Progress({ status, st }: { status: string; st: HeldStatus | null }) {
 
 // The JD is a reading page. Scraped HTML in it shows as text, as the renderer never injects HTML.
 function Jd({ card: c }: { card: Card }) {
-  const tokens = useMemo(() => (c.jd && c.jd.trim() ? lex(c.jd) : null), [c.jd])
+  const [jd, setJd] = useState<{ text: string | null; err?: string } | null>(null)
+  const paths = c.jdPaths.join('\n')
+  useEffect(() => {
+    let gone = false
+    readJd(paths.split('\n')).then((text) => { if (!gone) setJd({ text }) }, (e: Error) => { if (!gone) setJd({ text: null, err: e.message }) })
+    return () => { gone = true }
+  }, [paths])
+  const tokens = useMemo(() => (jd?.text?.trim() ? lex(jd.text) : null), [jd])
+  if (!jd) return <section className="dr-sec"><p className="none">Reading the JD.</p></section>
+  if (jd.err) return <section className="dr-sec"><p className="none">{jd.err}</p></section>
   if (!tokens) return <section className="dr-sec">{NONE}</section>
   return <article className="dr-jd rd-page"><Blocks tokens={tokens} ctx={roleCtx(c, 'jd', 'jd')} idBase={`jd-${c.id}`} /></article>
 }
