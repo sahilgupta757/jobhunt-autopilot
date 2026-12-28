@@ -91,6 +91,8 @@ function guardFocus(newGroup: boolean) {
   try {
     mkdirSync(focusDir, { recursive: true })
     writeFileSync(join(focusDir, 'beat'), '')
+    mkdirSync(join(focusDir, 'busy'), { recursive: true })
+    writeFileSync(join(focusDir, 'busy', me), '')
     if (!alive(guardPid())) {
       spawn('osascript', ['-l', 'JavaScript', focusScript, 'guard', focusDir], { detached: true, stdio: 'ignore' }).unref()
       for (let i = 0; i < 20 && !alive(guardPid()); i++) wait(100)
@@ -125,7 +127,7 @@ if (process.env.MODE === 'stop') {
 
 if (process.env.MODE === 'post') {
   const out = text(d.tool_response)
-  try { rmSync(join(focusDir, 'making'), { force: true }); writeFileSync(join(focusDir, 'beat'), '') } catch { /* no focus folder yet */ }
+  try { rmSync(join(focusDir, 'making'), { force: true }); rmSync(join(focusDir, 'busy', me), { force: true }); writeFileSync(join(focusDir, 'ended'), ''); writeFileSync(join(focusDir, 'beat'), '') } catch { /* no focus folder yet */ }
   // Every Chrome reply ends with the group's tab list. Keep the newest one, to know the group's last tab.
   const at = Math.max(out.indexOf('availableTabs'), out.indexOf('Available tabs'))
   if (at >= 0) {

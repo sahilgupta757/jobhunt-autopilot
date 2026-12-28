@@ -4,7 +4,9 @@
 // <dir> is my-sessions/.chrome-focus. `beat` is touched before and after every Chrome call. `making` exists while a tab group is being made, and holds
 // the tab count of the run's window before it, so focus goes back the moment the new tab is there.
 // `window` holds the id of the run's window, `guard` the pid of the one guard and `log` each focus it gave back.
-// A change the candidate made is left alone: a mouse press, or the cmd, ctrl or option key, just before it.
+// A change the candidate made is left alone: a mouse press, a swipe between desktops, or the cmd, ctrl or option key, just before it. So is any
+// change with no Chrome call in progress, and one that comes back within seconds of being undone, because then the candidate means it. `stated` 2026-12-28
+// `busy/<agent>` exists while that agent's Chrome call runs, and `ended` is touched when one ends.
 ObjC.import('AppKit'); ObjC.import('CoreGraphics')
 const fm = $.NSFileManager.defaultManager
 const read = (p) => { const s = $.NSString.stringWithContentsOfFileEncodingError(p, 4, null); return s.isNil() ? '' : ObjC.unwrap(s).trim() }
@@ -34,7 +36,8 @@ function openWindow(dir) {
   return `made ${w.id()}`
 }
 
-const byUser = () => [1, 3, 25].some((t) => $.CGEventSourceSecondsSinceLastEventType(1, t) < 1.2) || (Number($.CGEventSourceFlagsState(1)) & 0x1c0000) !== 0
+// 1, 3 and 25 are mouse presses. 30 is the dock's swipe between desktops, seen on macOS 27.
+const byUser = () => [1, 3, 25].some((t) => $.CGEventSourceSecondsSinceLastEventType(1, t) < 1.2) || $.CGEventSourceSecondsSinceLastEventType(1, 30) < 2.5 || (Number($.CGEventSourceFlagsState(1)) & 0x1c0000) !== 0
 
 function guard(dir) {
   const me = String($.NSProcessInfo.processInfo.processIdentifier), beat = `${dir}/beat`
@@ -43,7 +46,12 @@ function guard(dir) {
   write(`${dir}/guard`, me)
   const c = Application(pid)
   const look = () => { const w = c.windows[0]; return { pid: frontPid(), win: String(w.id()), tab: String(w.activeTab.id()) } }
-  let was = null, moved = 0
+  const working = () => { // a call is running, or ended a moment ago, since a pop-up may open late
+    const l = fm.contentsOfDirectoryAtPathError(`${dir}/busy`, null)
+    const names = l.isNil() ? [] : ObjC.deepUnwrap(l)
+    return age(`${dir}/ended`) < 1.5 || names.some((n) => age(`${dir}/busy/${n}`) < 40)
+  }
+  let was = null, moved = 0, undone = 0
   while (age(beat) < 120 && read(`${dir}/guard`) === me) {
     spin(age(`${dir}/making`) < 15 ? 0.03 : 0.1)
     let now
@@ -55,7 +63,7 @@ function guard(dir) {
       const n = Number(read(`${dir}/making`)), id = read(`${dir}/window`)
       try { if (!n || c.windows().find((w) => String(w.id()) === id).tabs.length <= n) continue } catch (e) { continue }
     }
-    const took = now.pid === pid && age(beat) < 30 && was.win !== read(`${dir}/window`)
+    const took = now.pid === pid && working() && was.win !== read(`${dir}/window`) && !(Date.now() - undone < 6000 && Date.now() - undone > 700)
     if (!took) { was = now; continue }
     if (++moved > 5) { was = now; moved = 0; continue } // it will not go back, so do not fight over it
     try {
@@ -71,6 +79,7 @@ function guard(dir) {
         if (at >= 0 && w.activeTabIndex() !== at + 1) w.activeTabIndex = at + 1
         if (now.win !== was.win) w.index = 1
       }
+      undone = Date.now()
       const h = $.NSFileHandle.fileHandleForWritingAtPath(`${dir}/log`)
       const line = `${new Date().toISOString()} gave focus back: ${JSON.stringify(now)} -> ${JSON.stringify(was)}\n`
       if (h.isNil()) write(`${dir}/log`, line)
