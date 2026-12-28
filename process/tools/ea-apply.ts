@@ -568,11 +568,12 @@ async function capture(modal: Locator, n: number) {
 }
 
 // Each answer is read back from the Review page text: the value after its label, up to the next label or section heading.
-// Every field is reported only as matches or differs.
-export function compareReview(text: string, answers: Result['answers'], paid: Map<string, string>): { label: string; shown: string; ok: boolean }[] {
+// Every field is reported only as matches or differs. `blank` are the optional questions left empty: the page lists them too, so an answer ends at one.
+export function compareReview(text: string, answers: Result['answers'], paid: Map<string, string>, blank: readonly string[] = []): { label: string; shown: string; ok: boolean }[] {
   const lines = text.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean)
-  const labels = answers.map((a) => a.label)
-  const norm = (x: string) => (Number.isFinite(Number(x)) && x !== '' ? String(Number(x)) : x.toLowerCase())
+  const labels = [...answers.map((a) => a.label), ...blank]
+  // an answer of several lines is read back joined, so any run of white space counts as one space
+  const norm = (x: string) => (Number.isFinite(Number(x)) && x !== '' ? String(Number(x)) : x.replace(/\s+/g, ' ').trim().toLowerCase())
   return answers.map((a) => {
     const at = lines.indexOf(a.label)
     const end = at < 0 ? -1 : lines.findIndex((l, j) => j > at && (labels.includes(l) || lines[j + 1] === 'Edit' || /^(Follow |Application powered|Submit application)/.test(l)))
@@ -591,7 +592,7 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
   const t0 = Date.now()
   const res: Result = { id, outcome: 'failed', applied_date: null, ledger_key: '', reasons: [], question: null, closed: false, notes: '',
     dry_run: !o.submit, seconds: 0, launch_to_form_s: 0, form_to_review_s: 0, pages: 0, llm_calls: 0, llm_tokens: 0, would_submit: false, route: 'fallback', answers: [], review: { resume: null, questions: [] } }
-  const notes: string[] = []
+  const notes: string[] = [], blankOnes: string[] = []
   const row = loadRow(id)
   let reserved = false
   // every result is written here: a reserved opening that did not go out always starts with STOPPED:
@@ -774,7 +775,7 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
             const cap = ceilingAnswer(f)
             if (cap && 'below' in cap) throw new Stop(`${C.PAY_SKIP_NOTE}, employer's own band ${cap.below}`, 'failed', 'script', { pay_below: cap.below })
             if (cap) a = { action: 'answer', value: cap.yes }
-            if (a.action === 'hold') { if (f.required) held.push({ label: f.label, reason: a.reason }); else notes.push(`optional left blank: ${f.label}`); continue }
+            if (a.action === 'hold') { if (f.required) held.push({ label: f.label, reason: a.reason }); else { notes.push(`optional left blank: ${f.label}`); blankOnes.push(f.label) } continue }
             let value: string
             try { value = await setField(page, modal, f, a) } catch (e) {
               if (a.action === 'pay' && !(e instanceof Stop)) throw new Stop('ERROR: filling a pay answer failed')
@@ -834,7 +835,7 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
     notes.push(`review: resume filename ${resumeShown ? 'shown' : 'not shown'}`)
     res.review.resume = resumeShown ? basename(row.resume) : null
     if (!resumeShown) res.reasons.push('HELD: the Review page does not show the resume filename')
-    for (const q of compareReview(text, res.answers, paid)) { res.review.questions.push({ label: q.label, shown: q.shown }); if (!q.ok) res.reasons.push(`REVIEW MISMATCH: ${q.label}`) }
+    for (const q of compareReview(text, res.answers, paid, blankOnes)) { res.review.questions.push({ label: q.label, shown: q.shown }); if (!q.ok) res.reasons.push(`REVIEW MISMATCH: ${q.label}`) }
     // only the Follow-company box and a plain consent or terms box may be ticked
     const consent = /consent|terms|privacy|agree|acknowledg/i
     for (const l of [...rv.fields.filter((f) => f.kind === 'checkbox' && f.value === 'true' && !/^follow /i.test(f.label)).map((f) => f.label),
