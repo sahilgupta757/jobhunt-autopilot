@@ -125,7 +125,7 @@ rules are in `.claude/skills/profile/SKILL.md`. `stated` 2026-11-02
 
 `/hunt` runs the whole hunt with no one present and never stops to ask. It submits every clean form and
 holds the rest for `/retro`. For a `linkedin-ea` row it runs the Easy Apply script first, and it dispatches the applier agent only when the script hands the row back, or when Top choice is allowed for the row. `stated` 2026-11-25 `/hunt --linkedin-ea`, `/hunt --linkedin-ex`, `/hunt --naukri`, `/hunt --naukri-search`, `/hunt --hirist`, `/hunt --uplers` and `/hunt --remote-boards` run one
-lane only, except `/hunt --naukri`, which runs the invites and then the Naukri search (`ours` 2026-12-13), `/hunt --abroad` runs the two LinkedIn lanes over the countries in the `[abroad]` table of `inputs.toml` (`stated` 2026-12-26), and `/hunt status` prints a read-only report. `/hunt --dry-run` runs the whole flow on a throwaway copy of the ledger and never submits, as the dry run section of `process/instructions.md` says. `stated` 2026-11-26 A recruiter's invite on Naukri gets an answer
+lane only, except `/hunt --naukri`, which runs the invites and then the Naukri search (`ours` 2026-12-13), `/hunt --abroad` runs the two LinkedIn lanes and then Naukri search over the countries in the `[abroad]` table of `inputs.toml` (`stated` 2026-12-26, Naukri 2026-12-28), and `/hunt status` prints a read-only report. `/hunt --dry-run` runs the whole flow on a throwaway copy of the ledger and never submits, as the dry run section of `process/instructions.md` says. `stated` 2026-11-26 A recruiter's invite on Naukri gets an answer
 whatever its score: Apply, or Not interested when the role is plainly wrong. The `naukri` lane runs
 first. `stated` 2026-11-02 Speed is the reason for the Easy Apply window: the
 sooner an application lands, the higher it sits in the employer's pile. The hunt starts when the
@@ -192,6 +192,7 @@ These override convenience, and every agent follows them.
    and to write the profile's resume headline with `refresh` and `headline --set`. `stated` 2026-12-13
    `process/tools/hirist.ts` drives its own at `.playwright/hirist` for the `hirist` lane. `process/tools/li-msg.ts`
    shares `.playwright/linkedin` to send LinkedIn replies, connection requests and first messages to connections, and to read the LinkedIn inbox and the Connections page.
+   A run works in its own Chrome window, behind the candidate's, and never takes focus. When they must look at a page, ask in chat. `stated` 2026-12-28
    `stated` 2026-11-25, Hirist and li-msg 2026-11-26, first messages and the Connections page `ours` 2026-12-11
 8. The figures under `## Private pay` in `profile.md` never leave the folder. A `[pay]` value reaches only an application form that asks for it, through `engine.ts pay value`. `engine.ts config` omits the pay figures, and `engine.ts pay below` compares a band without printing them. It compares an hourly band too. `stated` 2026-11-10 `engine.ts pay ask` prints only the one figure meant for a founder. `stated` 2026-11-07
 9. A LinkedIn message, InMail or connection request is sent only from a draft in an `/outreach`, `/retro` or dashboard send run. A prospect is the author of a hiring post, or the person `/outreach` found for an applied or held role. A prospect first message, InMail or connection request is sent by `/outreach` in the

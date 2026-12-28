@@ -5,13 +5,16 @@
 //   - it never lets an agent close the group's last tab: that tab becomes the group's keeper, and the
 //     parent closes it when the run closes;
 //   - it stops an agent from finishing while it still holds an open tab, unless the tab is held for the
-//     candidate's input.
+//     candidate's input;
+//   - it puts the run's tabs in a window of their own and keeps that window behind the candidate's work, through
+//     chrome-focus.js. `stated` 2026-12-28
 // Hook modes (stdin through chrome-tabs.sh): pre, post, stop.
 // Commands (run from the project root):
 //   node .claude/hooks/chrome-tabs.ts hold <tabId> <row id>   keep a tab open for the candidate
 //   node .claude/hooks/chrome-tabs.ts gone <tabId>            forget a tab that no longer exists
 //   node .claude/hooks/chrome-tabs.ts keepers                 list keeper tabs, for the parent to close
 // A tab file holds "<owner> working", "<owner> held <row>" or "<owner> keeper".
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -76,6 +79,30 @@ const me = d.agent_id ? clean(d.agent_id) : 'main'
 const tool = short(d.tool_name || '')
 const groupFile = join(dir, 'group.json')
 
+// ---- focus: the run's own window, never in front of the candidate's work ------------------------------------------
+const focusDir = join(proj, 'my-sessions', '.chrome-focus')
+const focusScript = join(proj, '.claude', 'hooks', 'chrome-focus.js')
+const wait = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+const guardPid = () => { try { return Number(readFileSync(join(focusDir, 'guard'), 'utf8')) } catch { return 0 } }
+const alive = (pid: number) => { try { return pid > 0 && (process.kill(pid, 0), true) } catch { return false } }
+// Runs before each Chrome call. A focus fault never blocks the call.
+function guardFocus(newGroup: boolean) {
+  if (process.platform !== 'darwin') return
+  try {
+    mkdirSync(focusDir, { recursive: true })
+    writeFileSync(join(focusDir, 'beat'), '')
+    if (!alive(guardPid())) {
+      spawn('osascript', ['-l', 'JavaScript', focusScript, 'guard', focusDir], { detached: true, stdio: 'ignore' }).unref()
+      for (let i = 0; i < 20 && !alive(guardPid()); i++) wait(100)
+      wait(300) // its first look must show the candidate's window
+    }
+    if (newGroup) {
+      writeFileSync(join(focusDir, 'making'), '')
+      execFileSync('osascript', ['-l', 'JavaScript', focusScript, 'window', focusDir], { timeout: 10_000, stdio: 'ignore' })
+    }
+  } catch { try { rmSync(join(focusDir, 'making'), { force: true }) } catch { /* best effort */ } }
+}
+
 function deny(reason: string): never {
   console.log(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'deny', permissionDecisionReason: reason } }))
   process.exit(0)
@@ -98,12 +125,13 @@ if (process.env.MODE === 'stop') {
 
 if (process.env.MODE === 'post') {
   const out = text(d.tool_response)
+  try { rmSync(join(focusDir, 'making'), { force: true }); writeFileSync(join(focusDir, 'beat'), '') } catch { /* no focus folder yet */ }
   // Every Chrome reply ends with the group's tab list. Keep the newest one, to know the group's last tab.
   const at = Math.max(out.indexOf('availableTabs'), out.indexOf('Available tabs'))
   if (at >= 0) {
     const ids = [...new Set([...out.slice(at).matchAll(/tabId\\?"?:?\s*(\d+)/gu)].map((m) => m[1]))]
     try { mkdirSync(dir, { recursive: true }); writeFileSync(groupFile, JSON.stringify(ids)) } catch { /* best effort */ }
-  } else if (/tab group no longer exists/i.test(out)) {
+  } else if (/tab group no longer exists|has no tab group/i.test(out)) {
     try { mkdirSync(dir, { recursive: true }); writeFileSync(groupFile, '[]') } catch { /* best effort */ }
   }
   if (tool === 'tabs_create_mcp') {
@@ -164,5 +192,10 @@ for (const c of calls) {
         'Leave it open as the group\'s keeper: navigate it to about:blank, then finish. You are done with it, and the parent closes it when the run closes.')
     }
   }
+}
+if (!['select_browser', 'list_connected_browsers', 'switch_browser'].includes(tool)) {
+  let group: string[] = []
+  try { group = JSON.parse(readFileSync(groupFile, 'utf8')) } catch { /* no list yet */ }
+  guardFocus(tool === 'tabs_context_mcp' && d.tool_input?.createIfEmpty === true && !group.length)
 }
 process.exit(0)

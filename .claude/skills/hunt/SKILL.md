@@ -1,6 +1,6 @@
 ---
 name: hunt
-description: Runs one job hunt from sweep to submit without stopping. /hunt go (or a bare /hunt) follows process/instructions.md steps 0 to 4 on every live lane, submits every clean form and holds the rest for /retro. /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --naukri-search, /hunt --hirist, /hunt --uplers or /hunt --remote-boards runs one lane only. /hunt --abroad runs the LinkedIn lanes over the countries abroad. /hunt status prints a read-only report. /hunt --dry-run runs the whole flow, with or without a lane flag, and submits nothing.
+description: Runs one job hunt from sweep to submit without stopping. /hunt go (or a bare /hunt) follows process/instructions.md steps 0 to 4 on every live lane, submits every clean form and holds the rest for /retro. /hunt --linkedin-ea, /hunt --linkedin-ex, /hunt --naukri, /hunt --naukri-search, /hunt --hirist, /hunt --uplers or /hunt --remote-boards runs one lane only. /hunt --abroad runs the LinkedIn lanes and then Naukri search over the countries abroad. /hunt status prints a read-only report. /hunt --dry-run runs the whole flow, with or without a lane flag, and submits nothing.
 argument-hint: "[go | --dry-run | --linkedin-ea | --linkedin-ex | --naukri | --naukri-search | --hirist | --uplers | --remote-boards | --abroad | status]"
 allowed-tools: Read, Write, Edit, Grep, Glob, Agent, Bash(node process/engine.ts:*), Bash(cp -R my-sessions/ledger:*), Bash(node process/tools/ea-apply.ts:*), Bash(node process/tools/naukri.ts:*), Bash(node process/tools/li-harvest.ts:*), Bash(node process/tools/li-score.ts:*), Bash(git status:*), Bash(git log:*), Bash(git add:*), Bash(git commit:*)
 ---
@@ -49,10 +49,10 @@ the model on every Agent call, as each step says.
 
 ## /hunt --abroad
 
-`--abroad` hunts roles outside the home market, on LinkedIn only. Pass `--lanes linkedin-ea linkedin-ex` to `session open`, or
-whichever of the two is live, and add `--abroad` to the `li-harvest.ts hunt-sweep` call, as step 2 says. The countries, titles and
+`--abroad` hunts roles outside the home market, on LinkedIn first and then on Naukri search. `stated` 2026-12-28 Pass `--lanes linkedin-ea linkedin-ex naukri_search` to `session open`, or
+whichever of the three are live. Add `--abroad` to the `li-harvest.ts hunt-sweep` call, and once it has exited to the `naukri.ts search-sweep` call, as step 2 says. The countries, titles and
 quotas are in the `[abroad]` table of `inputs.toml`. If the table is missing, stop and say so. It combines with `--dry-run` and
-`go`, and with no lane flag. While the LinkedIn cooldown runs, there is nothing to work, so the run closes. `stated` 2026-12-26
+`go`, and with no lane flag. While the LinkedIn cooldown runs, the run works Naukri alone. `stated` 2026-12-26
 
 ## /hunt --dry-run
 

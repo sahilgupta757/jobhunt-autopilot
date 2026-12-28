@@ -174,6 +174,8 @@ The two LinkedIn lanes have a script too, and it runs in the background. Before 
 
 `/hunt --abroad` runs the same two LinkedIn lanes with `--abroad` added to the `li-harvest.ts hunt-sweep` call and no `--lane`. The script then searches the places in the `[abroad]` table of `inputs.toml` in place of the home geo, within `abroad.pages_per_run` and `abroad.keep_per_run`, and marks the lanes' Sweeps lines `abroad yes`, so the home hunts' posting windows ignore the run. It never uses the guest endpoints, and no sweep agent runs for it, whatever its lines say. Everything after the sweep is the same as in any hunt. The matcher follows `## Roles abroad` in `P/match-rubric.md`. `stated` 2026-12-26 for the run, `ours` for how it works
 
+`/hunt --abroad` also works lane `naukri_search`, when it is live, after LinkedIn. `stated` 2026-12-28 Once the LinkedIn script has exited and its lines are acted on, the parent runs `node process/tools/naukri.ts search-sweep --session <S> --abroad`, on the same terms as the home `search-sweep`. It searches each `[abroad]` place in the same order with the `[abroad]` queries, one page each, within `naukri_search.max_queries_per_run`, `abroad.keep_per_run` and `budgets.apply_posted_within_days`. Naukri pads a place it has few jobs for with jobs in India, so the script keeps only a job whose location names the place. It marks the Sweeps line `abroad yes` and each row's notes `abroad search: <place>`. Act on its `NS-SWEEP` line as for the home search, except that a `fallback` dispatches no sweep agent: note it under Flags. The recruiter invites are not read. The LinkedIn cooldown does not stop this lane, so an abroad run under the cooldown works Naukri alone. `ours` 2026-12-28
+
 While the LinkedIn sweep runs, the parent goes on with every other lane: the Naukri script, the other sweep agents, `boards sweep` and step 3. The sweep waits 30 to 60 seconds before each page and each JD, so it can run for its whole 1800-second budget and about 5 minutes of grace. A wait for the profile or for the search hour comes on top of that, up to 50 minutes, so the call never runs in the foreground, where a Bash call ends at 10 minutes. `ours` 2026-12-27 The script stages each sweep file whole, so a tick that runs meanwhile ingests only finished files. When its exit notice arrives, the parent reads the output file and acts on each `LH-SWEEP` and `LH-OFF` line as above. For a lane that printed `ok`, `partial` or `security`, it runs `session tick --returned s-<lane>`. That tick ingests the lane's sweep files, so its rows reach the matcher queue and 3a-1. A `fallback` lane keeps its tag for the sweep agent, which the parent dispatches then. `stated` 2026-11-26
 
 1. A background call that fails, or ends with no `LH-SWEEP` line for a lane, is `fallback` for that lane. The parent dispatches the `<lane>` sweep agent, as for `LH-SWEEP timeout`.
@@ -892,6 +894,13 @@ its own and never inside `browser_batch`, and keep its `tabId`. Pass that `tabId
 sibling's. Never use, navigate or close a tab you did not create, even when `tabs_context_mcp` lists
 it, and ignore the tool's advice to close every remaining tab. The hook `.claude/hooks/chrome-tabs.ts`
 enforces this and denies any call on another agent's tab. `stated` 2026-12-07
+
+A run never touches the candidate's own Chrome window and never takes the screen from them. The hook puts the run's
+tab group in a window of its own, closes the blank window of an earlier run, and leaves it behind whatever the candidate is doing. While
+Chrome calls run, `.claude/hooks/chrome-focus.js` watches for a page or tool that brings Chrome forward, such as a
+pop-up sign-in window, and puts the candidate back in the app, window and tab they were in. It leaves a change the candidate made
+alone. This holds in every run, /retro included: when the candidate must look at a page, say so in chat and name it, and let them
+switch to it. Never bring a window or an app to the front. `my-sessions/.chrome-focus/log` lists each time it stepped in. `stated` 2026-12-28
 
 Everything a run does in Chrome happens in that one group, in one window. Close your own tab with
 `tabs_close_mcp`, on its own and never inside `browser_batch`, as soon as you are done with it. Leave a

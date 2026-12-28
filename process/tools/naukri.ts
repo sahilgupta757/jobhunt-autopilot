@@ -446,12 +446,28 @@ function titleSkipped(title: string, si: SearchInputs): boolean {
 
 // GUESS for the location part: Naukri's own search writes `<words>-jobs-in-<city>` and `&l=<cities>`. Without locations the search is all of India.
 // GUESS: page N of a search is `<words>-jobs-N`, as Naukri's own pager writes it. `ours` 2026-12-13
-function searchUrl(term: string, si: SearchInputs, pg = 1): string {
+// `place` is one [abroad] place, and it takes the place of naukri_search.locations.
+function searchUrl(term: string, si: SearchInputs, pg = 1, place = ''): string {
+  const locs = place ? [place] : si.locations
   const slug = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')
   const age = JOB_AGES.find((a) => a >= si.posted_within_days) ?? JOB_AGES[JOB_AGES.length - 1]
-  const loc = (si.locations.length ? `-in-${slug(si.locations[0])}` : '') + (pg > 1 ? `-${pg}` : '')
-  return `https://www.naukri.com/${slug(term)}-jobs${loc}?k=${encodeURIComponent(term)}${si.locations.length ? `&l=${encodeURIComponent(si.locations.join(', '))}` : ''}&jobAge=${age}`
+  const loc = (locs.length ? `-in-${slug(locs[0])}` : '') + (pg > 1 ? `-${pg}` : '')
+  return `https://www.naukri.com/${slug(term)}-jobs${loc}?k=${encodeURIComponent(term)}${locs.length ? `&l=${encodeURIComponent(locs.join(', '))}` : ''}&jobAge=${age}`
 }
+
+// The [abroad] places in this run's order: the first ones, then the rotating ones, which start one place later each day, as li-harvest.ts does.
+function abroadPlaces(a: C.Abroad): C.AbroadPlace[] {
+  const by = a.rotate.length ? Math.floor((Date.now() + 5.5 * 3600_000) / 86400e3) % a.rotate.length : 0
+  return [...a.first, ...a.rotate.slice(by), ...a.rotate.slice(0, by)]
+}
+// Naukri may answer a place it does not know with jobs in India, so an abroad row must name the place or one of its cities.
+const PLACE_WORDS: Record<string, RegExp> = {
+  'Japan': /japan|tokyo|osaka|kyoto|yokohama|fukuoka|nagoya/i, 'United Arab Emirates': /emirates|\buae\b|dubai|abu dhabi|sharjah|ajman/i,
+  'Germany': /german|berlin|munich|hamburg|frankfurt|cologne|stuttgart/i, 'Netherlands': /netherlands|holland|amsterdam|rotterdam|utrecht|eindhoven|the hague/i,
+  'Ireland': /ireland|dublin|cork|galway/i, 'United Kingdom': /united kingdom|\buk\b|england|scotland|london|manchester|edinburgh|birmingham/i,
+  'Australia': /australia|sydney|melbourne|brisbane|perth|canberra|adelaide/i, 'New Zealand': /new zealand|auckland|wellington|christchurch/i, 'Singapore': /singapore/i,
+}
+const inPlace = (location: string, place: string): boolean => (PLACE_WORDS[place] ?? new RegExp(place.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')).test(location)
 
 // A job link with no query string: www.naukri.com/job-listings-<slug>-<job id>.
 const jobIdOf = (link: string) => /^https:\/\/www\.naukri\.com\/job-listings-[^?#]*?-(\d+)(?:[?#]|$)/.exec(link)?.[1] ?? ''
@@ -505,14 +521,17 @@ async function readJobPage(p: Page, link: string): Promise<JobPage> {
 // and the summary, and the JD files go to `jdDir`, which the matcher reads. `hunt-sweep` passes the ledger's roles folder.
 // `wide` widens one run and never the profile's keys: days replaces posted_within_days, held to budgets.apply_posted_within_days, and page
 // reads that results page of every term. The scheduled runs pass neither. `ours` 2026-12-23
-type Wide = { days?: number; page?: number }
+// `abroad` searches the [abroad] places with the [abroad] queries, for `/hunt --abroad`. `stated` 2026-12-28
+type Wide = { days?: number; page?: number; abroad?: C.Abroad }
 async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<number> {
   mkdirSync(out, { recursive: true }); mkdirSync(jdDir, { recursive: true })
   const t0 = Date.now()
   const over = () => Date.now() - t0 > SEARCH_BUDGET_MS
   const si = searchInputs()
   if (wide.days) si.posted_within_days = Math.min(wide.days, C.cfg().budgets['apply_posted_within_days'] || wide.days)
-  const stats = { jobs_seen: 0, stale: 0, offsite: 0, title_skipped: 0, in_ledger: 0, spent: 0, city_copies: 0, closed: 0, no_jd: 0, kept: 0, capped: 0, truncated: false }
+  if (wide.abroad) si.posted_within_days = C.cfg().budgets['apply_posted_within_days'] || 7 // few jobs abroad reach Naukri, and a known one is skipped before its page is read
+  const cap = wide.abroad ? Math.min(si.max_rows_per_run, wide.abroad.keep_per_run) : si.max_rows_per_run
+  const stats = { jobs_seen: 0, elsewhere: 0, stale: 0, offsite: 0, title_skipped: 0, in_ledger: 0, spent: 0, city_copies: 0, closed: 0, no_jd: 0, kept: 0, capped: 0, truncated: false }
   const perQuery: { q: string; pages: number; kept: number; found: number }[] = []
   const diag: { search_replies: number; jd_chars: number[]; miss_sample: string[]; urls: string[] } = { search_replies: 0, jd_chars: [], miss_sample: [], urls: [] }
   const rows: Record<string, unknown>[] = []
@@ -526,24 +545,24 @@ async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<n
   const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) }
   const done = (status: string, reason: string) => {
     writeFileSync(join(out, 'naukri-search-sweep-summary.json'), JSON.stringify({ status, reason, firing, seconds: +((Date.now() - t0) / 1000).toFixed(1), ...stats, perQuery, diag }, null, 1) + '\n')
-    console.log(`${status}${reason ? ': ' + reason : ''}. jobs seen ${stats.jobs_seen}, company-site apply ${stats.offsite}, skipped by title ${stats.title_skipped}, already in the ledger ${stats.in_ledger}, spent ${stats.spent}, closed ${stats.closed}, without JD ${stats.no_jd}, city copies ${stats.city_copies}, kept ${stats.kept}${stats.capped ? `, ${stats.capped} left for the next sweep by the row cap` : ''}${stats.truncated ? ', stopped at the time budget' : ''}`)
+    console.log(`${status}${reason ? ': ' + reason : ''}. jobs seen ${stats.jobs_seen}, company-site apply ${stats.offsite}, skipped by title ${stats.title_skipped}, ${wide.abroad ? `outside the places searched ${stats.elsewhere}, ` : ''}already in the ledger ${stats.in_ledger}, spent ${stats.spent}, closed ${stats.closed}, without JD ${stats.no_jd}, city copies ${stats.city_copies}, kept ${stats.kept}${stats.capped ? `, ${stats.capped} left for the next sweep by the row cap` : ''}${stats.truncated ? ', stopped at the time budget' : ''}`)
   }
   const overall = setTimeout(async () => { done('failed', 'overall timeout'); await close(); process.exit(3) }, 460_000)
   try {
     const page = ctx.pages()[0] ?? (await ctx.newPage())
-    let collecting = true, current = ''
+    let collecting = true, current = '', currentPlace = ''
     page.on('response', async (r) => {
       if (!collecting || !r.url().includes('/jobapi/v3/search')) return
-      const q = current
-      try { diag.search_replies++; for (const d of ((await r.json()) as { jobDetails?: Record<string, any>[] }).jobDetails ?? []) if (d?.jobId && !jobs.has(String(d.jobId))) jobs.set(String(d.jobId), { ...d, _query: q }) } catch { /* not JSON */ }
+      const q = current, at = currentPlace
+      try { diag.search_replies++; for (const d of ((await r.json()) as { jobDetails?: Record<string, any>[] }).jobDetails ?? []) if (d?.jobId && !jobs.has(String(d.jobId))) jobs.set(String(d.jobId), { ...d, _query: q, _place: at }) } catch { /* not JSON */ }
     })
     let queries = 0
-    const runQuery = async (q: string, pg = 1) => {
+    const runQuery = async (q: string, pg = 1, place = '') => {
       if (queries >= si.max_queries_per_run || over()) return
       queries++
       const before = jobs.size
-      current = q
-      const url = searchUrl(q, si, pg)
+      current = place ? `${q} in ${place}` : q; currentPlace = place
+      const url = searchUrl(q, si, pg, place)
       if (diag.urls.length < 3) diag.urls.push(url)
       await page.goto(url, { waitUntil: 'domcontentloaded' })
       await checkWall(page)
@@ -551,18 +570,20 @@ async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<n
       // the results page is one page of 20; scrolling to the foot lets it fetch no more, so one reply per query is expected
       await page.mouse.move(700, 500)
       for (let i = 0; i < 3; i++) { await page.mouse.wheel(0, 2500); await page.waitForTimeout(1200) }
-      perQuery.push({ q, pages: pg, kept: 0, found: jobs.size - before })
+      perQuery.push({ q: current, pages: pg, kept: 0, found: jobs.size - before })
     }
     const clean = (q: string) => q.replace(/"/g, '').trim()
     const all = [...conf.search_primary, ...conf.search_rotation].map(clean).filter(Boolean)
-    if (wide.page) for (const q of all) await runQuery(q, wide.page)
+    if (wide.abroad) { for (const place of abroadPlaces(wide.abroad)) for (const q of wide.abroad.queries) await runQuery(clean(q), 1, place.name) }
+    else if (wide.page) for (const q of all) await runQuery(q, wide.page)
     else for (const q of conf.search_primary.map(clean).filter(Boolean)) await runQuery(q)
     // Count only jobs inside the freshness window: on 13 Dec, 119 of 156 primary results were older than 2 days, which a raw
     // count hid. `ours` 2026-12-13
     const fresh = (): number => [...jobs.values()].filter((d) => { const c = Number(d.createdDate ?? 0); return !(c > 1e11 && Date.now() - c > si.posted_within_days * 86_400_000) }).length
-    if (!wide.page && fresh() < Math.max(SEARCH_LITTLE, 2 * si.min_rows_per_run)) for (const q of conf.search_rotation.map(clean).filter(Boolean)) await runQuery(q)
+    const home = !wide.page && !wide.abroad
+    if (home && fresh() < Math.max(SEARCH_LITTLE, 2 * si.min_rows_per_run)) for (const q of conf.search_rotation.map(clean).filter(Boolean)) await runQuery(q)
     // Still short of fresh jobs after every term: read page 2 of each term, primaries first, within max_queries_per_run. `stated` 2026-12-13
-    if (!wide.page && fresh() < 2 * si.min_rows_per_run) for (const q of [...conf.search_primary, ...conf.search_rotation].map(clean).filter(Boolean)) { if (fresh() >= 2 * si.min_rows_per_run) break; await runQuery(q, 2) }
+    if (home && fresh() < 2 * si.min_rows_per_run) for (const q of [...conf.search_primary, ...conf.search_rotation].map(clean).filter(Boolean)) { if (fresh() >= 2 * si.min_rows_per_run) break; await runQuery(q, 2) }
     collecting = false
     if (!diag.search_replies) throw new Stop('no /jobapi/v3/search reply caught from any query (a changed page)')
     // newest first, so the row cap keeps the freshest roles, as the Easy Apply window's reason says
@@ -578,6 +599,7 @@ async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<n
       // (2 days asks for 3), so a job whose createdDate is older than posted_within_days is left out here. `stated` 2026-12-13
       const created = Number(d.createdDate ?? 0)
       if (created > 1e11 && Date.now() - created > si.posted_within_days * 86_400_000) { stats.stale++; continue }
+      if (wide.abroad && !inPlace(String((d.placeholders ?? []).find((x: { type?: string }) => x?.type === 'location')?.label ?? ''), String(d._place))) { stats.elsewhere++; continue }
       if (d.companyApplyJob) { stats.offsite++; continue }
       if (titleSkipped(String(d.title ?? ''), si)) { stats.title_skipped++; continue }
       const link = jobLink(String(d.jdURL ?? ''))
@@ -595,7 +617,7 @@ async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<n
       }
       if (known.has(id)) { stats.in_ledger++; copies.set(copyKey, null); continue }
       if (engine('dedupe', 'check', company, role, link).code === 2) { stats.spent++; copies.set(copyKey, null); continue }
-      if (rows.length >= si.max_rows_per_run) { stats.capped++; continue }
+      if (rows.length >= cap) { stats.capped++; continue }
       if (over()) { stats.truncated = true; stats.capped++; continue }
       const j = await readJobPage(page, link)
       if (j.closed) { stats.closed++; continue }
@@ -611,7 +633,7 @@ async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<n
         source: SEARCH, channel: 'direct', company, role: role || j.title, location: ph('location') || j.location, link, drop_reason: null,
         salary_band: !pay || /not disclosed/i.test(pay) ? '' : pay, salary_period: pay && !/not disclosed/i.test(pay) ? 'year' : '',
         posted_at: ts > 1e11 ? new Date(ts + 5.5 * 3600_000).toISOString().slice(0, 10) : postedAt(String(d.footerPlaceholderLabel ?? '')),
-        notes: [ph('experience') && `experience ${ph('experience')}`, /consult|staffing|recruit|manpower|placement|hr solutions|talent/i.test(company) && 'company may be a staffing firm', jask && 'JD asks for an email'].filter(Boolean).join('; '),
+        notes: [d._place && `abroad search: ${d._place}`, ph('experience') && `experience ${ph('experience')}`, /consult|staffing|recruit|manpower|placement|hr solutions|talent/i.test(company) && 'company may be a staffing firm', jask && 'JD asks for an email'].filter(Boolean).join('; '),
         _cities: [] as string[],
       })
       copies.set(copyKey, rows[rows.length - 1])
@@ -849,7 +871,7 @@ async function startDate(panel: Locator, fields: (PF & { idxs?: string[] })[]): 
 }
 
 // key is the invite key of an inbox row. job is the Naukri job id of a search row, whose link is the job page. Exactly one is set.
-type Plan = { id: string; company: string; role: string; link: string; key: string; job: string; source: string }
+type Plan = { id: string; company: string; role: string; link: string; key: string; job: string; source: string; location?: string; abroad?: string }
 function loadPlan(id: string): Plan {
   const r = readDicts(readFileSync(C.PROSPECTS, 'utf8')).rows.find((x) => x['id'] === id)
   if (!r) throw new Error(`no prospects row ${id}`)
@@ -857,7 +879,8 @@ function loadPlan(id: string): Plan {
   const key = /^https:\/\/www\.naukri\.com\/mnjuser\/inbox#([0-9a-f]{12})$/.exec(link)?.[1] ?? ''
   const job = r['source'] === SEARCH ? jobIdOf(link) : ''
   if (!key && !job) throw new Error(`row ${id} has no Naukri invite key or job id in its link`)
-  return { id, company: r['company'] ?? '', role: r['role'] ?? '', link, key, job, source: job ? SEARCH : 'naukri' }
+  return { id, company: r['company'] ?? '', role: r['role'] ?? '', link, key, job, source: job ? SEARCH : 'naukri',
+    location: r['location'] ?? '', abroad: /abroad search: ([^;|]+)/u.exec(r['notes'] ?? '')?.[1].trim() ?? '' }
 }
 
 const nrm = (x: string) => x.toLowerCase().replace(/[^a-z0-9]/g, '')
@@ -1049,7 +1072,7 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       const terms = fields.find((f) => /\bterms\s*(and|&|&amp;)\s*conditions?\b|\bterms of (use|service)\b/i.test(f.label))
       if (terms) throw new Stop('the form asks to accept terms and conditions: ' + terms.label.replace(/\s+/g, ' ').slice(0, 200), 'held', { route: 'script' })
       const date = row.job ? await startDate(panel, fields) : null
-      const r: Awaited<ReturnType<typeof answerQuestions>> = date ? { answers: date, usage: { tokens: 0, seconds: 0, calls: 0 } } : await answerQuestions({ company: row.company, role: row.role }, fields.map(({ key, label, kind, required, value, options }) => (kind === 'radio' || kind === 'select') && PAY_LABEL.test(label) && options?.some((o) => /\d/.test(o))
+      const r: Awaited<ReturnType<typeof answerQuestions>> = date ? { answers: date, usage: { tokens: 0, seconds: 0, calls: 0 } } : await answerQuestions({ company: row.company, role: row.role, location: row.location, abroad: row.abroad }, fields.map(({ key, label, kind, required, value, options }) => (kind === 'radio' || kind === 'select') && PAY_LABEL.test(label) && options?.some((o) => /\d/.test(o))
         ? { key, label, kind: 'number' as const, required, value }
         : { key, label, kind: kind === 'textarea' && yearsQuestion(label) ? 'number' as const : kind, required, value, options }))
       res.llm_calls += r.usage.calls; res.llm_tokens += r.usage.tokens
@@ -1156,6 +1179,7 @@ async function huntSweep(S: string, lane: 'naukri' | typeof SEARCH = 'naukri', w
   for (const a of sweepAsks) { const r = fileMailAsk(S, { id: 'NK-' + a.link.split('#')[1], company: a.company, role: a.role, link: a.link, date: a.date }, a.ask); out(`NK-ASK ${a.company} | ${a.role}: ${r}`) }
   let sum: { kept?: number; reason?: string; no_jd?: number; truncated?: boolean; diag?: { drawer_errors?: string[] }; perQuery?: { q: string; pages: number; kept: number }[] } = {}
   try { sum = JSON.parse(readFileSync(join(work, lane === 'naukri' ? 'naukri-sweep-summary.json' : 'naukri-search-sweep-summary.json'), 'utf8')) } catch { /* no summary: fall back below */ }
+  if (wide.abroad) eng('session', 'sweep', lane, 'abroad=yes')
   if (code === 4 || code === 5) {
     const why = code === 4 ? 'security check' : 'signed out'
     eng('session', 'sweep', lane, 'status=failed', 'reason=login wall')
@@ -1335,7 +1359,12 @@ async function main(argv: string[]): Promise<number> {
   const val = (n: string) => argv[argv.indexOf(n) + 1]
   const num = (n: string) => (argv.includes(n) ? Number(val(n)) : undefined)
   const wide: Wide = { days: num('--days'), page: num('--page') }
-  if (cmd === 'search-sweep' && Object.values(wide).some((v) => v !== undefined && !(Number.isInteger(v) && v >= 1))) { console.error('usage: --days and --page take an integer of 1 or more'); return 2 }
+  if (cmd === 'search-sweep' && argv.includes('--abroad')) {
+    if (wide.days || wide.page) { console.error('usage: --abroad takes neither --days nor --page'); return 2 }
+    if (!C.cfg().abroad) { console.error('usage: --abroad needs the [abroad] table in inputs.toml'); return 2 }
+  }
+  if (cmd === 'search-sweep' && [wide.days, wide.page].some((v) => v !== undefined && !(Number.isInteger(v) && v >= 1))) { console.error('usage: --days and --page take an integer of 1 or more'); return 2 }
+  if (cmd === 'search-sweep' && argv.includes('--abroad')) wide.abroad = C.cfg().abroad ?? undefined
   if (cmd === 'login') return login()
   if (cmd === 'hunt-sweep' && argv.includes('--session')) {
     if (!existsSync(val('--session'))) { console.error('usage: the session folder does not exist: ' + val('--session')); return 2 }
@@ -1364,7 +1393,7 @@ async function main(argv: string[]): Promise<number> {
     if (/SECURITY STOP/.test(why)) { console.error('SECURITY STOP. Tell the candidate; never retry.'); return 4 }
     return /SIGNED OUT/.test(why) ? 5 : 0
   }
-  console.error('usage: naukri.ts login | refresh --session <R> --go-ahead "<line>" | headline --set "<text>" --session <R> --go-ahead "<line>" | hunt-sweep --session <S> | search-sweep --session <S> [--days <n>] [--page <n>] | hunt <row-id> --session <S> --go-ahead "<line>" | search <row-id> --session <S> --go-ahead "<line>" | sweep --out <dir> | search-sweep --out <dir> | backfill-email-asks [--days 30] [--session <S>] [--dry-run] | apply <row-id> --out <dir> [--press] [--triage-reason "<matcher reason>"]')
+  console.error('usage: naukri.ts login | refresh --session <R> --go-ahead "<line>" | headline --set "<text>" --session <R> --go-ahead "<line>" | hunt-sweep --session <S> | search-sweep --session <S> [--days <n>] [--page <n>] [--abroad] | hunt <row-id> --session <S> --go-ahead "<line>" | search <row-id> --session <S> --go-ahead "<line>" | sweep --out <dir> | search-sweep --out <dir> [--abroad] | backfill-email-asks [--days 30] [--session <S>] [--dry-run] | apply <row-id> --out <dir> [--press] [--triage-reason "<matcher reason>"]')
   return 2
 }
 
