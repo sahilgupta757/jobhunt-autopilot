@@ -617,7 +617,7 @@ These are the only grounds on which a sweep may drop a row. Each is a fact no JD
 - The role is part-time work. `ours` 2026-10-12 Contract and freelance work is not a drop: the candidate wants it as much as full-time work, hourly included, at no less than `pay.contract_floor_usd_hour`. `stated` 2026-11-10 A stated contract rate below that floor is a pay case, not a hard filter. `stated` 2026-11-03
 - The role is gig work: paid interviewing, data gathering or labelling, screen recording, or coding tasks that train a model. `stated` 2026-11-25
 - The role or its form asks the candidate to join a hiring drive, walk-in drive or mass-hiring event. `stated` 2026-12-03
-- The role needs a move outside India. `stated` 2026-12-03
+- The role needs a move outside India. `stated` 2026-12-03 This does not apply to a role in a country `P/profile.md` names, when `P/match-rubric.md` has a section that allows roles abroad. That section then says which of those roles are dropped. `stated` 2026-12-28
 - Each line under `## Hard filters` in `P/match-rubric.md`, which holds the candidate's own. `stated` 2026-12-14
 - The stated maximum budget is below the candidate's ask by more than `pay_tolerance.below_pct` per cent. `stated` 2026-12-03
 

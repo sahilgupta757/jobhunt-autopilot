@@ -279,6 +279,10 @@ max_queries_per_run = 8
 posted_within_days = 3
 # City names for Naukri's location filter, such as "Bengaluru". Empty means all of India.
 locations = []
+# A search job whose title has a skip_title_words entry is dropped before its page is read, unless the title also has a
+# skip_title_unless entry. Entries match whole words in any case. An empty skip_title_words turns the filter off.
+skip_title_words = []
+skip_title_unless = []
 
 [boards]
 # The remote boards the remote_boards lane reads, in order. Each name needs its <name>_url key below.

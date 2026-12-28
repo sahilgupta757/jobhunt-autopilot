@@ -9,7 +9,7 @@ import { join, resolve } from 'node:path'
 import { chromium, type Locator, type Page } from 'playwright-core'
 import * as C from '../constants.ts'
 import { readDicts } from '../lib/csv.ts'
-import { answerQuestions, ceilingAnswer, engine, PAY_LABEL, payValue, yesNoOnly, type Answer, type Field } from './ea-apply.ts'
+import { answerQuestions, bankNotice, ceilingAnswer, engine, PAY_LABEL, payValue, yesNoOnly, type Answer, type Field } from './ea-apply.ts'
 
 const PROFILE = join(C.REPO, '.playwright/naukri')
 const INBOX = 'https://www.naukri.com/mnjuser/inbox'
@@ -413,10 +413,10 @@ const JOB_AGES = [1, 3, 7, 15, 30] // GUESS: the values Naukri's freshness filte
 
 // The [naukri_search] keys. The table is optional, so an older profile runs the lane on these defaults. Each value must be an integer of 1 or more.
 export const SEARCH_DEFAULTS = { max_rows_per_run: 40, min_rows_per_run: 5, max_queries_per_run: 8, posted_within_days: 3 } as const
-type SearchInputs = { max_rows_per_run: number; min_rows_per_run: number; max_queries_per_run: number; posted_within_days: number; locations: string[] }
+type SearchInputs = { max_rows_per_run: number; min_rows_per_run: number; max_queries_per_run: number; posted_within_days: number; locations: string[]; skip_title_words: string[]; skip_title_unless: string[] }
 export function searchInputs(): SearchInputs {
   const t = C.load()['naukri_search'] as Record<string, unknown> | undefined
-  const out: SearchInputs = { ...SEARCH_DEFAULTS, locations: [] }
+  const out: SearchInputs = { ...SEARCH_DEFAULTS, locations: [], skip_title_words: [], skip_title_unless: [] }
   if (!t || typeof t !== 'object' || Array.isArray(t)) return out
   for (const k of Object.keys(SEARCH_DEFAULTS) as (keyof typeof SEARCH_DEFAULTS)[]) {
     if (t[k] === undefined) continue
@@ -428,7 +428,20 @@ export function searchInputs(): SearchInputs {
     if (!(Array.isArray(t['locations']) && t['locations'].every((x) => typeof x === 'string'))) throw new Error('inputs.toml: key naukri_search.locations must be a list of strings')
     out.locations = (t['locations'] as string[]).map((x) => x.trim()).filter(Boolean)
   }
+  for (const k of ['skip_title_words', 'skip_title_unless'] as const) {
+    const v = t[k]
+    if (v === undefined) continue
+    if (!(Array.isArray(v) && v.every((x) => typeof x === 'string'))) throw new Error(`inputs.toml: key naukri_search.${k} must be a list of strings`)
+    out[k] = (v as string[]).map((x) => x.trim()).filter(Boolean)
+  }
   return out
+}
+
+// A title is skipped when it holds a skip_title_words entry and no skip_title_unless entry. Each entry matches whole words in any
+// case, so "java" does not match "JavaScript", and the space in an entry also matches a hyphen or nothing. `stated` 2026-12-28
+function titleSkipped(title: string, si: SearchInputs): boolean {
+  const has = (words: string[]) => words.some((w) => new RegExp(`(?<![a-z0-9])${w.split(/\s+/).map((p) => p.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('[\\s-]*')}(?![a-z0-9])`, 'i').test(title))
+  return has(si.skip_title_words) && !has(si.skip_title_unless)
 }
 
 // GUESS for the location part: Naukri's own search writes `<words>-jobs-in-<city>` and `&l=<cities>`. Without locations the search is all of India.
@@ -499,7 +512,7 @@ async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<n
   const over = () => Date.now() - t0 > SEARCH_BUDGET_MS
   const si = searchInputs()
   if (wide.days) si.posted_within_days = Math.min(wide.days, C.cfg().budgets['apply_posted_within_days'] || wide.days)
-  const stats = { jobs_seen: 0, stale: 0, offsite: 0, in_ledger: 0, spent: 0, city_copies: 0, closed: 0, no_jd: 0, kept: 0, capped: 0, truncated: false }
+  const stats = { jobs_seen: 0, stale: 0, offsite: 0, title_skipped: 0, in_ledger: 0, spent: 0, city_copies: 0, closed: 0, no_jd: 0, kept: 0, capped: 0, truncated: false }
   const perQuery: { q: string; pages: number; kept: number; found: number }[] = []
   const diag: { search_replies: number; jd_chars: number[]; miss_sample: string[]; urls: string[] } = { search_replies: 0, jd_chars: [], miss_sample: [], urls: [] }
   const rows: Record<string, unknown>[] = []
@@ -513,7 +526,7 @@ async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<n
   const close = async () => { if (closing) return; closing = true; await Promise.race([ctx.close(), new Promise((r) => setTimeout(r, 15_000))]) }
   const done = (status: string, reason: string) => {
     writeFileSync(join(out, 'naukri-search-sweep-summary.json'), JSON.stringify({ status, reason, firing, seconds: +((Date.now() - t0) / 1000).toFixed(1), ...stats, perQuery, diag }, null, 1) + '\n')
-    console.log(`${status}${reason ? ': ' + reason : ''}. jobs seen ${stats.jobs_seen}, company-site apply ${stats.offsite}, already in the ledger ${stats.in_ledger}, spent ${stats.spent}, closed ${stats.closed}, without JD ${stats.no_jd}, city copies ${stats.city_copies}, kept ${stats.kept}${stats.capped ? `, ${stats.capped} left for the next sweep by the row cap` : ''}${stats.truncated ? ', stopped at the time budget' : ''}`)
+    console.log(`${status}${reason ? ': ' + reason : ''}. jobs seen ${stats.jobs_seen}, company-site apply ${stats.offsite}, skipped by title ${stats.title_skipped}, already in the ledger ${stats.in_ledger}, spent ${stats.spent}, closed ${stats.closed}, without JD ${stats.no_jd}, city copies ${stats.city_copies}, kept ${stats.kept}${stats.capped ? `, ${stats.capped} left for the next sweep by the row cap` : ''}${stats.truncated ? ', stopped at the time budget' : ''}`)
   }
   const overall = setTimeout(async () => { done('failed', 'overall timeout'); await close(); process.exit(3) }, 460_000)
   try {
@@ -566,6 +579,7 @@ async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<n
       const created = Number(d.createdDate ?? 0)
       if (created > 1e11 && Date.now() - created > si.posted_within_days * 86_400_000) { stats.stale++; continue }
       if (d.companyApplyJob) { stats.offsite++; continue }
+      if (titleSkipped(String(d.title ?? ''), si)) { stats.title_skipped++; continue }
       const link = jobLink(String(d.jdURL ?? ''))
       const id = jobIdOf(link) || String(d.jobId)
       if (!jobIdOf(link)) continue
@@ -777,7 +791,7 @@ async function fillField(panel: Locator, f: PF & { idxs?: string[] }, value: str
 // A how-many-years question in the chat takes a bare number. The chat accepts a sentence and moves on, then Naukri refuses the whole
 // application at the end with code 406. Seen 14 Dec twice and 23 Dec; the same forms went through with "2" and "6". `artefact` 2026-12-23
 // A question that starts as a Yes/No is not one, and neither is one that asks for total and relevant years together.
-const YEARS_Q = /\bhow many (years|yrs)\b|\b(years|yrs)\b['’]?( of)?\b.*\bexperience\b|\bexperience\b.*\b(in|no\.? of|number of) (years|yrs)\b/i
+const YEARS_Q = /\bhow many (years|yrs)(of)?\b|\b(years|yrs)\b['’]?( of)?\b.*\bexperience\b|\bexperience\b.*\b(in|no\.? of|number of) (years|yrs)\b/i
 // "Relevant experience in GenAI?" asks for a number too, though it names no years: a sentence there got a 406 on 23 Dec (Kornferry).
 const EXPERIENCE_Q = /^\W*(your |total |relevant |overall )+(work |professional )?(experience|exp)\b[^.?]{0,60}\W*$/i
 const yearsQuestion = (label: string) => (YEARS_Q.test(label) || EXPERIENCE_Q.test(label)) && !/^\W*(do|does|did|are|is|have|has|can|could|will|would)\b/i.test(label) && !(/\btotal\b/i.test(label) && /\brelevant\b/i.test(label))
@@ -816,15 +830,6 @@ function applyCode(url: string, job: string): number {
     const all = Object.values(codes)
     return Number(job ? codes[job] : all.length === 1 ? all[0] : 0) || 0
   } catch { return 0 }
-}
-
-// "Currently serving notice period?" with only Yes and No carries no figure, so the pay action cannot answer it. The bank's own row does.
-// Returns '' when the question is another one or the bank has no plain Yes or No. Seen 23 Dec 2026. `artefact` 2026-12-23
-function servingNotice(f: { label: string; kind: string; options?: string[] }): string {
-  if (!yesNoOnly(f) || !/^\W*(are you |is )?(currently |presently |already )*serving (your |the |a )?notice( period)?\W*$/i.test(f.label)) return ''
-  const row = readFileSync(join(C.profileDir(), 'faq.md'), 'utf8').split('\n').map((l) => l.split('|')).find((c) => /currently serving your notice period/i.test(c[1] ?? ''))
-  const said = /^\s*(yes|no)\b/i.exec(row?.[2] ?? '')?.[1].toLowerCase()
-  return (said && f.options?.find((o) => o.trim().toLowerCase() === said)) || ''
 }
 
 // The chat asks a start or joining date as three number boxes, DD, MM and YYYY, under one label. The bank's answer is the day of filling plus
@@ -1054,8 +1059,8 @@ async function apply(id: string, o: { out: string; press: boolean; triage: strin
       for (const f of fields) {
         const isPay = PAY_LABEL.test(f.label)
         let a: Answer = r.answers[f.key] ?? { action: 'hold', reason: 'no answer given' }
-        const serving = servingNotice(f)
-        if (serving) a = { action: 'answer', value: serving }
+        const notice = bankNotice(f)
+        if (notice) a = { action: 'answer', value: notice }
         else if (!date && isPay && a.action !== 'pay' && a.action !== 'hold') a = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
         if (!isPay && a.action === 'pay') a = { action: 'hold', reason: 'pay action on a field that is not a pay question' }
         const cap = row.job ? ceilingAnswer(f) : null // an invite keeps its own floor and is always answered

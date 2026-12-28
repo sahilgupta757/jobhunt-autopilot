@@ -68,6 +68,30 @@ export function yesNoOnly(f: { kind: string; options?: string[] }): boolean {
   return (f.kind === 'radio' || f.kind === 'select') && o.length === 2 && o.includes('yes') && o.includes('no')
 }
 
+// The answer bank's own words for a notice question, or '' when it has none. The model is not asked, and a label that names any other
+// pay term gets ''. Two cases:
+// 1. "Currently serving notice period?" with only Yes and No carries no figure, so it takes the bank row's Yes or No. `artefact` 2026-12-23
+// 2. A text box whose label is, word for word, the question of a `stated` bank row takes that row's answer as written. A number in the
+//    answer must be notice_days_max. `stated` 2026-12-28
+export function bankNotice(f: { label: string; kind: string; options?: string[] }): string {
+  if (!/\bnotice\b/i.test(f.label) || PAY_LABEL.test(f.label.replace(/notice period/gi, ' '))) return ''
+  const norm = (s: string) => s.replace(/[*\s]+/gu, ' ').trim().toLowerCase()
+  const rows = readFileSync(join(C.profileDir(), 'faq.md'), 'utf8').split('\n').filter((l) => l.startsWith('|')).map((l) => l.split('|').map((c) => c.trim()))
+  if (yesNoOnly(f)) {
+    if (!/^\W*(are you |is )?(currently |presently |already )*serving (your |the |a )?notice( period)?\W*$/i.test(f.label)) return ''
+    const row = rows.find((c) => /currently serving your notice period/i.test(c[1] ?? ''))
+    const said = /^(yes|no)\b/i.exec(row?.[2] ?? '')?.[1].toLowerCase()
+    return (said && f.options?.find((o) => o.trim().toLowerCase() === said)) || ''
+  }
+  if (f.kind !== 'text' && f.kind !== 'textarea') return ''
+  const want = norm(f.label)
+  const said = rows.find((c) => (c[3] ?? '').startsWith('`stated`') && (norm(c[1] ?? '') === want || norm(c[1] ?? '').startsWith(want + ' (')))?.[2] ?? ''
+  // a cell that holds instructions for the filler, not an answer, is never typed
+  if (!said || said.length > 80 || said.includes('`') || /\b(row|where|wherever|when|gets?|form|field|box|write|add|figure)\b/i.test(said)) return ''
+  const figures = said.match(/\d+/gu) ?? []
+  return figures.length && figures.some((n) => n !== payValue('notice_days_max')) ? '' : said
+}
+
 // A form question that states its pay ceiling in rupees, such as "Are you comfortable with 10-12 LPA?". Returns the top in
 // lakh a year and the band as written, or null for anything that is not plainly one annual or monthly figure or range that
 // a Yes accepts. `stated` 2026-12-24
@@ -744,6 +768,8 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
             const isPay = PAY_LABEL.test(f.label)
             let a: Answer = answers[f.key] ?? answers[f.label] ?? { action: 'hold', reason: 'no answer given' }
             if (isPay && a.action !== 'pay' && a.action !== 'hold' && !(yesNoOnly(f) && a.action === 'answer' && a.value === 'Yes')) a = { action: 'hold', reason: 'a pay or notice question may only be answered with pay' }
+            const notice = bankNotice(f)
+            if (notice) a = { action: 'answer', value: notice }
             if (!isPay && a.action === 'pay') a = { action: 'hold', reason: 'pay action on a field that is not a pay question' }
             const cap = ceilingAnswer(f)
             if (cap && 'below' in cap) throw new Stop(`${C.PAY_SKIP_NOTE}, employer's own band ${cap.below}`, 'failed', 'script', { pay_below: cap.below })

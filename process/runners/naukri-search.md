@@ -20,6 +20,8 @@ The lane is live when `naukri_search` is in `search.live_sources`. Its caps are 
 | `posted_within_days` | 3 | the freshness cut. The search asks Naukri for the nearest age it offers (1, 3, 7, 15 or 30, rounded up), and the sweep then drops every job whose `createdDate` is older, before any other check or page read |
 | `locations` | `[]` | city names for the location filter. Empty means all of India. |
 
+A job whose title names a `skip_title_words` entry and no `skip_title_unless` entry, both in `[naukri_search]`, is dropped before its job page is read and counted as `title_skipped`, and the filter is off when `skip_title_words` is absent or empty. `stated` 2026-12-28
+
 ## Access
 
 The lane shares the candidate's Naukri sign-in in `.playwright/naukri`, the same profile `naukri.ts` uses for invites. `node process/tools/naukri.ts login` signs the candidate in once, by hand. A login page, an OTP or a CAPTCHA ends the lane with a `blocked` finding, records `session sweep naukri_search status=failed reason="login wall"`, and the other lanes carry on. Never enter a password or an OTP. `stated` 2026-12-02
