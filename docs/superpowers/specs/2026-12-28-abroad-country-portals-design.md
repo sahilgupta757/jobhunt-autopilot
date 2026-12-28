@@ -17,8 +17,8 @@ The repo serves more than one candidate, so nothing about a person, a profession
 4. A candidate in another field gets their own countries, titles, portals and languages by editing their profile only.
 
 Non-goals: working out visa eligibility; portals that need an account, block scripts or forbid reading; following chosen employers'
-job boards (a later project, seeded from what this one finds); MyCareersFuture in the first version, because applying
-seems to need a Singapore login and its API rules were not read; a new source for the United Arab Emirates, because none was found.
+job boards (a later project, seeded from what this one finds); MyCareersFuture in the first version, because its own
+FAQ says applying needs Singpass and is open to Singapore citizens and permanent residents only; a new source for the United Arab Emirates, because none was found.
 
 Anti-goals: reading a site whose rules say no; treating "not on the list" as "will not sponsor"; claiming a language level
 or a study plan the candidate has not stated.
@@ -36,7 +36,7 @@ or a study plan the candidate has not stated.
 | Japan Dev | Japan | tech | sitemap (285 jobs, each with a last-changed date), then each job page's `__NUXT_DATA__` | `application_url`, usually the employer's own form; sometimes empty | open |
 | Relocate.me | 117 jobs: UK, Germany, Netherlands, Japan 17+, UAE 6+ and others | tech | `sitemap-jobs.xml` with last-changed dates, then each page's `JobPosting` JSON | outward link on some pages, a sign-in on others | job pages allowed, for Claude's bots by name too |
 | Arbeitnow | mostly Germany and the Netherlands | all | JSON, `job-board-api?visa_sponsorship=true&page=N`, about 250 rows a page | redirects to the employer's form | open; asks for a link back and light use |
-| MyCareersFuture | Singapore | all | JSON API with category and salary | believed to need a Singapore login (not confirmed) | website open; API rules not read |
+| MyCareersFuture | Singapore | all | JSON API with category and salary | needs Singpass, and only citizens and permanent residents may apply (its FAQ, read in search 2026-12-28) | website open; API rules not read |
 
 Japan Dev marks each job with `candidate_location` (anywhere, or Japan only), `sponsors_visas` (yes or no) and
 `japanese_level_enum` (not required, conversational, business, fluent). 149 of 285 take applicants from anywhere, and 14 of those ask
@@ -72,7 +72,8 @@ Filters use only structured fields and the title. Everything else is the scorer'
 1. The country is one the profile's `[abroad]` table names.
 2. The title matches a search term from the profile.
 3. The posting is new or changed within `country_boards.posted_within_days` (30). These portals keep roles open for months, so the
-   7-day rule that skips old open rows counts from the day the hunt found the row for this lane.
+   7-day rule that skips old open rows counts from the day the hunt found the row for this lane. So a role has two cutoffs: at most 30 days since
+   it was posted or changed when first found, then at most 7 days waiting to be applied to.
 4. The portal says applicants from abroad are accepted, where it has that field.
 5. The portal says it does not sponsor: dropped, unless the role is remote from anywhere.
    Rules 4 and 5, and the sponsor check in part 4, are skipped for a country in `abroad.work_rights`, a new list of the countries where the
@@ -98,7 +99,9 @@ say = "<the exact words a form gets>"
 One scale serves every language: `basic` (JLPT N5, N4; CEFR A1, A2), `conversational` (N3; B1), `business` (N2; B2, C1),
 `fluent` (N1; C2, native). A role that needs a language not listed, or a level above `apply_up_to`, is dropped. A level at or below
 `level` passes and raises nothing by itself. A level between the two passes, and the role file names the gap.
-Two readings are fixed, because adverts are often vague. "Japanese required" with no level means `business`. A JD written mainly in another
+Two readings are fixed, because adverts are often vague. "Japanese required" with no level means `business`, unless the advert offers
+language lessons or learning support. With that support it means `conversational`, so the candidate applies. `stated` 2026-12-28 An advert that
+names business level or above is still skipped, with or without lessons. A JD written mainly in another
 language means `business` in that language.
 
 `[languages]` replaces the line "makes another language a hard requirement" in R1 for every lane. Naukri invites stay exempt, as they are from the
@@ -164,8 +167,8 @@ portals, then one real abroad run. At most one request every 2 seconds to a port
 
 ## Calls made while writing this, for the candidate to check
 
-1. MyCareersFuture is left out of the first version.
-2. "Japanese required" with no level counts as business level, so it is skipped.
+1. MyCareersFuture is left out, because the candidate cannot apply on it.
+2. "Japanese required" with no level is skipped unless the employer supports learning Japanese. Settled with the candidate 2026-12-28.
 3. A role on the sponsor list gets 17 of 20 for reach, between "says it sponsors" (20) and "says nothing" (14).
 4. Portal roles need a match of 60 or more, and may be up to 30 days old when first found.
 
