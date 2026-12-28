@@ -367,7 +367,7 @@ async function sendReply(page: Page, it: Sent, text: string, attach: string, pre
   await typeHuman(page, box, text, false)
   if (norm(await boxText(box)) !== norm(text)) { await clearBox(page, box); throw new Stop('typed text does not match the file') }
   if (attach) {
-    const docs = page.locator('input[type=file]:not([accept^="image"])').first() // runner: one input accepts image/*, the other .pdf and others
+    const docs = page.locator('input[type=file][accept*=".pdf"], input[type=file]:not([accept^="image"])').first() // runner: one input accepts image/*, the other .pdf and others
     for (let a = 0; a < 2 && (await chips.count().catch(() => 0)) <= chipBefore; a++) {
       if (!(await docs.count())) { await clearBox(page, box); throw new Stop('attachment not confirmed: no file input') }
       await docs.setInputFiles(attach)
@@ -454,7 +454,7 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
   // earlier threads reopen as overlays and cover the top card, so close each (runner quirk 2026-10-28). These close a chat overlay and send nothing.
   // A dry run clicks nothing, so it leaves them open.
   if (pressIt) {
-    for (const b of await page.locator('button[aria-label^="Close your conversation"]').all()) await b.click({ timeout: 3000 }).catch(() => {})
+    for (const b of await page.getByRole('button', { name: CLOSE_CHAT_RE }).all()) await b.click({ timeout: 3000 }).catch(() => {})
     await checkLimit(page)
   }
   const { name, tried } = await profileName(page)
@@ -589,13 +589,27 @@ async function sendConnect(page: Page, it: Sent, text: string, max: number, bare
 
 // The visible dialog with a message box that names the person, waited for up to 15 seconds. The name comes from its
 // "Close your conversation with <Name>" button, or else from the first line of its text. artefact 2026-12-11 for the dialog and the button.
+// With no earlier thread the dialog is a composer headed "New message" with a "Close your draft conversation" button. Its one recipient
+// is a chip with a "Remove <Name>" button, so the name comes from there, and a composer with no recipient or several is refused. artefact 2026-12-28
+const CLOSE_CHAT_RE = /^close your (draft )?conversation/i
+const RECIPIENT_RE = /^remove\s+(.+)$/iu
+async function recipients(d: Locator): Promise<string[]> {
+  const out: string[] = []
+  for (const b of await d.getByRole('button', { name: RECIPIENT_RE }).all()) {
+    const label = (await b.getAttribute('aria-label', { timeout: 1000 }).catch(() => '')) || (await b.innerText({ timeout: 1000 }).catch(() => ''))
+    const who = RECIPIENT_RE.exec(label.replace(/\s+/gu, ' ').trim())?.[1]
+    if (who) out.push(who)
+  }
+  return out
+}
 async function messageDialog(page: Page, name: string): Promise<Locator | null> {
   const all = page.getByRole('dialog').filter({ visible: true }).filter({ has: page.getByRole('textbox') })
   for (const end = Date.now() + 15_000; Date.now() < end; await sleep(500)) {
     for (let i = 0, n = await all.count().catch(() => 0); i < n; i++) {
       const d = all.nth(i)
       const label = ((await d.locator('button[aria-label^="Close your conversation with" i]').first().getAttribute('aria-label', { timeout: 1000 }).catch(() => '')) ?? '').trim()
-      const who = /^close your conversation with (.+)$/iu.exec(label)?.[1] ?? first((await d.innerText({ timeout: 3000 }).catch(() => '')).trim())
+      let who = /^close your conversation with (.+)$/iu.exec(label)?.[1] ?? first((await d.innerText({ timeout: 3000 }).catch(() => '')).trim())
+      if (/^new message$/iu.test(who.trim())) { const to = await recipients(d); who = to.length === 1 ? to[0] : '' }
       if (who && nameMatches(who, name)) return d
     }
   }
@@ -652,7 +666,7 @@ async function sendFirst(page: Page, it: Sent, text: string, attach: string, pre
   }
 
   // From here on pressIt is set. Earlier threads reopen as overlays over the top card; these clicks close a chat overlay and send nothing.
-  for (const b of await page.locator('button[aria-label^="Close your conversation"]').all()) await b.click({ timeout: 3000 }).catch(() => {})
+  for (const b of await page.getByRole('button', { name: CLOSE_CHAT_RE }).all()) await b.click({ timeout: 3000 }).catch(() => {})
   await sleep(between(1200, 3000))
   await press(page, message) // opens the dialog, and sends nothing
   const dialog = await messageDialog(page, it.name)
@@ -674,8 +688,8 @@ async function sendFirst(page: Page, it: Sent, text: string, attach: string, pre
     await typeHuman(page, box, text, false)
     if (norm(await boxText(box)) !== norm(text)) throw new Stop('typed text does not match the file')
     if (attach) {
-      // GUESS: the dialog holds the same two file inputs as the full-page thread, one for image/* and one for documents
-      const docs = dialog.locator('input[type=file]:not([accept^="image"])').first()
+      // The dialog holds two file inputs: image/* alone, and one for documents whose accept list also starts with image/*. artefact 2026-12-28
+      const docs = dialog.locator('input[type=file][accept*=".pdf"], input[type=file]:not([accept^="image"])').first()
       if (!(await docs.count().catch(() => 0))) { await missSample(page, res.miss_sample, 'no file input in the dialog'); throw new Stop('attachment not confirmed: no file input') }
       await docs.setInputFiles(attach)
       await chip.waitFor({ timeout: 15_000 }).catch(() => {})
@@ -684,7 +698,7 @@ async function sendFirst(page: Page, it: Sent, text: string, attach: string, pre
     }
     if (!(await sendBtn.isEnabled({ timeout: 5000 }).catch(() => false))) throw new Stop('Send button not found or disabled')
   } catch (e) {
-    if (attach && (await chip.count().catch(() => 0))) await dialog.locator('button[aria-label*="emove" i]').first().click({ timeout: 3000 }).catch(() => {}) // GUESS
+    if (attach && (await chip.count().catch(() => 0))) await dialog.getByRole('button', { name: /remove/i }).last().click({ timeout: 3000 }).catch(() => {}) // the file chip comes after a new composer's recipient chip, artefact 2026-12-28
     await clearBox(page, box).catch(() => {})
     const left = await boxText(box).catch(() => '')
     const why = e instanceof Stop ? e.message : 'ERROR: ' + first((e as Error).message)

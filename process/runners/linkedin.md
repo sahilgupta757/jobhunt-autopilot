@@ -434,7 +434,8 @@ connection. The candidate has seen its final text and said send, and the run's `
 3. Without `--press` the script stops here and returns `LM-RESULT dry <n> would message <chars> chars`. It never clicks Message, never
    types and never clicks Send.
 4. With `--press` the script clicks Message, which sends nothing. A `role=dialog` opens over the profile and the path stays
-   `/in/<vanity>/`. The dialog's `Close your conversation with <Name>` button, or its first line, must name the person. The box is the
+   `/in/<vanity>/`. The dialog's `Close your conversation with <Name>` button, or its first line, must name the person. With no
+   earlier thread the dialog is headed `New message`, and its one `Remove <Name>` recipient chip must name the person. `artefact` 2026-12-28 The box is the
    dialog's textbox in a shadow root, which only Playwright locators reach. A dialog that does not open, an InMail line or a box that
    already holds a draft is `fallback`.
 5. It types the text at a human pace and checks the box holds the whole text. A mismatch, or a Send that is missing or disabled,
