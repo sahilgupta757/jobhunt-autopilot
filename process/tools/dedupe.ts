@@ -227,14 +227,19 @@ function match(company: string, role: string, link: string, rows: CsvRow[], opts
   return [null, null]
 }
 
+// True when the company is on search.blocked_companies. The connections picker in connections.ts uses it too.
+export function isBlockedCompany(company: string | null | undefined): boolean {
+  const cn = normaliseCompany(company)
+  return !!cn && cn !== HIDDEN_CLIENT && C.cfg().blocked_companies.some((b) => normaliseCompany(b) === cn)
+}
+
 // The ledger row that already spent this opening, with a 'via' key, or null.
 // `source` and `jobId`, when given, are tried as key 2 before the link is parsed.
 // `opts` belongs to rows that apply on a company site. Without it the check works as it does for every other row.
 export function check(company: string, role: string, link: string,
                       source: string | null = null, jobId: string | null = null, opts: CheckOpts = {}): Hit | null {
-  const cn = normaliseCompany(company)
   // search.blocked_companies: never applied to under any title. A Hit with via 'blocked', so every caller treats it as spent.
-  if (cn && cn !== HIDDEN_CLIENT && C.cfg().blocked_companies.some((b) => normaliseCompany(b) === cn)) {
+  if (isBlockedCompany(company)) {
     return { company, role, link, via: 'blocked' }
   }
   const rows = load()

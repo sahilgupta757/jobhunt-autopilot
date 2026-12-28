@@ -7,7 +7,7 @@ import { readDicts, type CsvRow } from '../lib/csv.ts'
 import { laneOf } from '../lib/lane.ts'
 import { decodeStrict, pyStrip } from '../lib/py.ts'
 import { sessionStamp } from '../lib/sessionName.ts'
-import { normaliseCompany } from './dedupe.ts'
+import { isBlockedCompany, normaliseCompany } from './dedupe.ts'
 import type { LaneInputs, ProspectInputs } from './outreach.ts'
 
 export type Conn = { first: string; last: string; vanity: string; company: string; position: string; connected: string; headline: string }
@@ -124,11 +124,20 @@ const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
 const normName = (s: string): string => pyStrip(s).toLowerCase().replace(/\s+/gu, ' ')
 const nameOf = (c: Conn): string => `${c.first} ${c.last}`.trim()
 
+// A connection at a company on search.blocked_companies. An empty Company column falls back to the headline, as companyOf
+// does, and "ex-<company>" there does not count. `ours` 2026-12-28
+function atBlockedCompany(c: Conn): boolean {
+  if (normaliseCompany(c.company)) return isBlockedCompany(c.company)
+  const h = ` ${normaliseCompany(c.headline)} `
+  return C.cfg().blocked_companies.map((b) => normaliseCompany(b)).some((b) => !!b && h.includes(` ${b} `) && !h.includes(` ex ${b} `))
+}
+
 export function selectConnections(
-  conns: Conn[], contacted: CsvRow[], prospects: CsvRow[], queue: Pick[],
+  allConns: Conn[], contacted: CsvRow[], prospects: CsvRow[], queue: Pick[],
   p: ProspectInputs, li: LaneInputs, weekUsedN: number,
   rank: (location: string, mode: string) => number = () => 0,
 ): { picks: Pick[]; reason: string } {
+  const conns = allConns.filter((c) => !atBlockedCompany(c))
   const byVanity = new Map<string, CsvRow>()
   for (const r of contacted) { const v = vanityOf(r['vanity']); if (v) byVanity.set(v, r) }
   const nameCo = new Set<string>()
@@ -149,6 +158,7 @@ export function selectConnections(
   const seen = new Set<string>()
   const ordered: Pick[] = []
   const add = (x: Pick): void => {
+    if (isBlockedCompany(x.company)) return   // search.blocked_companies, in every group. `stated` 2026-12-28
     if (!x.vanity || seen.has(x.vanity) || blocked(x.vanity, x.name, x.company)) return
     seen.add(x.vanity); ordered.push(x)
   }

@@ -154,6 +154,7 @@ node process/engine.ts dedupe record --source <source> --company "<company>" --r
 - Workday: a submitted application's work history cannot be edited. Candidate Home offers View Application, Withdraw Application and Upload Documents only. `artefact` 2026-11-30
 - Google Careers: the Careers profile step recurs with most fields blank. Saving it is a commit, so save it only on a clean form you are about to submit.
 - Google Careers: there is no file input. Use the proxy upload, then dispatch `dragenter`, `dragover` and `drop` on the drop zone.
+- Google Careers, editing a saved profile: the drop upload above did not work. No element accepted `dragover` or `drop`, and Upload resume > My computer added no file input to the page (a native file picker may have opened). `artefact` 2026-12-28 (F-31, 28Dec2026-0836-hunt)
 - Google Careers: Material selects misfire. Open, wait, screenshot with no JS call in between, then click from that screenshot. Typeahead drops the first keystrokes, so pick the highlighted row with Enter. Scroll with `window.scrollTo`, and avoid `await setTimeout` in injected scripts.
 - Google Careers: Google allows three applications per 30 days. Spend them on the highest `match` rows.
 - One startup careers page: the "Make your case" modal took about 40 seconds to animate in, and the first Apply click showed an empty modal. The form gives no success URL, and the only confirmation is the on-page text "TRANSMISSION LOGGED". It saves no draft. `artefact` 2026-10-12

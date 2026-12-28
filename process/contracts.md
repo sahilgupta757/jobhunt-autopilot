@@ -144,7 +144,7 @@ yet: when every earlier row with that title has one, `check` prints `SAME TITLE`
 option the title key blocks as before. `stated` 2026-12-24 Exit 2
 means the opening is already spent, or has an open reservation and prints a `RESERVED` line. `validate` fails when a prospects row in `SPENT` has no ledger
 row.
-A company named in `search.blocked_companies` is refused under any title: `check` prints `BLOCKED company: on search.blocked_companies` and exits 2, and every caller of `dedupe.check` treats it as spent. `stated` 2026-11-23
+A company named in `search.blocked_companies` is refused under any title: `check` prints `BLOCKED company: on search.blocked_companies` and exits 2, and every caller of `dedupe.check` treats it as spent. `stated` 2026-11-23 `outreach connections` never picks a person at one, in any group. When the list has no company for a person, it reads the headline. `stated` 2026-12-28
 
 `engine.ts dedupe distinct <job_id_a> <job_id_b> --reason <text>` appends a pair to `L/distinct.csv`
 (`DISTINCT_COLS`: `job_id_a`, `job_id_b`, `date`, `reason`). Use it only when the candidate has said
