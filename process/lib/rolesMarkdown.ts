@@ -1,6 +1,7 @@
 // Reads the "## Missing keywords" section of my-sessions/ledger/roles/<id>.md.
 // The section is hand-written, so the parser takes the shapes that occur:
 //   - <term>: evidence: yes|no|partial (note)
+//   - <term> (evidence: yes|no|partial, note)
 //   - <term> - evidence: no            (separator may be , . · — – - or none)
 //   | <term> | "aliases" | evidence: no (note) |   (also "| <term> | no |")
 // A line with no term before "evidence:" is skipped.
@@ -19,12 +20,24 @@ function noteOf(rest: string): string {
   return rest.replace(/^[\s.;,:·—–\-)|]+/u, '').replace(/[\s|]+$/u, '').trim()
 }
 
+// For `<term> (evidence: no, note)`, whose bracket opens before the evidence: the note is what follows up to the bracket that closes it.
+function noteInBracket(rest: string): string {
+  let depth = 1
+  let end = 0
+  for (; end < rest.length; end++) {
+    if (rest[end] === '(') depth++
+    else if (rest[end] === ')' && --depth === 0) break
+  }
+  return rest.slice(0, end).replace(/^[\s.;,:·—–\-|]+/u, '').trim() || noteOf(rest.slice(end + 1))
+}
+
 function fromBullet(line: string): MissingKeyword | null {
   const m = /^\s*[-*+]\s+(.*?)\bevidence:\s*(yes|no|partial)\b(.*)$/iu.exec(line)
   if (!m) return null
-  const term = cleanTerm(m[1])
+  const open = /\(\s*$/u.exec(m[1])
+  const term = cleanTerm(open ? m[1].slice(0, open.index) : m[1])
   if (!term) return null
-  return { term, evidence: m[2].toLowerCase() as Evidence, note: noteOf(m[3]) }
+  return { term, evidence: m[2].toLowerCase() as Evidence, note: open ? noteInBracket(m[3]) : noteOf(m[3]) }
 }
 
 function fromRow(line: string): MissingKeyword | null {
