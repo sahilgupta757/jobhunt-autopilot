@@ -630,7 +630,7 @@ async function sendFirst(page: Page, it: Sent, text: string, attach: string, pre
   // The draft names a company: the person must work there now, read from the profile's Experience entries marked Present.
   // A draft that names none needs no check. Read before Message is found, because the read scrolls the page.
   if (it.company.trim()) {
-    const cur = await readCurrent(page, it.vanity, it.company)
+    const cur = await readCurrent(page, it.vanity, [it.company])
     res.notes.push(`current: ${cur.state}${cur.present.length ? ` (${cur.present.join(' | ')})` : ''} via ${cur.how}`)
     if (cur.state === 'moved') throw new Stop(`refused: current company mismatch: the draft names ${it.company}, the profile's Present entries show ${cur.present.join(' | ').slice(0, 120)}`)
     if (cur.state === 'none') throw new Stop(`refused: current company mismatch: the draft names ${it.company}, the profile has no Present entry`)
@@ -757,7 +757,7 @@ function namesCompany(line: string, company: string): boolean {
   return have === want || has(have, want) || has(want, have)
 }
 
-function judge(lines: string[], company: string, how: string, navigated: boolean): Current {
+function judge(lines: string[], companies: readonly string[], how: string, navigated: boolean): Current {
   const dated = lines.map((l, i) => (DATE_RANGE.test(l) ? i : -1)).filter((i) => i >= 0)
   if (!dated.length) return { state: 'unread', present: [], how: how + ': no dated entry', navigated }
   const present: string[] = []
@@ -776,30 +776,31 @@ function judge(lines: string[], company: string, how: string, navigated: boolean
     const heads = [header, ...own].filter((l) => l && l.length <= 120)
     const title = own.find((l) => !DURATION.test(l) && !/^Present$/u.test(l) && l !== header) ?? ''
     present.push([header, title].filter(Boolean).join(' / ').slice(0, 80))
-    if (heads.some((l) => namesCompany(l, company))) matched = true
+    if (heads.some((l) => companies.some((c) => namesCompany(l, c)))) matched = true
   })
   return { state: matched ? 'ok' : present.length ? 'moved' : 'none', present, how, navigated }
 }
 
 // Reads on the open profile page first, scrolling to load the section, then on /details/experience/. The top card's
 // "Current company: <name>" button settles a match on its own when the section is not read.
-async function readCurrent(page: Page, vanity: string, company: string): Promise<Current> {
+// `companies` is the one company a draft names, or, for a pick with no company, the blocked list. `ok` means one of them matched.
+async function readCurrent(page: Page, vanity: string, companies: readonly string[]): Promise<Current> {
   const topLabel = async () => ((await page.locator('main button[aria-label^="Current company:" i]').first().getAttribute('aria-label', { timeout: 2000 }).catch(() => '')) ?? '')
   for (let i = 0; i < 4; i++) {
     const got = await experienceLines(page, false)
-    if (got && got.length) { const j = judge(got, company, 'profile Experience', false); if (j.state !== 'unread') return j }
+    if (got && got.length) { const j = judge(got, companies, 'profile Experience', false); if (j.state !== 'unread') return j }
     await page.evaluate((y) => { window.scrollBy(0, y); const m = document.querySelector('main'); if (m && m.scrollHeight > m.clientHeight) m.scrollBy(0, y) }, 900).catch(() => {})
     await sleep(between(1200, 2400))
   }
   const top = /^current company:\s*(.+?)(?:\.\s*click.*)?$/iu.exec((await topLabel()).trim())?.[1] ?? ''
-  if (top && namesCompany(top, company)) return { state: 'ok', present: [top], how: 'top card', navigated: false }
+  if (top && companies.some((c) => namesCompany(top, c))) return { state: 'ok', present: [top], how: 'top card', navigated: false }
   await sleep(between(2000, 4000))
   await page.goto(`${BASE}/in/${encodeURIComponent(vanity)}/details/experience/`, { waitUntil: 'domcontentloaded' })
   await checkWall(page)
   await page.locator('main').getByText(/\b(?:19|20)\d{2}\s+[-–]\s+/u).first().waitFor({ timeout: 15_000 }).catch(() => {})
   await sleep(between(1500, 3000))
   const got = await experienceLines(page, true)
-  const j = got && got.length ? judge(got, company, 'details/experience', true) : { state: 'unread' as const, present: [], how: 'details/experience: no entries', navigated: true }
+  const j = got && got.length ? judge(got, companies, 'details/experience', true) : { state: 'unread' as const, present: [], how: 'details/experience: no entries', navigated: true }
   // The top card names a company the draft does not: that is a mismatch even when the section could not be read.
   if (j.state === 'unread' && top) return { state: 'moved', present: [top], how: 'top card', navigated: true }
   return j
@@ -807,9 +808,11 @@ async function readCurrent(page: Page, vanity: string, company: string): Promise
 
 // The check before drafting, for O1d: reads the picks `outreach connections` printed (saved to a file) and visits each pick's profile
 // in the script's headless Chrome, at a human pace. It opens nothing else, clicks nothing and records nothing in contacted.csv. It prints
-// one line per pick, `CURRENT <vanity> ok|moved|none|unread|nocompany <detail>`, writes the same as JSON to the run's
+// one line per pick, `CURRENT <vanity> ok|moved|none|unread|nocompany|blocked <detail>`, writes the same as JSON to the run's
 // .stage/connections-current.json, and ends with `LM-RESULT current <n> read, <ok> ok, <moved> moved, <none> none, <unread> unread`.
 // The post-reader drafts only an `ok` or `nocompany` pick. `ours` 2026-12-13
+// A pick with no company is read too, against search.blocked_companies: `blocked` when a Present entry is at one of them, `nocompany`
+// when none is, `unread` when the profile gave no answer. With an empty blocked list it is `nocompany` with no page load. `ours` 2026-12-28
 async function current(picksPath: string, R: string): Promise<number> {
   const out = (s: string) => console.log(s)
   if (!existsSync(picksPath)) { console.error('picks file missing: ' + picksPath); return 2 }
@@ -837,19 +840,21 @@ async function current(picksPath: string, R: string): Promise<number> {
     const page = ctx.pages()[0] ?? (await ctx.newPage())
     let visited = 0
     for (const p of picks) {
-      if (!p.company) { results[p.vanity] = { company: '', state: 'nocompany', present: [], how: 'no company named' }; out(`CURRENT ${p.vanity} nocompany`); continue }
+      const blockedList = C.cfg().blocked_companies
+      if (!p.company && !blockedList.length) { results[p.vanity] = { company: '', state: 'nocompany', present: [], how: 'no company named' }; out(`CURRENT ${p.vanity} nocompany`); continue }
       if (visited++) await sleep(between(4000, 9000))
       await page.goto(`${BASE}/in/${encodeURIComponent(p.vanity)}/`, { waitUntil: 'domcontentloaded' })
       await checkWall(page)
       await page.waitForFunction(() => / \| LinkedIn\s*$/u.test(document.title), undefined, { timeout: 25_000 }).catch(() => {})
       await sleep(between(1500, 3000))
       let r: Current
-      try { r = await readCurrent(page, p.vanity, p.company) } catch (e) { if (e instanceof Stop && e.kind !== 'fallback') throw e; r = { state: 'unread', present: [], how: 'ERROR: ' + first((e as Error).message), navigated: false } }
-      results[p.vanity] = { company: p.company, state: r.state, present: r.present, how: r.how }
-      out(`CURRENT ${p.vanity} ${r.state} names ${p.company}${r.present.length ? `; Present: ${r.present.join(' | ')}` : ''}; via ${r.how}`)
+      try { r = await readCurrent(page, p.vanity, p.company ? [p.company] : blockedList) } catch (e) { if (e instanceof Stop && e.kind !== 'fallback') throw e; r = { state: 'unread', present: [], how: 'ERROR: ' + first((e as Error).message), navigated: false } }
+      const state = p.company || r.state === 'unread' ? r.state : r.state === 'ok' ? 'blocked' : 'nocompany'
+      results[p.vanity] = { company: p.company, state, present: r.present, how: r.how }
+      out(`CURRENT ${p.vanity} ${state} names ${p.company || '-'}${r.present.length ? `; Present: ${r.present.join(' | ')}` : ''}; via ${r.how}`)
     }
     const n = (s: string) => Object.values(results).filter((x) => x.state === s).length
-    line = `LM-RESULT current ${visited} read, ${n('ok')} ok, ${n('moved')} moved, ${n('none')} none, ${n('unread')} unread`
+    line = `LM-RESULT current ${visited} read, ${n('ok')} ok, ${n('moved')} moved, ${n('none')} none, ${n('unread')} unread, ${n('nocompany')} nocompany, ${n('blocked')} blocked`
   } catch (e) {
     const s = e instanceof Stop ? e : new Stop('ERROR: ' + first((e as Error).message))
     if (s.kind === 'security') {

@@ -129,7 +129,7 @@ same end another way, and put its exact text in your report; the draft follows R
 1b. Draft only a pick whose `CURRENT` line reads `ok` or `nocompany`. A `referral` or `recruiter` pick that reads `moved` or `none`
    has left that company: record it `outreach record --vanity "<vanity>" --name "<name>" --company "<company>" --status skipped
    --lane connections --notes "current company mismatch: <the Present entries>"` and report `skipped: current company mismatch`.
-   An `accepted` pick that reads `moved` or `none`, an `unread` pick and a pick with no `CURRENT` line are skipped with no record,
+   An `accepted` pick that reads `moved` or `none`, an `unread` or `blocked` pick and a pick with no `CURRENT` line are skipped with no record,
    and reported `skipped: current company <state>`. Never name a company in a draft other than the one the pick names. `ours` 2026-12-13
 2. Write one draft per pick to `<R>/.stage/outreach/conn-<vanity>.md`. The front-matter is `lane:
    connections`, `channel: message`, `vanity`, `name`, `company`, `asked`, `group` (`accepted`, `referral`

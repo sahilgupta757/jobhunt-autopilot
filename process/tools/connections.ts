@@ -124,12 +124,17 @@ const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
 const normName = (s: string): string => pyStrip(s).toLowerCase().replace(/\s+/gu, ' ')
 const nameOf = (c: Conn): string => `${c.first} ${c.last}`.trim()
 
-// A connection at a company on search.blocked_companies. An empty Company column falls back to the headline, as companyOf
-// does, and "ex-<company>" there does not count. `ours` 2026-12-28
+// A connection who works at a company on search.blocked_companies now. Only the current company matters, never a past one.
+// `stated` 2026-12-28 With an empty Company column, only a headline part that says "at", "in" or "@" the company counts, and a
+// part that says ex, former, previously or alumni does not. A headline that just lists names is left in, because it cannot say
+// which one is current. `li-msg.ts current` settles those people on the profile before anything is drafted. `ours` 2026-12-28
+const PAST = /(?<![\p{L}\p{N}])(?:ex|former|formerly|previously|alum(?:ni|nus|na)?)(?![\p{L}\p{N}])/iu
 function atBlockedCompany(c: Conn): boolean {
   if (normaliseCompany(c.company)) return isBlockedCompany(c.company)
-  const h = ` ${normaliseCompany(c.headline)} `
-  return C.cfg().blocked_companies.map((b) => normaliseCompany(b)).some((b) => !!b && h.includes(` ${b} `) && !h.includes(` ex ${b} `))
+  const names = C.cfg().blocked_companies.map((b) => esc(pyStrip(b))).filter(Boolean)
+  if (!names.length) return false
+  const now = new RegExp(`(?:@\\s*|(?<![\\p{L}\\p{N}])(?:at|in)\\s+)(?:${names.join('|')})(?![\\p{L}\\p{N}])`, 'iu')
+  return c.headline.split(/[|·]/u).some((part) => now.test(part) && !PAST.test(part))
 }
 
 export function selectConnections(

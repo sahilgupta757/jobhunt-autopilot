@@ -470,6 +470,8 @@ O1d drafts and by `li-msg.ts send` before /retro sends. `ours` 2026-12-13
 4. The states: `ok` matches. `moved` has current entries, none of which match. `none` has dated entries and none current.
    `unread` read no dated entry. `current` prints them, and `send` refuses `moved` and `none` and falls back on `unread`.
    `current` writes the states to `R/.stage/connections-current.json` too.
+5. A pick with no company is read the same way against `search.blocked_companies`. `blocked` means a Present entry is at one of
+   them, `nocompany` means none is, and `unread` means the profile gave no answer. A past job at one never counts. `ours` 2026-12-28
 
 ### Sending an InMail
 

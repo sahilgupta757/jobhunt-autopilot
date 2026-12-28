@@ -2440,11 +2440,11 @@ send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
    stale. Save the verbatim output of step 1 to `R/.stage/connections-picks.txt`, then, when `outreach cooldown` prints clear, run
    `node process/tools/li-msg.ts current --run my-sessions/<run> --picks my-sessions/<run>/.stage/connections-picks.txt` in the
    foreground. It opens each pick's profile in the script's headless Chrome, one at a time at a human pace, reads the Experience
-   entries whose dates end in Present, and prints `CURRENT <vanity> ok|moved|none|unread|nocompany ...` per pick, then an
+   entries whose dates end in Present, and prints `CURRENT <vanity> ok|moved|none|unread|nocompany|blocked ...` per pick, then an
    `LM-RESULT current ...` line. It clicks nothing and records nothing. Log the `LM-RESULT` line with `outreach log`. Exit 4: handle
    it as `### When a step stops` says, and skip O1d. Exit 5, exit 3 or a running cooldown: log it and skip O1d, because no pick is
    drafted unchecked. Pass the `CURRENT` lines to the post-reader with the picks. Only an `ok` or `nocompany` pick is drafted. A
-   `moved` or `none` pick is someone who has left the company the list names. `unread` waits for the next run. Each profile read
+   `moved` or `none` pick is someone who has left the company the list names. A `blocked` pick has no company in the list and works now at one in `search.blocked_companies`. `ours` 2026-12-28 `unread` waits for the next run. Each profile read
    counts against no `[prospect]` cap, and the lane's picks are already capped by `prospect.connections_per_run`. A dry run (R15)
    runs this step as normal, because it only reads. `ours` 2026-12-13
 2. Dispatch one `post-reader` on Sonnet and wait for it:
@@ -2467,8 +2467,8 @@ send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
    pending draft. `ours` 2026-12-11 It drafts only a pick whose `CURRENT` line reads `ok` or `nocompany`. A `referral` or
    `recruiter` pick that reads `moved` or `none` is recorded `outreach record --vanity "<vanity>" --name "<name>" --company
    "<company>" --status skipped --lane connections --notes "current company mismatch: <the Present entries>"`, so selection never
-   lists that person again. An `accepted` pick that reads `moved` or `none`, any `unread` pick and a pick with no `CURRENT` line are
-   skipped with no record. `ours` 2026-12-13 It records each draft with `outreach record --vanity "<vanity>" --name "<name>" --company "<company>"
+   lists that person again. An `accepted` pick that reads `moved` or `none`, any `unread` or `blocked` pick and a pick with no `CURRENT` line are
+   skipped with no record, because a block can end. `ours` 2026-12-13 It records each draft with `outreach record --vanity "<vanity>" --name "<name>" --company "<company>"
    --channel message --status drafted --lane connections`. For a person who has accepted, the row keeps
    channel `connect` and takes the draft as its pending follow-up.
 5. When the reader returns, log `outreach log "connections: <n> picks, <n> drafted"`. The drafts stay at
