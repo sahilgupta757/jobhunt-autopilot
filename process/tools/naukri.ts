@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import { chromium, type Locator, type Page } from 'playwright-core'
 import * as C from '../constants.ts'
 import { readDicts } from '../lib/csv.ts'
+import { inCountry } from '../lib/places.ts'
 import { answerQuestions, bankNotice, ceilingAnswer, engine, PAY_LABEL, payValue, yesNoOnly, type Answer, type Field } from './ea-apply.ts'
 
 const PROFILE = join(C.REPO, '.playwright/naukri')
@@ -460,15 +461,6 @@ function abroadPlaces(a: C.Abroad): C.AbroadPlace[] {
   const by = a.rotate.length ? Math.floor((Date.now() + 5.5 * 3600_000) / 86400e3) % a.rotate.length : 0
   return [...a.first, ...a.rotate.slice(by), ...a.rotate.slice(0, by)]
 }
-// Naukri may answer a place it does not know with jobs in India, so an abroad row must name the place or one of its cities.
-const PLACE_WORDS: Record<string, RegExp> = {
-  'Japan': /japan|tokyo|osaka|kyoto|yokohama|fukuoka|nagoya/i, 'United Arab Emirates': /emirates|\buae\b|dubai|abu dhabi|sharjah|ajman/i,
-  'Germany': /german|berlin|munich|hamburg|frankfurt|cologne|stuttgart/i, 'Netherlands': /netherlands|holland|amsterdam|rotterdam|utrecht|eindhoven|the hague/i,
-  'Ireland': /ireland|dublin|cork|galway/i, 'United Kingdom': /united kingdom|\buk\b|england|scotland|london|manchester|edinburgh|birmingham/i,
-  'Australia': /australia|sydney|melbourne|brisbane|perth|canberra|adelaide/i, 'New Zealand': /new zealand|auckland|wellington|christchurch/i, 'Singapore': /singapore/i,
-}
-const inPlace = (location: string, place: string): boolean => (PLACE_WORDS[place] ?? new RegExp(place.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i')).test(location)
-
 // A job link with no query string: www.naukri.com/job-listings-<slug>-<job id>.
 const jobIdOf = (link: string) => /^https:\/\/www\.naukri\.com\/job-listings-[^?#]*?-(\d+)(?:[?#]|$)/.exec(link)?.[1] ?? ''
 const jobLink = (jdURL: string) => (/^https?:/.test(jdURL) ? jdURL : `https://www.naukri.com${jdURL.startsWith('/') ? '' : '/'}${jdURL}`).replace(/[?#].*$/, '')
@@ -599,7 +591,8 @@ async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<n
       // (2 days asks for 3), so a job whose createdDate is older than posted_within_days is left out here. `stated` 2026-12-13
       const created = Number(d.createdDate ?? 0)
       if (created > 1e11 && Date.now() - created > si.posted_within_days * 86_400_000) { stats.stale++; continue }
-      if (wide.abroad && !inPlace(String((d.placeholders ?? []).find((x: { type?: string }) => x?.type === 'location')?.label ?? ''), String(d._place))) { stats.elsewhere++; continue }
+      // Naukri may answer a place it does not know with jobs in India, so an abroad row must name the place or one of its cities
+      if (wide.abroad && !inCountry(String((d.placeholders ?? []).find((x: { type?: string }) => x?.type === 'location')?.label ?? ''), String(d._place))) { stats.elsewhere++; continue }
       if (d.companyApplyJob) { stats.offsite++; continue }
       if (titleSkipped(String(d.title ?? ''), si)) { stats.title_skipped++; continue }
       const link = jobLink(String(d.jdURL ?? ''))

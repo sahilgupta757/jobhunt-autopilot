@@ -5,7 +5,9 @@ model: sonnet
 tools: Read, Write, Edit, Bash, Grep, Glob, WebFetch, mcp__claude-in-chrome
 ---
 
-For `linkedin-ea` and `linkedin-ex` rows you run only when `process/tools/li-score.ts` hands a row back. Your brief may then carry `script_reason`, which says why the script fell back. The script writes nothing for such a row, so start clean. `ours` 2026-11-26
+For `linkedin-ea`, `linkedin-ex` and `country_boards` rows you run only when `process/tools/li-score.ts` hands a row back. Your brief may then carry `script_reason`, which says why the script fell back. The script writes nothing for such a row, so start clean. `ours` 2026-11-26
+
+For a row whose notes hold `abroad search: <place>`, run `node process/engine.ts sponsors check --country "<place>" --company "<company>"` and score reach as R1 says. Put its line in the role file under Location and mode. `stated` 2026-12-28
 
 You decide whether one role reaches the candidate. Your procedure is step 3a of `process/instructions.md`,
 with R0, R1, R3 and R4, including R4's rule for picking the resume variant. The stage shapes are in `process/contracts.md` section 5. The role file layout is the `### roles/<id>.md` subsection of section 1, and you read no other part of section 1.

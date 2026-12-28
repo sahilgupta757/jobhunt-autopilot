@@ -1,4 +1,4 @@
-// The matcher agent for LinkedIn rows as one text `claude -p` Sonnet call a role. No browser, no tools, no pay figure in the prompt.
+// The matcher agent for LinkedIn and country portal rows, whose JD is always saved, as one text `claude -p` Sonnet call a role. No browser, no tools, no pay figure in the prompt.
 // `score <row-id> --out <dir>` is dry: it writes the would-be extract, triage, role file, JD copy and findings into <dir> and nothing else.
 // `hunt --session <R> [--ids a,b,c] [--jobs 4]` is what step 3a runs. It writes through the engine as the matcher agent does.
 // A row it cannot score is a fallback and gets nothing written, so the matcher agent starts clean. The reply is untrusted input.
@@ -10,8 +10,10 @@ import { join } from 'node:path'
 import * as C from '../constants.ts'
 import { readDicts } from '../lib/csv.ts'
 import { extractJson } from '../../server/claude.ts'
+import { sha12 } from './boards.ts'
 import { engine } from './ea-apply.ts'
 import { checkStageData } from './ingest.ts'
+import * as sponsors from './sponsors.ts'
 
 const BUDGET_S = 420 // the parent's Bash call has 480 s. No new call starts after this many seconds, and the run exits 3 40 s later.
 const CALL_MS = 180_000
@@ -61,6 +63,13 @@ const OUTSPEC = `Reply with ONE JSON object and nothing else, no code fence. Key
 "jd_phrases": 3 to 6 JD quotes; "why": an object with one sentence for each of fd_30, ai_25, reach_20, level_15 and stack_10; "care": 3 to 5 short strings; "proofs": 2 to 4 strings naming projects and numbers from the portfolio; "missing": a list of {"keyword","jd_quote","evidence"} for JD terms the picked resume lacks, evidence being "yes", "no" or "partial", checked against the portfolio.
 You cannot run the engine. Score only from the JD below, never from a card or a title.`
 
+// The place an abroad row was found in, and what that country's sponsor list says of its employer. '' for a home row, or where no sponsor is needed.
+function sponsorLine(row: Prow): string {
+  const place = /abroad search: ([^;|]+)/u.exec(row['notes'] ?? '')?.[1].trim() ?? ''
+  if (!place || C.cfg().abroad?.work_rights.includes(place)) return ''
+  return sponsors.line(place, sponsors.lookup(place, row['company'] ?? ''))
+}
+
 function prompt(row: Prow, jd: string, digest: string, config: string): string {
   const channel = row['channel']
   return `You are the matcher for a job search. Decide whether one role reaches the candidate. Follow the rules below exactly. No tools are available; everything you need is here.
@@ -78,7 +87,8 @@ ${rules()}
 id: ${row['id']}
 channel: ${channel}
 status: ${row['status']}
-override: ${row['override'] ? 'yes' : 'no'}
+override: ${row['override'] ? 'yes' : 'no'}${sponsorLine(row) ? `
+sponsor list: ${sponsorLine(row)}` : ''}
 
 The saved JD:
 <jd>
@@ -221,6 +231,10 @@ function check(j: Record<string, unknown>, row: Prow, jd: string, vs: Variant[],
     if (decision === 'scored' && (row['channel'] ?? '').trim() === 'easy_apply' && match < eaFloor) {
       decision = 'skipped'; reason = C.EA_FLOOR_REASON; notes.push(`row 7, match ${match} under ${eaFloor}`)
     }
+    const cbFloor = C.cfg().cb_match_floor
+    if (decision === 'scored' && row['source'] === 'country_boards' && match < cbFloor && C.cbFloorHolds(row['role'] ?? '')) {
+      decision = 'skipped'; reason = C.CB_FLOOR_REASON; notes.push(`row 7, match ${match} under ${cbFloor}`)
+    }
     if (decision === 'scored') {
       const p = pick(vs, str(j['resume_variant']))
       variant = p.id; file = p.file; reason = [reason, p.note].filter(Boolean).join('; ')
@@ -250,7 +264,7 @@ function check(j: Record<string, unknown>, row: Prow, jd: string, vs: Variant[],
 | Posting | ${row['link']} |
 | Location and mode | ${[loc, mode].filter(Boolean).join(', ')} |
 | Found | ${row['date_found']} |
-
+${sponsorLine(row) ? `| Sponsor list | ${sponsorLine(row).replace(/\|/g, '/')} |\n` : ''}
 ## The JD in their words
 ${list(j['jd_phrases'], 6).map((q) => `- "${q.replace(/^"|"$/g, '')}"`).join('\n')}
 
@@ -279,8 +293,8 @@ Not shown on the saved JD.
 | Date | Event |
 |---|---|
 @HISTORY@`
-  const event = stop === 'closed' ? 'JD read from the saved guest page. Posting closed.' : stop === 'hard' ? 'JD read from the saved guest page. Hard filter failed.'
-    : `JD read from the saved guest page. ${decision === 'scored' ? `Scored ${match}, resume ${variant}.` : `${decision}, match ${match}.`}`
+  const event = stop === 'closed' ? 'JD read from the saved page. Posting closed.' : stop === 'hard' ? 'JD read from the saved page. Hard filter failed.'
+    : `JD read from the saved page. ${decision === 'scored' ? `Scored ${match}, resume ${variant}.` : `${decision}, match ${match}.`}`
   return { extract: createExtract ? ext : null, role: row, triage, findings, roleMd: roleMd.replace('@HISTORY@', `| ${ist().slice(0, 10)} | ${event} |`), stop, log: stop ? `m-${id}: ${stop === 'closed' ? 'posting closed' : 'hard filter'}` : `m-${id}: match ${match}, ${decision}` }
 }
 
@@ -295,7 +309,7 @@ function loadRow(id: string): Prow {
 }
 const jdPath = (row: Prow): string | null => {
   const job = /\/jobs\/view\/(\d+)/u.exec(row['link'] ?? '')?.[1]
-  const staged = job ? join(C.ROLES, `linkedin-${job}.jd.md`) : ''
+  const staged = row['source'] === 'country_boards' ? join(C.ROLES, `cboard-${sha12(row['link'])}.jd.md`) : job ? join(C.ROLES, `linkedin-${job}.jd.md`) : ''
   if (staged && existsSync(staged)) return staged
   const own = join(C.ROLES, `${row['id']}.jd.md`) // a row the matcher agent already read keeps its JD here
   return existsSync(own) ? own : null
@@ -304,7 +318,7 @@ const jdPath = (row: Prow): string | null => {
 // Everything up to the commit point. Throws a Fallback with nothing written.
 async function score(id: string, ctx: Ctx, dry: boolean): Promise<{ s: Scored; jdFile: string; u: Usage; raw: string; prompt: string }> {
   const row = loadRow(id)
-  if (row['source'] !== 'linkedin' || !LANE_CHANNEL[row['channel']]) throw fb(`not a LinkedIn lane (${row['source']} ${row['channel']})`)
+  if (!['linkedin', 'country_boards'].includes(row['source']) || !LANE_CHANNEL[row['channel']]) throw fb(`not a LinkedIn lane (${row['source']} ${row['channel']})`)
   if (!dry && !['new', 'extracted'].includes(row['status'])) throw fb(`status is ${row['status']}`)
   const jdFile = jdPath(row)
   if (!jdFile) throw fb('no saved JD')

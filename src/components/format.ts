@@ -26,7 +26,7 @@ export const human = (key: string): string => key.replaceAll('_', ' ')
 
 // Plain words for the ledger's vocabulary (process/contracts.md: SOURCES, CHANNELS, STATUSES, CONTACT_CHANNELS).
 export const LABELS: Readonly<Record<string, string>> = {
-  linkedin: 'LinkedIn', naukri: 'Naukri', naukri_search: 'Naukri search', hirist: 'Hirist', uplers: 'Uplers', remote_boards: 'Remote boards', career_page: 'Company site', waas: 'Work at a Startup', gmail: 'Gmail',
+  linkedin: 'LinkedIn', naukri: 'Naukri', naukri_search: 'Naukri search', hirist: 'Hirist', uplers: 'Uplers', remote_boards: 'Remote boards', country_boards: 'Country portals', career_page: 'Company site', waas: 'Work at a Startup', gmail: 'Gmail',
   wellfound: 'Wellfound', simplify: 'Simplify', referral: 'Referral',
   easy_apply: 'Easy Apply', external_ats: 'Company form', direct: 'Direct', waas_message: 'Work at a Startup message',
   outreach: 'Outreach', unknown: 'Unknown',

@@ -1,0 +1,59 @@
+<!-- Runner for source and lane country_boards. Read by the matcher and applier agents. The harvest is an engine command, so no sweep agent reads it. -->
+# Country portals
+
+## What it is
+
+Job portals of one country or region, read for `/hunt --abroad` after LinkedIn and Naukri. `stated` 2026-12-28 `node process/engine.ts country-boards list` prints
+each portal the engine can read, with its countries and whether it is tech only or covers all fields. `country_boards.portals` in `inputs.toml` names the ones this
+candidate uses. The countries are those of `[abroad]`.
+
+## Access
+
+Public pages and feeds, with no account and no login. The engine waits two seconds between requests and never opens a browser. The applier opens the apply link
+in the pinned Chrome. Arbeitnow asks for light use and a link back. This tool is private to one candidate and republishes nothing. `artefact` 2026-12-28
+
+Never add a portal whose robots.txt or terms forbid automated reading, that blocks scripts, or that needs a login. Checked on 2026-12-28 and left out for that:
+TokyoDev, Daijob, CareerCross, GaijinPot, Bayt, GulfTalent, Seek, StepStone, IrishJobs, Wellfound and the Getro boards. MyCareersFuture in Singapore is readable,
+but only citizens and permanent residents may apply on it. `artefact` 2026-12-28
+
+## Harvest
+
+`node process/engine.ts --session <S> country-boards sweep`, run by the parent in step 2. It keeps a job when all of this holds: its country is in `[abroad]`; its title
+matches `country_boards.terms`; it was posted or changed within `country_boards.posted_within_days`; the portal does not say that it refuses applicants from abroad or a
+visa; and the language it needs, or is written in, is within `[languages]`. The two sponsorship rules are skipped for a country in `abroad.work_rights` and for work that is
+remote from anywhere. It stages each JD at `my-sessions/ledger/roles/cboard-<hash>.jd.md`. A `PORTAL FAILED` line stops that portal alone. A judged job is not read again
+until it changes or a setting does. `ours` 2026-12-28
+
+## JD reading
+
+`process/tools/li-score.ts` scores the row from the saved JD, as it does LinkedIn rows, and the matcher agent takes a row it hands back. The head of the JD holds
+what the portal says as fields: visa sponsorship, applicants from abroad, language levels and the apply link. The advert's own words win over a field when they disagree.
+
+## Money rule
+
+The LinkedIn runner's money rule. Only a yearly band in US dollars is compared. A band in another currency goes in the role file and never drops the row.
+
+## Apply
+
+The applier follows `external-ats.md` from the `apply link:` in the row's notes, which is usually the employer's own form. Check the company and the title on that form first.
+
+1. `no apply link on the portal`: open the posting and use what it offers, in this order. A form on the page that needs no account is filled like any form. An address to write to is an
+   email ask, held with an `email` finding as R6 says. When Apply needs an account and the pinned Chrome is already signed in to the portal, apply there. `stated` 2026-12-28
+2. When it is not signed in, look for the same opening on the employer's own careers page and apply there. If it is not there, hold the row with the reason `ACCOUNT: <portal> asks for an
+   account to apply`, which the candidate settles by signing up once.
+3. The candidate makes the accounts. Never make one, and never sign in to one.
+4. "How did you hear about this job?" gets the portal's name from the row's `batch`.
+5. A language question gets the words in `languages.<name>.say`, and the answer bank's rows on languages.
+
+## Known quirks
+
+- Japan Dev keeps each job's fields in a flat list inside `__NUXT_DATA__`, where a field holds the index of its value. `sponsors_visas` and `candidate_location` are filled on every job seen. `artefact` 2026-12-28
+- Japan Dev lists jobs posted up to two years ago. The change date in its sitemap is the one that says a job is still looked after. `artefact` 2026-12-28
+- Relocate.me sends some Apply buttons to its own sign-in, which also wants its profile 60 per cent full, and others straight to the employer. `artefact` 2026-12-28
+- A Japan Dev job with no apply link carries an address at Japan Dev itself, so it is applied to on the page. How that form looks is not seen yet. `artefact` 2026-12-28
+- Arbeitnow's `visa_sponsorship` flag is unreliable, so the engine reads the advert: it needs words that offer a visa or a move, and none that refuse. `artefact` 2026-12-28
+- Arbeitnow gives a city and often no country. `process/lib/places.ts` holds the large cities. A place it does not know is left out and counted as `place unknown`. `artefact` 2026-12-28
+
+## Open findings
+
+None yet.

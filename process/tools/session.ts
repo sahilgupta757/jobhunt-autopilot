@@ -707,7 +707,7 @@ const sweptAbroad = (n: Notes): boolean => n.lines('Sweeps').some((ln) => /\babr
 // and at most a week. The week when there is none.
 function abroadWindow(): string {
   const runs = allSessions().filter((d) => phaseOf(d) === 'closed').map((d) => new Notes(d))
-    .filter((n) => n.lines('Sweeps').some((ln) => /\babroad yes\b/.test(ln) && /\bpages [1-9]/.test(ln)))
+    .filter((n) => n.lines('Sweeps').some((ln) => ln.startsWith('- linkedin-') && /\babroad yes\b/.test(ln) && /\bpages [1-9]/.test(ln)))
   const at = runs.length ? Date.parse(pyStr(runs[runs.length - 1].front['started'])) : NaN
   return `r${Number.isNaN(at) ? 604800 : Math.min(604800, Math.max(86400, Math.floor((Date.now() - at) / 1000)))}`
 }

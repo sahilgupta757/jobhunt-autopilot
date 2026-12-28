@@ -34,6 +34,8 @@ const ROUTES: Record<string, Route> = {
   config: { module: './constants.ts', prefix: [] },
   pay: { module: './tools/pay.ts', prefix: [] },
   boards: { module: './tools/boards.ts', prefix: [] },
+  'country-boards': { module: './tools/country-boards.ts', prefix: [] },
+  sponsors: { module: './tools/sponsors.ts', prefix: [] },
   queue: { module: './tools/queue.ts', prefix: [] },
   dedupe: { module: './tools/dedupe.ts', prefix: [] },
   prelim: { module: './tools/prelim.ts', prefix: [] },
@@ -60,6 +62,8 @@ const HELP_LINES: [string, string][] = [
   ['config', 'print the resolved inputs and paths'],
   ['pay', 'pay below abroad|india|hourly|invite <top> prints below or not below against the floor or the expected figure; pay ask prints the founder ask; pay value <key> prints one figure a form asks for'],
   ['boards', 'boards sweep [--dry-run] fetches the four remote board feeds, filters them and writes one sweep file for the remote_boards lane; --dry-run prints the rows and writes nothing'],
+  ['country-boards', 'country-boards sweep [--dry-run] reads the country job portals of [country_boards] for the abroad hunt; list prints every portal the engine can read'],
+  ['sponsors', 'sponsors refresh [--force] renews the official visa sponsor lists; sponsors check --country C --company N looks one employer up'],
   ['ledger', 'ledger init or migrate: create the ledger, or add the columns and files a newer engine expects'],
   ['preflight', 'check profile, browser, queue and open session before a run'],
   ['status', 'read-only report: counts, queue, follow-ups, source yield'],
@@ -91,7 +95,7 @@ function usage(write: (s: string) => void): void {
   write('  --session S  session folder holding notes.md, relative to the repo root or absolute\n')
   write('  --ledger L   ledger folder, whose last component is "ledger"; `ledger init` may create it\n\n')
   write('subcommands:\n')
-  for (const [name, text] of HELP_LINES) write(`  ${name.padEnd(12)} ${text}\n`)
+  for (const [name, text] of HELP_LINES) write(`  ${name.padEnd(14)} ${text}\n`)
   write('\nRun `engine.ts <subcommand> --help` for the arguments of one subcommand.\n')
 }
 

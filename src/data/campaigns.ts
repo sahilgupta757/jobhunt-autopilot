@@ -11,7 +11,7 @@ import type { Card } from './types.ts'
 
 export type { OpenRun, Run }
 export type RunsData = { runs: Run[]; open: OpenRun | null; cooldownUntil: string | null }
-export type CampaignKey = 'naukri' | 'naukri_search' | 'hirist' | 'uplers' | 'remote_boards' | 'linkedin-ea' | 'linkedin-ex' | 'roles' | 'posts' | 'connections'
+export type CampaignKey = 'naukri' | 'naukri_search' | 'hirist' | 'uplers' | 'remote_boards' | 'country_boards' | 'linkedin-ea' | 'linkedin-ex' | 'roles' | 'posts' | 'connections'
 
 export interface Campaign {
   key: CampaignKey
@@ -30,6 +30,7 @@ export const CAMPAIGNS: readonly Campaign[] = [
   { key: 'hirist', title: 'Hirist', blurb: 'Roles found by search on Hirist, applied with its one-click Apply', lanes: 'Hirist', command: '/hunt --hirist', caps: [], linkedin: false, people: false },
   { key: 'uplers', title: 'Uplers', blurb: 'Roles found by search on Uplers, applied with Apply Now', lanes: 'Uplers', command: '/hunt --uplers', caps: [], linkedin: false, people: false },
   { key: 'remote_boards', title: 'Remote boards', blurb: 'Remote roles from four public board feeds, any country, any time zone', lanes: 'Remote OK, Himalayas, Remotive and We Work Remotely', command: '/hunt --remote-boards', caps: ['max_rows_per_run', 'posted_within_days'], linkedin: false, people: false },
+  { key: 'country_boards', title: 'Country portals', blurb: 'Roles abroad from the job portals of one country or region', lanes: 'The portals named in country_boards.portals', command: '/hunt --abroad', caps: ['max_rows_per_run', 'max_requests_per_run', 'posted_within_days'], linkedin: false, people: false },
   { key: 'linkedin-ea', title: 'LinkedIn Easy Apply', blurb: 'Roles that apply inside LinkedIn', lanes: 'LinkedIn Easy Apply', command: '/hunt --linkedin-ea', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: true, people: false },
   { key: 'linkedin-ex', title: 'LinkedIn external', blurb: 'Roles that apply on the company form', lanes: 'LinkedIn external', command: '/hunt --linkedin-ex', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: true, people: false },
   { key: 'roles', title: 'Role contacts', blurb: 'One person at each applied or held role above the bar', lanes: 'LinkedIn people at applied and held roles', command: '/outreach --roles', caps: ['roles_match_min', 'roles_per_run', 'people_searches_per_run', 'invites_per_day', 'invites_per_week', 'max_pending_invites', 'inmail_per_month'], linkedin: true, people: true },

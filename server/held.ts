@@ -151,7 +151,7 @@ function agesOut(row: Row): string | null {
     const c = cfg()
     if (row['status'] === 'new') { const d = after(row['date_found'] ?? '', c.stale_days); if (d !== null) dates.push(d) }
     if (POSTED_OPEN.has(row['status'] ?? '') && row['source'] !== INVITE_SOURCE && !/\b(released|reopened) \d{4}-\d{2}-\d{2}/u.test(row['notes'] ?? '')) {
-      const d = after(row['posted_at'] ?? '', c.apply_posted_within_days); if (d !== null) dates.push(d)
+      const d = after((row['source'] === 'country_boards' && row['posted_at'] ? row['date_found'] : row['posted_at']) ?? '', c.apply_posted_within_days); if (d !== null) dates.push(d)
     }
   } catch { return null }
   return dates.length ? new Date(Math.min(...dates)).toISOString().slice(0, 10) : null

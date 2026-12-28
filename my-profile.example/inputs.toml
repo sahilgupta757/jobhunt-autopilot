@@ -89,6 +89,37 @@ rotate = ["Germany|101282230", "Netherlands|102890719"]
 # Results pages one run may load, and the roles it may keep.
 pages_per_run = 10
 keep_per_run = 30
+# Title patterns that also count on LinkedIn abroad, each a regex, such as '(statutory|internal) auditor'.
+adjacent_titles = []
+# Countries where they may work with no sponsor. Rows there skip every sponsorship rule.
+work_rights = []
+
+[country_boards]
+# The country job portals /hunt --abroad reads after LinkedIn and Naukri. `node process/engine.ts country-boards list` prints each one,
+# with its countries and whether it is tech only or covers all fields. An empty list turns the lane off.
+portals = []
+# Title words. A job is read only when its title holds every word of one of these.
+terms = []
+# The most rows one run keeps, taken from the portals in turns.
+max_rows_per_run = 40
+# The most requests one run makes, two seconds apart, shared between the portals. Judged jobs are not read again until they change.
+max_requests_per_run = 80
+# A job neither posted nor changed in this many days is left out. These portals keep jobs open for months.
+posted_within_days = 30
+# Title words that let a role through under scores.cb_match_floor, such as the candidate's main skill. Every other rule still holds.
+under_floor_titles = []
+
+# One table for each language: level is what the candidate has, apply_up_to the highest a role may ask for, say the words a form gets.
+# The scale: basic (JLPT N5, N4; CEFR A1, A2), conversational (N3; B1), business (N2; B2, C1), fluent (N1; C2, native).
+# A role that needs a language not listed here, or a higher level, is dropped.
+[languages.English]
+level = "fluent"
+apply_up_to = "fluent"
+say = ""
+# [languages.German]
+# level = "basic"
+# apply_up_to = "conversational"
+# say = "German: A2"
 
 [budgets]
 # Held rows older than this many days are aged out, counted from the newest held_on.
@@ -133,6 +164,8 @@ semantic_middle_min_match = 0
 ea_match_floor = 0
 # Naukri search roles under this match are skipped with a HELD: reason. 0 means none is held on match alone.
 ns_match_floor = 0
+# A country portal role under this is skipped with a HELD: reason. 0 means no floor.
+cb_match_floor = 0
 # Work at a Startup founder send bar. Under it, the role is held for review, not messaged.
 waas_send_match_min = 60
 # Off: 0 means the fd part never holds a role on its own.

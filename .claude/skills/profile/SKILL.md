@@ -121,6 +121,18 @@ key has a comment above it. Go table by table and find them with `grep -n '^\[' 
    uses to order the queue, each a regex and its points, strongest first. A candidate in any field, such
    as finance, gets a rubric of their own here, and the engine stays as it is. `stated` 2026-12-14
 
+6. Roles abroad, only when the candidate wants them. `stated` 2026-12-28 Ask in this order, one question at a time.
+   a. The countries, in order of preference, for `abroad.first` and `abroad.rotate`, and the titles for `abroad.queries`. A country where they may already work goes in
+      `abroad.work_rights`, and the hunt then ignores sponsorship there.
+   b. Their languages, for `[languages]`: the level they have, the highest level a role may ask for, and the certificate exactly as it may be written. Read the scale above
+      the table aloud. Never write a level or a study plan they have not said.
+   c. The portals. Run `node process/engine.ts country-boards list` and offer only those that cover their countries and their field. A candidate outside tech takes the
+      ones marked `all fields`. Then set `country_boards.terms`, and add `country_boards` to `search.live_sources`.
+   d. `abroad.adjacent_titles`, the title patterns that also count abroad, in their field.
+   e. The degree, its subject and the years of experience, which visas turn on. They go in `profile.md`. `my-profile/visa-routes.md` may hold what is found on routes, with
+      official links and what is unconfirmed. No code reads it.
+   A candidate who wants no role abroad has no `[abroad]` table and an empty `country_boards.portals`.
+
 Three assumptions sit in the engine. Name each to the candidate and do not generalise any of them.
 
 1. Rupees. `[pay]` keeps `pay.current_inr_lakh` and `pay.expected_india_inr_lakh` in lakh rupees a

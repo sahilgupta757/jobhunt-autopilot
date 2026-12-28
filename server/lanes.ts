@@ -3,5 +3,5 @@
 export function laneOf(source: string, channel: string): string | null {
   if (source === 'linkedin-ea' || source === 'linkedin-ex') return source
   if (source === 'linkedin') return channel === 'easy_apply' ? 'linkedin-ea' : 'linkedin-ex'
-  return source === 'naukri' || source === 'naukri_search' || source === 'hirist' || source === 'uplers' || source === 'remote_boards' ? source : null
+  return source === 'naukri' || source === 'naukri_search' || source === 'hirist' || source === 'uplers' || source === 'remote_boards' || source === 'country_boards' ? source : null
 }

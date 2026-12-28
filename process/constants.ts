@@ -7,6 +7,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { parse } from 'smol-toml'
+import { parseLanguages, SCALE, type Languages } from './lib/languages.ts'
 import { byKey, pyFloat, pyJson, pyStr, strftime, TZ_OFFSET_MIN } from './lib/py.ts'
 import { SESSION_PARTS } from './lib/sessionName.ts'
 import { HELD_STATUSES, LANES, LEGACY_LANES, STATUSES, WAITING_STATUSES } from './lib/vocab.ts'
@@ -232,6 +233,7 @@ export const SCHEMA: readonly (readonly [string, string, Kind])[] = [
   ['scores', 'semantic_middle_min_match', 'int'],
   ['scores', 'ea_match_floor', 'int'],
   ['scores', 'ns_match_floor', 'int'],
+  ['scores', 'cb_match_floor', 'int'],
   ['scores', 'waas_send_match_min', 'int'],
   ['scores', 'collapse_fd', 'int'],
   ['scores', 'collapse_ai', 'int'],
@@ -330,6 +332,7 @@ export function load(): Data {
     if (!Object.hasOwn(table, key) && section === 'scores' && key === 'junior_max_years') table[key] = 3   // optional, so an older profile loads
     if (!Object.hasOwn(table, key) && section === 'scores' && key === 'junior_bare_min_years') table[key] = 0
     if (!Object.hasOwn(table, key) && section === 'scores' && (key === 'senior_gap_years' || key === 'candidate_total_years')) table[key] = 0   // optional; 0 turns the senior gap filter off
+    if (!Object.hasOwn(table, key) && section === 'scores' && key === 'cb_match_floor') table[key] = 0   // optional; 0 means no floor for the country portals
     if (!Object.hasOwn(table, key) && section === 'budgets' && key === 'find') table[key] = 80   // optional, so an older profile loads
     if (!Object.hasOwn(table, key) && section === 'budgets' && key === 'apply_posted_within_days') table[key] = 7
     if (!Object.hasOwn(table, key)) fail(`missing key ${section}.${key}`)
@@ -423,6 +426,9 @@ export interface Config {
   readonly semantic_middle_min_match: number
   readonly ea_match_floor: number
   readonly ns_match_floor: number
+  readonly cb_match_floor: number
+  readonly languages: Languages | null
+  readonly country_boards: CountryBoards | null
   readonly waas_send_match_min: number
   readonly collapse: Record<string, number>
   readonly junior_max_years: number
@@ -441,7 +447,8 @@ let cfgMemo: Config | undefined
 // [abroad] is optional: the LinkedIn search outside the home market that `/hunt --abroad` runs. Each place is "<name>|<LinkedIn geo id>".
 // `first` is searched on every run in its order, and `rotate` starts one place later each day. `ours` 2026-12-26
 export type AbroadPlace = { name: string; geo: string }
-export type Abroad = { queries: readonly string[]; first: readonly AbroadPlace[]; rotate: readonly AbroadPlace[]; pages_per_run: number; keep_per_run: number }
+export type Abroad = { queries: readonly string[]; first: readonly AbroadPlace[]; rotate: readonly AbroadPlace[]; pages_per_run: number; keep_per_run: number
+  adjacent_titles: readonly string[]; work_rights: readonly string[] } // both optional: title patterns that also count abroad, and the countries that need no sponsor
 function abroadOf(t: unknown): Abroad | null {
   if (t === undefined) return null
   if (!isDict(t)) return fail('[abroad] must be a table')
@@ -455,7 +462,28 @@ function abroadOf(t: unknown): Abroad | null {
     return m ? { name: m[1].trim(), geo: m[2] } : fail(`key abroad.${k} needs "<name>|<LinkedIn geo id>", found ${reprv(x)}`)
   })
   const int = (k: string): number => (Number.isInteger(t[k]) && (t[k] as number) > 0 ? t[k] as number : fail(`key abroad.${k} must be a whole number above 0`))
-  return { queries: list('queries'), first: places('first'), rotate: places('rotate'), pages_per_run: int('pages_per_run'), keep_per_run: int('keep_per_run') }
+  return { queries: list('queries'), first: places('first'), rotate: places('rotate'), pages_per_run: int('pages_per_run'), keep_per_run: int('keep_per_run'),
+    adjacent_titles: patterns(t['adjacent_titles'] === undefined ? [] : list('adjacent_titles')), work_rights: t['work_rights'] === undefined ? [] : list('work_rights') }
+}
+function patterns(xs: string[]): string[] {
+  for (const x of xs) try { new RegExp(x, 'iu') } catch { fail(`key abroad.adjacent_titles holds a bad pattern: ${x}`) }
+  return xs
+}
+
+// [country_boards] is optional: the country job portals `/hunt --abroad` reads. PORTAL_NAMES are the ones country-boards.ts has a reader for. `stated` 2026-12-28
+export const PORTAL_NAMES = ['japan_dev', 'relocate_me', 'arbeitnow'] as const
+export type PortalName = typeof PORTAL_NAMES[number]
+export type CountryBoards = { portals: readonly PortalName[]; terms: readonly string[]; max_rows_per_run: number; max_requests_per_run: number; posted_within_days: number; under_floor_titles: readonly string[] }
+// Does scores.cb_match_floor hold for this title? One that holds a word of country_boards.under_floor_titles passes under it. `stated` 2026-12-08
+export const cbFloorHolds = (title: string): boolean => !cfg().country_boards?.under_floor_titles.some((w) => new RegExp(`(?<![\\p{L}\\p{N}])${w.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')}(?![\\p{L}\\p{N}])`, 'iu').test(title))
+function countryBoardsOf(t: unknown): CountryBoards | null {
+  if (t === undefined) return null
+  if (!isDict(t)) return fail('[country_boards] must be a table')
+  const list = (k: string): string[] => (Array.isArray(t[k]) && (t[k] as unknown[]).every((x) => typeof x === 'string' && x.trim()) ? t[k] as string[] : fail(`key country_boards.${k} must be a list of strings`))
+  const int = (k: string): number => (Number.isInteger(t[k]) && (t[k] as number) > 0 ? t[k] as number : fail(`key country_boards.${k} must be a whole number above 0`))
+  const bad = list('portals').find((p) => !(PORTAL_NAMES as readonly string[]).includes(p))
+  if (bad) return fail(`country_boards.portals names ${bad}. The engine reads: ${PORTAL_NAMES.join(', ')}`)
+  return { portals: list('portals') as PortalName[], terms: list('terms'), max_rows_per_run: int('max_rows_per_run'), max_requests_per_run: int('max_requests_per_run'), posted_within_days: int('posted_within_days'), under_floor_titles: t['under_floor_titles'] === undefined ? [] : list('under_floor_titles') }
 }
 
 // The validated inputs as a frozen Config.
@@ -513,6 +541,9 @@ export function cfg(): Config {
     semantic_middle_min_match: sc.semantic_middle_min_match,
     ea_match_floor: sc.ea_match_floor,
     ns_match_floor: sc.ns_match_floor,
+    cb_match_floor: sc.cb_match_floor,
+    languages: parseLanguages(d['languages'], fail),
+    country_boards: countryBoardsOf(d['country_boards']),
     waas_send_match_min: sc.waas_send_match_min,
     collapse: { fd: sc.collapse_fd, ai: sc.collapse_ai, level: sc.collapse_level, stack: sc.collapse_stack },
     junior_max_years: sc.junior_max_years,
@@ -551,11 +582,11 @@ export const OVERRIDE_REENTRY: Record<string, ReadonlySet<string>> = {
 // `source` is where the role was found. `channel` is how it gets applied to. A source is live when its
 // lane is in search.live_sources and process/runners/ holds that lane's runner file. `gmail` and the
 // `outreach` channel are legacy values that old rows still carry. No step writes them now.
-export const SOURCES: ReadonlySet<string> = new Set(['linkedin', 'waas', 'naukri', 'naukri_search', 'hirist', 'uplers', 'remote_boards', 'gmail', 'career_page', 'wellfound', 'simplify', 'referral'])
+export const SOURCES: ReadonlySet<string> = new Set(['linkedin', 'waas', 'naukri', 'naukri_search', 'hirist', 'uplers', 'remote_boards', 'country_boards', 'gmail', 'career_page', 'wellfound', 'simplify', 'referral'])
 export const CHANNELS: ReadonlySet<string> = new Set(['easy_apply', 'external_ats', 'waas_message', 'outreach', 'direct', 'unknown'])
 // Row id prefix per source, as in 2026-09-17-LI-002. Older outreach rows used OUTREACH_PREFIX.
 export const PREFIX: Record<string, string> = {
-  linkedin: 'LI', waas: 'WA', gmail: 'GM', naukri: 'NK', naukri_search: 'NS', hirist: 'HR', uplers: 'UP', remote_boards: 'RB', career_page: 'CP', wellfound: 'WF', simplify: 'SI', referral: 'RF',
+  linkedin: 'LI', waas: 'WA', gmail: 'GM', naukri: 'NK', naukri_search: 'NS', hirist: 'HR', uplers: 'UP', remote_boards: 'RB', country_boards: 'CB', career_page: 'CP', wellfound: 'WF', simplify: 'SI', referral: 'RF',
 }
 export const OUTREACH_PREFIX = 'OR'
 
@@ -572,7 +603,7 @@ const inviteFirst = (lanes: readonly string[]): string[] => [...lanes].sort((a, 
 // The keys are lanes: a split source has one runner per lane and none of its own.
 export const RUNNER_FILE: Record<string, string> = {
   'linkedin-ea': 'linkedin-ea.md', 'linkedin-ex': 'linkedin-ex.md', waas: 'workatastartup.md', naukri: 'naukri.md', naukri_search: 'naukri-search.md',
-  hirist: 'hirist.md', uplers: 'uplers.md', remote_boards: 'remote-boards.md', simplify: 'simplify.md', career_page: 'company-sites.md',
+  hirist: 'hirist.md', uplers: 'uplers.md', remote_boards: 'remote-boards.md', country_boards: 'country-boards.md', simplify: 'simplify.md', career_page: 'company-sites.md',
 }
 
 // A lane is what search.live_sources and a /hunt flag name. A split source's easy_apply rows are in its
@@ -609,6 +640,8 @@ export const HELD_PREFIX = 'HELD:'       // a hold for the candidate's review: `
 export const EA_FLOOR_REASON = 'HELD: easy apply floor, outreach works it' // R1 row 9: /outreach roles takes the row, /retro does not list it
 // A naukri_search row under scores.ns_match_floor, the same rule as the Easy Apply floor: /outreach roles may take it, /retro does not list it. `stated` 2026-12-13
 export const NS_FLOOR_REASON = 'HELD: naukri search floor, outreach works it'
+// A country_boards row under scores.cb_match_floor. It is settled, so /retro does not list it. `stated` 2026-12-28
+export const CB_FLOOR_REASON = 'HELD: country portal floor'
 export const DECLINED_PREFIX = 'declined (Not interested):' // ingest's note on a Naukri invite the applier answered with Not interested
 export const HELD_AGED = 'held too long' // ingest age's note on a held row it retired
 // Rules `stated` 2026-12-24. ACCOUNT_SKIP_NOTE and PAY_SKIP_NOTE mark a row ingest skipped by rule, so it may sit at any match.
@@ -800,5 +833,10 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   for (const [section, key] of SCHEMA) {
     out(`  ${(section + '.' + key).padEnd(34)} ${section === 'pay' && key !== 'notice_days_max' ? '(private, not printed)' : pyStr(typed(section, key, raw[section][key]))}\n`)
   }
+  // the optional tables a scorer reads
+  const opt = cfg()
+  for (const [name, l] of Object.entries(opt.languages ?? {})) out(`  ${`languages.${name}`.padEnd(34)} level ${l.level}, apply up to ${l.apply_up_to}${l.say ? `, a form gets: ${l.say}` : ''}\n`)
+  if (opt.languages) out(`  ${'languages, the scale'.padEnd(34)} ${SCALE}\n`)
+  if (opt.abroad?.work_rights.length) out(`  ${'abroad.work_rights'.padEnd(34)} ${pyStr([...opt.abroad.work_rights])}\n`)
   return 0
 }

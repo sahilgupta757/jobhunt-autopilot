@@ -172,6 +172,11 @@ portals, then one real abroad run. At most one request every 2 seconds to a port
 3. A role on the sponsor list gets 17 of 20 for reach, between "says it sponsors" (20) and "says nothing" (14).
 4. Portal roles need a match of 60 or more, and may be up to 30 days old when first found.
 
+## Found while planning
+
+Relocate.me asks for an account to apply on some jobs, so those rows are held with that reason. Arbeitnow gives a city and no country, so the engine keeps a
+list of large cities by country, and a role whose place it cannot tell is left out and counted.
+
 ## Left to the builder
 
 File layout, how page results are remembered, and the exact normalising of company names.

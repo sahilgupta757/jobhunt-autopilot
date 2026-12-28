@@ -46,7 +46,7 @@ its only writer, and it writes under a lock on `L/.ingest.lock`. An agent never 
 | `channel` | How it gets applied to. One of `CHANNELS`. Extract replaces an empty or `unknown` value | ingest sweep, ingest extract |
 | `company`, `role` | As the posting gives them | ingest sweep |
 | `location`, `work_mode` | From the card. Extract fills them when the sweep left them empty | ingest sweep, ingest extract |
-| `batch` | The source's batch label, such as a Work at a Startup YC batch. For `remote_boards` it is the board's name: Remote OK, Himalayas, Remotive or We Work Remotely. `ours` 2026-11-10 | ingest sweep |
+| `batch` | The source's batch label, such as a Work at a Startup YC batch. For `country_boards` it is the portal's name. For `remote_boards` it is the board's name: Remote OK, Himalayas, Remotive or We Work Remotely. `ours` 2026-11-10 | ingest sweep |
 | `salary_band`, `salary_period` | Pay as published, and whether it is yearly, monthly, `hour` or unmarked | ingest sweep |
 | `prelim` | Integer from `engine.ts prelim`. It orders the queue and never drops a row | ingest sweep |
 | `match` | Sum of the five components, 0 to 100 | ingest triage |
@@ -82,7 +82,7 @@ ingest writes these note fragments, so a reader can search for them:
 - `sent by hand <YYYY-MM-DD>: <reason>` when `ingest sent` marks a row the candidate sent themselves as `applied`.
 - `reopened <YYYY-MM-DD>: <reason>` when `ingest reopen` sends a skipped row back to triage.
 - `aged out, never reached` (`AGED_NOTE`) when `ingest age` skips a stale `new` row.
-- `posting older than the apply cutoff, <n> days` (`POSTED_AGED_NOTE`) when `ingest age`, run for a hunt session, skips an open row whose `posted_at` is more than `budgets.apply_posted_within_days` days old. `stated` 2026-12-14
+- `posting older than the apply cutoff, <n> days` (`POSTED_AGED_NOTE`) when `ingest age`, run for a hunt session, skips an open row (a `country_boards` row counts from `date_found`) whose `posted_at` is more than `budgets.apply_posted_within_days` days old. `stated` 2026-12-14
 - `declined (Not interested): <reason>` (`DECLINED_PREFIX`) when an apply file with outcome `declined` closes a Naukri invite.
 
 `engine.ts validate` refuses the file when any of these hold:
@@ -400,7 +400,7 @@ names it under `## Resume variants`. Older rows may still point at a built `<id>
 | Closed statuses | `CLOSED` | `dropped`, `skipped`. These rows may have an empty channel |
 | Statuses each stage works | `STAGE_STATUS` | extract `new`; triage `extracted`; apply `ready` and `scored` |
 | Override re-entry | `OVERRIDE_REENTRY` | extract also takes `dropped`, `skipped` and `wrong_job` rows with `override=yes` and `reviewed` empty |
-| Sources | `SOURCES` | `linkedin`, `waas`, `naukri`, `naukri_search`, `hirist`, `uplers`, `remote_boards`, `gmail`, `career_page`, `wellfound`, `simplify`, `referral`. `gmail` is kept for older rows only |
+| Sources | `SOURCES` | `linkedin`, `waas`, `naukri`, `naukri_search`, `hirist`, `uplers`, `remote_boards`, `country_boards`, `gmail`, `career_page`, `wellfound`, `simplify`, `referral`. `gmail` is kept for older rows only |
 | Runner files | `RUNNER_FILE` | The runner in `process/runners/` for each lane that has one. A lane is live when it is in `search.live_sources` and its runner exists |
 | Split lanes | `SPLIT_LANES` | `linkedin` is lanes `linkedin-ea` (`easy_apply` rows) and `linkedin-ex` (every other channel). Rows keep `source=linkedin`. Any other source is one lane under its own name |
 | Channels | `CHANNELS` | `easy_apply`, `external_ats`, `waas_message`, `outreach`, `direct`, `unknown`. `outreach` is kept for older rows only |
@@ -530,7 +530,7 @@ It also refuses a `scored` decision on an `easy_apply` row whose `match` is unde
 That row is written `skipped` with the reason `HELD: easy apply floor, outreach works it`
 (`EA_FLOOR_REASON`). `/retro` does not count it under `Skipped under a HELD:`, and `outreach roles`
 takes it as a due role. `stated` 2026-11-22
-It also refuses a `scored` decision on a `naukri_search` row (id holds `-NS-`) whose `match` is under `scores.ns_match_floor`. That row is written `skipped` with a `HELD:` reason. `stated` 2026-12-03
+It also refuses a `scored` decision on a `country_boards` row (id holds `-CB-`) whose `match` is under `scores.cb_match_floor`. That row is written `skipped` with the reason `HELD: country portal floor`. `stated` 2026-12-28 It also refuses a `scored` decision on a `naukri_search` row (id holds `-NS-`) whose `match` is under `scores.ns_match_floor`. That row is written `skipped` with a `HELD:` reason. `stated` 2026-12-03
 
 ## 4. The session folder
 

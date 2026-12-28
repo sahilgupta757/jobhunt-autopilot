@@ -152,8 +152,9 @@ const cellOf = (v: unknown): string => (pyTruthy(v) ? pyStr(v) : '')
 
 const isDict = (v: unknown): v is Dict => validate.isPlainObject(v)
 
-// The channel of one prospects.csv row, or '' when the file or the row is missing.
-function rowChannel(rowId: unknown): string {
+// One cell of one prospects.csv row, or '' when the file or the row is missing.
+const rowChannel = (rowId: unknown): string => rowCell(rowId, 'channel')
+function rowCell(rowId: unknown, col: string): string {
   let text: string
   try {
     text = decodeStrict(readFileSync(C.PROSPECTS))
@@ -162,7 +163,7 @@ function rowChannel(rowId: unknown): string {
     return ''
   }
   for (const r of readDicts(text).rows) {
-    if (r['id'] === rowId) return pyStrip(r['channel'] || '')
+    if (r['id'] === rowId) return pyStrip(r[col] || '')
   }
   return ''
 }
@@ -236,6 +237,10 @@ export function checkStageData(stage: string, d: unknown): string[] {
       if (match < c.ns_match_floor && /-NS-/.test(sv(d['id']))) {
         errs.push(`'scored' on a naukri_search row needs match >= ${c.ns_match_floor}: write ` +
                   `'skipped' with the reason ${repr(C.NS_FLOOR_REASON)}`)
+      }
+      if (match < c.cb_match_floor && /-CB-/.test(sv(d['id'])) && C.cbFloorHolds(rowCell(d['id'], 'role'))) {
+        errs.push(`'scored' on a country_boards row needs match >= ${c.cb_match_floor}: write ` +
+                  `'skipped' with the reason ${repr(C.CB_FLOOR_REASON)}`)
       }
       if (match < c.waas_send_match_min && rowChannel(d['id']) === 'waas_message') {
         errs.push(`'scored' on a waas_message row needs match >= ${c.waas_send_match_min}: write ` +
@@ -1025,7 +1030,8 @@ export function age(dryRun = false, out?: Out, huntSession: string | null = null
       // row the candidate released or reopened was their decision, so both stay. `stated` 2026-12-14
       if (huntSession && POSTED_OPEN.has(r['status'] as string) && r['source'] !== C.INVITE_SOURCE && pyStrip(r['posted_at'] || '') &&
           !/\b(released|reopened) \d{4}-\d{2}-\d{2}/u.test(r['notes'] || '') && dedupe.reservationFor(r['id'] as string) === null) {
-        const days = since(r['posted_at'] || '')
+        // A country portal keeps jobs open for months, so its row counts the days since the hunt found it. `stated` 2026-12-28
+        const days = since((r['source'] === 'country_boards' ? r['date_found'] : r['posted_at']) || '')
         if (days !== null && days > cfg.apply_posted_within_days) {
           r['status'] = 'skipped'
           note(r, `${C.POSTED_AGED_NOTE}, ${days} days`)

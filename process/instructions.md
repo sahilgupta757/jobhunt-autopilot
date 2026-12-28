@@ -174,7 +174,9 @@ The two LinkedIn lanes have a script too, and it runs in the background. Before 
 
 `/hunt --abroad` runs the same two LinkedIn lanes with `--abroad` added to the `li-harvest.ts hunt-sweep` call and no `--lane`. The script then searches the places in the `[abroad]` table of `inputs.toml` in place of the home geo, within `abroad.pages_per_run` and `abroad.keep_per_run`, and marks the lanes' Sweeps lines `abroad yes`, so the home hunts' posting windows ignore the run. It never uses the guest endpoints, and no sweep agent runs for it, whatever its lines say. Everything after the sweep is the same as in any hunt. The matcher follows `## Roles abroad` in `P/match-rubric.md`. `stated` 2026-12-26 for the run, `ours` for how it works
 
-`/hunt --abroad` also works lane `naukri_search`, when it is live, after LinkedIn. `stated` 2026-12-28 Once the LinkedIn script has exited and its lines are acted on, the parent runs `node process/tools/naukri.ts search-sweep --session <S> --abroad`, on the same terms as the home `search-sweep`. It searches each `[abroad]` place in the same order with the `[abroad]` queries, one page each, within `naukri_search.max_queries_per_run`, `abroad.keep_per_run` and `budgets.apply_posted_within_days`. Naukri pads a place it has few jobs for with jobs in India, so the script keeps only a job whose location names the place. It marks the Sweeps line `abroad yes` and each row's notes `abroad search: <place>`. Act on its `NS-SWEEP` line as for the home search, except that a `fallback` dispatches no sweep agent: note it under Flags. The recruiter invites are not read. The LinkedIn cooldown does not stop this lane, so an abroad run under the cooldown works Naukri alone. `ours` 2026-12-28
+`/hunt --abroad` also works lane `naukri_search`, when it is live, after LinkedIn. `stated` 2026-12-28 Once the LinkedIn script has exited and its lines are acted on, the parent runs `node process/tools/naukri.ts search-sweep --session <S> --abroad`, on the same terms as the home `search-sweep`. It searches each `[abroad]` place in the same order with the `[abroad]` queries, one page each, within `naukri_search.max_queries_per_run`, `abroad.keep_per_run` and `budgets.apply_posted_within_days`. Naukri pads a place it has few jobs for with jobs in India, so the script keeps only a job whose location names the place. It marks the Sweeps line `abroad yes` and each row's notes `abroad search: <place>`. Act on its `NS-SWEEP` line as for the home search, except that a `fallback` dispatches no sweep agent: note it under Flags. The recruiter invites are not read. The LinkedIn cooldown does not stop this lane, so an abroad run under the cooldown works Naukri and the portals. `ours` 2026-12-28
+
+`/hunt --abroad` then works lane `country_boards`, when it is live, after Naukri. `stated` 2026-12-28 At the start of the run, before any scoring, the parent runs `node process/engine.ts --session <S> sponsors refresh`, which renews the visa sponsor lists when they are a week old. After the Naukri call it runs `session started s-country_boards`, then `node process/engine.ts --session <S> country-boards sweep` as one Bash call with a timeout of 480000 milliseconds, then `session tick --returned s-country_boards`. It notes each `PORTAL FAILED` and `SPONSOR LIST FAILED` line under Flags. No sweep agent runs for the lane. It is swept in an abroad run only, but a home hunt may still score and apply to the rows an abroad run left. `process/runners/country-boards.md` holds the rest. `ours` 2026-12-28
 
 While the LinkedIn sweep runs, the parent goes on with every other lane: the Naukri script, the other sweep agents, `boards sweep` and step 3. The sweep waits 30 to 60 seconds before each page and each JD, so it can run for its whole 1800-second budget and about 5 minutes of grace. A wait for the profile or for the search hour comes on top of that, up to 50 minutes, so the call never runs in the foreground, where a Bash call ends at 10 minutes. `ours` 2026-12-27 The script stages each sweep file whole, so a tick that runs meanwhile ingests only finished files. When its exit notice arrives, the parent reads the output file and acts on each `LH-SWEEP` and `LH-OFF` line as above. For a lane that printed `ok`, `partial` or `security`, it runs `session tick --returned s-<lane>`. That tick ingests the lane's sweep files, so its rows reach the matcher queue and 3a-1. A `fallback` lane keeps its tag for the sweep agent, which the parent dispatches then. `stated` 2026-11-26
 
@@ -231,7 +233,7 @@ tailoring before matching. It stops at the `concurrency.*` caps. It lists `dispa
 with a `tag`, `agent`, `model`, `lane` and `row`. It also prints `go_ahead`, `drained`, `in_flight`,
 `background`, `held` and `held_back`.
 
-A `matcher` item for a `linkedin-ea` or `linkedin-ex` row goes to `process/tools/li-score.ts` first, as 3a says,
+A `matcher` item for a `linkedin-ea`, `linkedin-ex` or `country_boards` row goes to `process/tools/li-score.ts` first, as 3a says,
 and to the agent only when the script hands the row back. `stated` 2026-11-26
 
 Send every dispatch item from one tick as Agent calls in one message, in the background. Use the
@@ -288,7 +290,9 @@ The brief is the tick's `row`. It carries `role_file`, the path to write, and `r
 command creates the role file. When it does not exist, the matcher writes it from the skeleton in
 `process/contracts.md` section 1. `ours` 2026-10-12
 
-#### 3a-1: LinkedIn rows, script first
+#### 3a-1: LinkedIn and country portal rows, script first
+
+Everything below that says LinkedIn row covers a `country_boards` row too, because its JD is saved. `ours` 2026-12-28
 
 `process/tools/li-score.ts` replaces the matcher agent for `linkedin-ea` and `linkedin-ex` rows with one text `claude -p` Sonnet call a role. `stated` 2026-11-26
 The matcher agent stays as the fallback.
@@ -347,7 +351,7 @@ Easy Apply row the script in 3c-1 writes them, and the hunt writes neither.
 
 The tick claims applying rows in lane turns. Overrides and `naukri` invite rows come first and whole, because
 the Naukri lane runs first. After them it takes one row from each lane in turn, such as one `hirist`, one `uplers`,
-one `linkedin-ex` and one `linkedin-ea`, then `remote_boards` and `career_page`, and round again. A lane
+one `linkedin-ex` and one `linkedin-ea`, then `remote_boards`, `country_boards` and `career_page`, and round again. A lane
 with no row left drops out of the turn. So one lane's wait, such as a LinkedIn pause, never fills every
 applying slot, and LinkedIn sends are spaced out. Work each tick's applying items in the order it lists
 them. Send its applier Agent calls first, in one message, in the background. Then run its script rows in
@@ -548,6 +552,16 @@ country is a hard filter. A time-zone or working-hours requirement never lowers 
 `reach.waas_foreign_remote_cap`. Read the JD's wording on "Remote", because the live question is
 whether it means anywhere or one country.
 
+An on-site or hybrid role abroad that `P/match-rubric.md` allows earns its reach from sponsorship. `stated` 2026-12-28 for the check, `ours` for the points
+
+1. 20 when the JD or the portal says it sponsors a visa or helps with the move.
+2. 17 when it is silent and the row's `sponsor list:` line says `listed as`.
+3. 14 when it is silent otherwise. `not found` and `no sponsor list` decide nothing, because a firm may be listed under another legal name.
+4. 20 in a country in `abroad.work_rights`, where the candidate needs no sponsor, and there the JD's words on sponsorship never drop the role.
+
+`li-score.ts` puts the `sponsor list:` line in its prompt. The matcher agent runs `node process/engine.ts sponsors check --country "<the place in the row's abroad search note>"
+--company "<company>"` for an abroad row. A JD that refuses sponsorship is still dropped when the employer is listed.
+
 The matcher also gives a semantic score: how much of the work the JD describes the portfolio shows,
 read against `P/work-portfolio.md`. It is a judgement about the work itself, not keyword overlap.
 Closeness to the work part 1 names belongs to part 1, not to semantic. `ours` 2026-10-12 The matcher
@@ -574,7 +588,7 @@ wording wins. Any other row that also fires goes in the role file's Score breakd
 | 4 | Semantic is under `scores.semantic_floor` | `wrong_job` |
 | 5 | The money rule is ambiguous | `skipped`, reason starts `HELD:` |
 | 6 | A `waas_message` role has `match` under `scores.waas_send_match_min` | `skipped`, reason `HELD: below founder send bar` |
-| 7 | An `easy_apply` role has `match` under `scores.ea_match_floor`, or a `naukri_search` role under `scores.ns_match_floor` (`stated` 2026-12-13) | `skipped`, reason `HELD: easy apply floor, outreach works it` or `HELD: naukri search floor, outreach works it` |
+| 7 | An `easy_apply` role has `match` under `scores.ea_match_floor`, a `naukri_search` role under `scores.ns_match_floor` (`stated` 2026-12-13), or a `country_boards` role under `scores.cb_match_floor` (`stated` 2026-12-28), unless its title holds a word of `country_boards.under_floor_titles` | `skipped`, reason `HELD: easy apply floor, outreach works it` `HELD: naukri search floor, outreach works it` or `HELD: country portal floor` |
 | 8 | None of the above | `scored` |
 
 No other ground turns a role down. A low `match`, a low part score, a hidden client, work for the
@@ -610,7 +624,11 @@ These are the only grounds on which a sweep may drop a row. Each is a fact no JD
   count is intern level and drops. A bare "Associate" title is not a level mismatch. `ours`
   2026-10-12 for the wording
 - The JD body states a minimum of years of experience above `scores.candidate_total_years` plus `scores.senior_gap_years`. Skip the role in triage with `hard_fail` "stated minimum of N years is above the candidate's years plus the senior gap", and never score and hold it. Only a stated minimum counts: a range's lower end, or "N+ years". The JD body decides, and a sweep never drops a row on years. Naukri invites are exempt, as for the other hard filters. `0` in `scores.senior_gap_years` turns it off. `stated` 2026-12-14
-- The JD makes another language a hard requirement.
+- The JD needs a language above what the candidate takes. `languages.<name>.apply_up_to` in the configuration is the highest level a role may ask for, on the scale printed
+  there. A language that is not listed is not taken at all. A level at or under it passes. When it is above `level`, name the gap in the role file and never lower a score for it.
+  `stated` 2026-12-28 A language named as required with no level counts as `business`, unless the advert offers lessons or support for learning it: then it counts as
+  `conversational`. `stated` 2026-12-28 An advert written mainly in another language counts as `business` in that language. `ours` 2026-12-28 "A plus", "nice to have" and "or English"
+  are no requirement. A profile with no `[languages]` takes English alone.
 - The advert is a staffing-agency pipeline advert: it collects resumes and describes no real role. A
   recruiting marketplace, staffing firm or consultancy that posts a real role is an aggregator
   listing and takes the penalty, whether or not it names its client. A hidden client is never a
@@ -1197,6 +1215,7 @@ later retro can set the speed against the replies. This rule does not touch the 
 | `hirist` | live, lane `hirist`, search results, one-click Apply with the profile's stored resume `stated` 2026-11-09 | `direct` | `hirist.md` |
 | `uplers` | live, lane `uplers`, search results, Apply Now with the profile's stored resume, no score exemption `stated` 2026-12-02 | `direct` | `uplers.md` |
 | `remote_boards` | live, lane `remote_boards`, four public remote board feeds harvested by `boards sweep` `stated` 2026-11-10 | `external_ats` | `remote-boards.md` |
+| `country_boards` | live, lane `country_boards`, job portals of one country or region, read by `country-boards sweep` in an abroad run only `stated` 2026-12-28 | `external_ats` | `country-boards.md` |
 | `simplify` | dormant, sync only | none | `simplify.md` |
 | `career_page` | live, no harvest yet, rows from `outreach jobs` `stated` 2026-10-23 | `external_ats`, `direct` | `company-sites.md` |
 | `wellfound` | planned | `external_ats` | none yet |

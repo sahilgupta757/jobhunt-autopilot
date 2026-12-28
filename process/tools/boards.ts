@@ -71,7 +71,7 @@ export function boardInputs(): Boards {
 // ---------------------------------------------------------------- text
 
 const ENT: Record<string, string> = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }
-function decodeEntities(s: string): string {
+export function decodeEntities(s: string): string {
   return s.replace(/&(?:#(\d+)|#x([0-9a-f]+)|([a-z]+));/giu, (m, d: string, h: string, n: string) => {
     if (d || h) { try { return String.fromCodePoint(d ? Number(d) : parseInt(h, 16)) } catch { return m } }
     return ENT[n.toLowerCase()] ?? m
@@ -83,7 +83,7 @@ function fixMojibake(s: string): string {
   return fixed.includes('�') ? s : fixed
 }
 // shortcut: regex tag strip, not an HTML parser; upgrade if a JD reads garbled
-function htmlToText(html: string): string {
+export function htmlToText(html: string): string {
   let s = html.replace(/<(script|style)[\s\S]*?<\/\1>/giu, '').replace(/<(br|\/p|\/div|\/li|\/h\d|\/tr)\s*\/?>/giu, '\n').replace(/<li[^>]*>/giu, '- ').replace(/<[^>]+>/gu, '')
   s = decodeEntities(s)
   s = fixMojibake(s)
@@ -194,8 +194,14 @@ export function parseFeed(feed: string, body: string): { jobs: Job[]; raw: numbe
 
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 let requests = 0
-async function get(url: string): Promise<string> {
-  if (requests) await sleep(REQUEST_GAP_MS)
+const nextAt = new Map<string, number>()
+export const requestCount = (): number => requests
+// One paced GET, shared with country-boards.ts.
+export async function get(url: string): Promise<string> {
+  const host = new URL(url).host
+  const at = Math.max(Date.now(), (nextAt.get(host) ?? 0))
+  nextAt.set(host, at + REQUEST_GAP_MS) // the gap is for each site, so different sites may be read side by side
+  if (at > Date.now()) await sleep(at - Date.now())
   requests++
   const res = await fetch(url, { headers: { 'User-Agent': USER_AGENT, Accept: 'application/json, application/rss+xml, application/xml;q=0.9' }, signal: AbortSignal.timeout(TIMEOUT_MS) })
   if (res.status !== 200) throw new Error(`HTTP ${res.status}`)
@@ -229,13 +235,27 @@ async function harvest(feed: string, b: Boards, within: (j: Job) => boolean): Pr
 
 // ---------------------------------------------------------------- the sweep
 
-const sha12 = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 12)
-const keyOf = (c: string, r: string): string => `${normaliseCompany(c)}|${normaliseRole(r)}`
+export const sha12 = (s: string): string => createHash('sha256').update(s).digest('hex').slice(0, 12)
+export const keyOf = (c: string, r: string): string => `${normaliseCompany(c)}|${normaliseRole(r)}`
 const today = (): string => strftime('%Y-%m-%d')
 
 function jdText(j: Job): string {
   const head = [`Board: ${LABEL[j.feed]}`, `Location: ${j.location}`, ...j.jd].filter((l) => !/:\s*$/u.test(l))
   return [`<!-- source: ${j.link}, read ${today()} -->`, ...head, '', htmlToText(j.description)].join('\n') + '\n'
+}
+
+// Words are compared with spaces and hyphens squeezed out, so the term backend also takes Back-end and Back End. `ours` 2026-12-13
+const squash = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
+// Does a title hold every word of one of the terms? country-boards.ts uses it too.
+export function titleMatcher(list: readonly string[]): (title: string) => boolean {
+  const terms = list.map((t) => t.split(/\s+/u).map(squash).filter(Boolean))
+  return (title) => {
+    const role = squash(title)
+    // A term word of 3 letters or fewer must be a whole word, or end one in capitals as in GenAI, or ai would take Maintenance. `ours` 2026-12-23
+    const hit = (w: string): boolean => w.length > 3 ? role.includes(w)
+      : new RegExp(`(?<![\\p{L}\\p{N}])${w}s?(?![\\p{L}\\p{N}])`, 'iu').test(title) || new RegExp(`${w.toUpperCase()}(?![\\p{L}\\p{N}])`, 'u').test(title)
+    return terms.some((t) => t.every(hit))
+  }
 }
 
 export async function sweep(dry: boolean, out: Out): Promise<number> {
@@ -247,9 +267,7 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
   try { const d: unknown = JSON.parse(readFileSync(stamp, 'utf8')); if (isTable(d)) fetched = d as Record<string, string> } catch { /* none yet */ }
   const cutoff = Date.now() - b.posted_within_days * 86_400_000
   const within = (j: Job): boolean => j.posted >= cutoff
-  // Words are compared with spaces and hyphens squeezed out, so the term backend also takes Back-end and Back End. `ours` 2026-12-13
-  const squash = (s: string): string => s.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '')
-  const terms = b.terms.map((t) => t.split(/\s+/u).map(squash).filter(Boolean))
+  const wanted = titleMatcher(b.terms)
   const results: Result[] = []
   for (const feed of b.feeds) {
     const age = (Date.now() - Date.parse(fetched[feed] ?? '')) / 3_600_000
@@ -272,11 +290,7 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
   for (const r of results) {
     r.jobs = r.jobs.filter((j) => {
       if (!within(j)) return false
-      const role = squash(j.role)
-      // A term word of 3 letters or fewer must be a whole word, or end one in capitals as in GenAI, or ai would take Maintenance. `ours` 2026-12-23
-      const hit = (w: string): boolean => w.length > 3 ? role.includes(w)
-        : new RegExp(`(?<![\\p{L}\\p{N}])${w}s?(?![\\p{L}\\p{N}])`, 'iu').test(j.role) || new RegExp(`${w.toUpperCase()}(?![\\p{L}\\p{N}])`, 'u').test(j.role)
-      if (!terms.some((t) => t.every(hit))) return false
+      if (!wanted(j.role)) return false
       const k = keyOf(j.company, j.role)
       const first = seen.get(k)
       if (first) { first.notes.push(`also on ${LABEL[j.feed]} ${j.link}`); dupes++; return false }

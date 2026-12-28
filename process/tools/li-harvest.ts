@@ -17,6 +17,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, 
 import { join, resolve } from 'node:path'
 import type { Page } from 'playwright-core'
 import * as C from '../constants.ts'
+import { titleBlocked } from '../lib/languages.ts'
 import { engine } from './ea-apply.ts'
 import { canon, readCsv } from './ingest.ts'
 import { launch } from './li-msg.ts'
@@ -243,10 +244,9 @@ const ADJ_ROLE = /engineer|architect|developer|scientist|lead|manager|specialist
 // A hard filter a card can show: the title says intern, trainee or fresher. Every other hard filter needs the JD, so it stays with scoring.
 const JUNIOR = /(^|[^a-z])(intern|interns|internship|internships|trainee|trainees|fresher|freshers)([^a-z]|$)/i
 
-// Abroad only. A title in Japanese or Chinese script, or one that names JLPT N1 or N2 or a bilingual role, needs a language the card already shows.
-// A plain software, backend, platform or forward deployed title counts as adjacent, because teams abroad seldom put the stack in it. `ours` 2026-12-26
-export const NEEDS_LANGUAGE = /[\u3040-\u30ff\u4e00-\u9fff]|(^|[^a-z0-9])n[12]([^a-z0-9]|$)|bilingual/i
-export const PLAIN_ABROAD = /(software|back[- ]?end|platform|full[- ]?stack)\s+(engineer|developer)|forward.?deployed/i
+// Abroad only. A title that already shows a language need above the candidate's [languages] levels is left out before its JD costs a view.
+// A title matching abroad.adjacent_titles counts as adjacent, because teams abroad seldom put the specialism in it. `stated` 2026-12-28
+const plainAbroad = (title: string, a: C.Abroad): boolean => a.adjacent_titles.some((p) => new RegExp(p, 'iu').test(title))
 
 const normKw = (q: string) => q.replace(/"/g, '').toLowerCase().replace(/\s+/g, ' ').trim()
 // shortcut: R2 name normalisation by rule, not by reading. Strips brackets, "in India", a trailing country and "-ad".
@@ -531,9 +531,9 @@ async function sweepRun(lanes: Lane[], mkSrc: (window: string) => Src, outOf: (l
         const to: Lane | null = c.ea === undefined ? (exIn && al.has(c.id) ? null : lanes[0]) : c.ea ? 'linkedin-ea' : 'linkedin-ex'
         const lane = to && lanes.includes(to) ? to : null
         const rec = recs.get(lane ?? lanes[0])!
-        const foreign = !!abroad && NEEDS_LANGUAGE.test(c.title)
+        const foreign = !!abroad && titleBlocked(c.title, conf.languages)
         const on = !foreign && re.test(c.title)
-        const near = (ADJ_AI.test(c.title) && ADJ_ROLE.test(c.title)) || (!!abroad && PLAIN_ABROAD.test(c.title))
+        const near = (ADJ_AI.test(c.title) && ADJ_ROLE.test(c.title)) || (!!abroad && plainAbroad(c.title, abroad))
         const adjacent = !on && !foreign && (adj.get(lane ?? lanes[0]) ?? 0) < ADJACENT_MAX && near && !JUNIOR.test(c.title)
         if (!on && !adjacent) { rec.discarded++; if (rec.discarded_titles.length < 50) rec.discarded_titles.push(c.title); continue }
         seen.add(c.id)
