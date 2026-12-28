@@ -254,8 +254,13 @@ Only `my-profile/` may hold a person's facts. Nothing in `process/`, `.claude/` 
 may name a candidate, an employer of theirs or an account they hold. If engine code needs such a
 fact, move it into the profile and read it from there.
 
-## One engine on master, one profile in my-profile/
+## One engine on main, one profile in my-profile/
 
-Master carries the engine and `my-profile.example/`, and names nobody. The candidate's profile is the
+`main` on the `origin` remote is this project. All work lands there. The repository it was forked from is the `upstream` remote, and it is
+read-only: never push to it and never open a pull request against it. The two have moved far apart, so never merge `upstream/master` whole. To
+look for something worth having, run `git fetch upstream` and read `git log master..upstream/master`. The local `master` branch marks how far
+upstream has been read. Take a feature only on the candidate's yes, and rewrite it to fit this engine and its rules. `stated` 2026-12-28
+
+`main` carries the engine and `my-profile.example/`, and names nobody. The candidate's profile is the
 one folder `my-profile/`, which is gitignored. A new candidate copies `my-profile.example/` to
 `my-profile/`, and the `/setup` skill does it with them.
