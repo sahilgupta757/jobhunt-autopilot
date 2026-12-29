@@ -72,7 +72,7 @@ Naukri sends the resume stored on the candidate's Naukri profile, as it does for
 - A role whose JD or apply chat asks the candidate to attend a walk-in or in-person drive is never applied to. The matcher drops it with a reason starting `DROP: in-person drive`. An applier that meets the ask after the press, in the JD or a chat panel, answers No or Skip, files no email, and reports it. `stated` 2026-12-02
 - GUESS: the freshness filter is the `jobAge` query parameter with the values 1, 3, 7, 15 and 30. `ours` 2026-12-13
 - The apply chat can ask `Please upload your resume`. Press `I will do it later`, since the Naukri profile already holds a resume. On one form two uploads failed and this button completed the application. `artefact` 2026-12-24, F-83
-- Some postings hold only the section headings (`Role & responsibilities`, `Preferred candidate profile`, `Perks and benefits`) with no body text, in the staged JD and on the live page. The sweep still keeps them, so the matcher should skip such a row as having no JD. `artefact` 2026-12-29, F-95
+- Some postings hold only the section headings (`Role & responsibilities`, `Preferred candidate profile`, `Perks and benefits`) with no body text, in the staged JD and on the live page. `search-sweep` counts such a page as without JD and leaves it out, and a matcher that still meets one skips the row as having no JD. `artefact` 2026-12-29, F-95
 
 ## Open findings
 

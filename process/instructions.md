@@ -2480,15 +2480,18 @@ send. `stated` 2026-12-10 The reader opens no browser. `ours` 2026-12-11
    ```text
    Agent(subagent_type: "post-reader", model: "sonnet", description: "Draft messages to existing connections",
          prompt: "Mode: connections. No browser. Run folder: my-sessions/<run>. Profile folder: <P>.
-                  outreach connections output: <verbatim>. li-msg current lines: <the CURRENT lines, verbatim>. Rules: Never enter credentials. Never claim work the portfolio caveats. Put no pay figure anywhere. Attach only the one resume, as rule 23 of P/reply-rules.md says. A hook or classifier denial is an answer: never repeat the call or reach the same end another way, and report its exact text. Follow R5's register. Follow R14 step O1d of process/instructions.md.")
+                  outreach connections output: <verbatim>. li-msg current lines: <the CURRENT lines, verbatim>. Rules: Never enter credentials. Never claim work the portfolio caveats. Put no pay figure anywhere. Name no role the candidate applied for, never say they applied, and carry no job link and no resume. A hook or classifier denial is an answer: never repeat the call or reach the same end another way, and report its exact text. Follow R5's register. Follow R14 step O1d of process/instructions.md.")
    ```
 
 3. For each pick it writes `R/.stage/outreach/conn-<vanity>.md`. The front-matter is `lane: connections`,
    `channel: message`, `vanity`, `name`, `company`, `asked`, `group` (`accepted`, `referral` or
    `recruiter`) and `about_role: <id>` or `about_post: <url>`. The body follows `### Reply rules for
    prospect drafts` and R5. `## Claims` come from `work-portfolio.md` with its caveats. The draft has no
-   pay. A draft about one role carries the job link and the one resume in `attach`, as rule 23 of
-   `P/reply-rules.md` says. `stated` 2026-12-23
+   pay. Messages to connections are kept apart from applications. The draft names no role the candidate applied
+   for or that is held, never says or implies that they applied, and carries no job link and no `attach`.
+   `about_role` only records why the person was picked. The draft says what kind of role the candidate is looking for,
+   asks whether their team is hiring, and asks for a referral if something fits, as `.claude/agents/post-reader.md`
+   says for each group. `stated` 2026-12-29
 4. Before each pick it runs `outreach check --vanity <vanity> --name "<name>" --company "<company>"`. A pick in group `accepted` exits 2 with
    the status `accepted`, which is expected, so it drafts that pick, except when the row already has a
    pending draft. For the other groups it skips the pick on exit 2, and it skips any pick whose row has a

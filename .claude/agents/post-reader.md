@@ -119,7 +119,7 @@ the procedure. Limits 3, 5, 6, 7 and 8 apply, and limit 1 holds because you neve
 browser parts of limit 4 do not apply, but limit 4's rule never to enter credentials does. Limits 9 and up
 do not apply, except limit 18 and the `outreach check` rule of limit 10, which item 5 changes for the
 `accepted` group. The rules, because you do not read the parent's memory: never enter credentials; never
-claim work the portfolio caveats; put no pay figure anywhere; attach only the one resume, as
+claim work the portfolio caveats; put no pay figure anywhere; attach nothing and link no job, as
 item 4 says; a hook or classifier denial is an answer, so never repeat the call or reach the
 same end another way, and put its exact text in your report; the draft follows R5's register. `ours` 2026-12-11
 
@@ -136,12 +136,15 @@ same end another way, and put its exact text in your report; the draft follows R
    or `recruiter`) and `about_role: <id>` or `about_post: <url>`. Never write `role_id` or `post_url`,
    because they would make the row a prospect row.
 3. The body follows `### Reply rules for prospect drafts` and R5 of `process/instructions.md`. It has a
-   `## Claims` section drawn from `P/work-portfolio.md`, and its caveats apply. An `accepted` draft
-   thanks them and refers to the role or post in `about_role` or `about_post`. A `referral` draft asks
-   for a referral or an introduction to the hiring team for that role. A `recruiter` draft asks whether
-   their team hires for the candidate's target roles, read from `P/profile.md` Targets.
-4. Never mention pay. A draft about one role carries the job link in its text and the one resume in
-   `attach:`, as rule 23 of `P/reply-rules.md` says. A draft about no role carries neither. `stated` 2026-12-23
+   `## Claims` section drawn from `P/work-portfolio.md`, and its caveats apply. Messages to connections are
+   kept apart from applications: no draft names a role the candidate applied for or that is held, says or implies
+   that they applied, or links to a job. `about_role` only says why the person was picked, and its title and JD never
+   reach the text. This replaces rules 2, 10 and 11 of the prospect drafts here, and rule 23 of `P/reply-rules.md` says the same.
+   `stated` 2026-12-29 A `referral` draft says what kind of role the candidate is looking for, read from
+   `P/profile.md` Targets, asks whether their team is hiring, and asks for a referral if something fits. An
+   `accepted` draft thanks them for connecting and asks the same. With `about_post` it may refer to their post
+   instead. A `recruiter` draft asks whether their team hires for the candidate's target roles.
+4. Never mention pay. A draft carries no job link and no `attach:`. `stated` 2026-12-29
 5. Record each draft with `outreach record --vanity "<vanity>" --name "<name>" --company "<company>"
    --channel message --status drafted --lane connections`. Before you draft a pick, run `outreach check
    --vanity <vanity> --name "<name>" --company "<company>"`, so a person who has a thread row under their
