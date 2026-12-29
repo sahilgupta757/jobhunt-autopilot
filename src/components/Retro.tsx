@@ -13,6 +13,7 @@ import { AnswerForm, jobLine } from './HeldActions.tsx'
 import { Chip, FitBar, StateLabel, Tile } from './Chip.tsx'
 import { EmptyState, ListDetail, ListRow } from './ui.tsx'
 import { label, pct, shortDate } from './format.ts'
+import { wasApplied } from '../data/board.ts'
 import { KIND_TONE, waitingFor } from './Today.tsx'
 
 // The Retro view, laid out as an outbox: the questions that block roles on the left, the chosen one on the right,
@@ -315,7 +316,7 @@ function Detail({ item, done, jobs, opened, onOpen, onDone }: {
 
 // How a resolved row ended, from the ledger the page loaded.
 function ended(c: Card): string {
-  if (c.column === 'applied') return c.appliedDate ? `Applied ${shortDate(c.appliedDate.slice(0, 10))}` : 'Applied'
+  if (wasApplied(c)) return c.appliedDate ? `Applied ${shortDate(c.appliedDate.slice(0, 10))}` : 'Applied'
   if (c.column === 'dropped') return c.dropReason ? `${c.dropReason.type}${c.dropReason.text ? `: ${c.dropReason.text}` : ''}` : 'Dropped'
   if (c.ledgerStatus === 'account') return 'Needs an account'
   return c.column === 'new' ? 'Back in New' : 'Back in Processing'

@@ -129,6 +129,7 @@
 .loc small { flex: none; color: var(--text-3); font-size: 11.5px; }
 .status-cell { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .status-cell .reason { overflow: hidden; color: light-dark(#a8620a, var(--wait)); font-size: 11.5px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.status-cell .reason.quiet { color: var(--text-3); }
 .date-cell { color: var(--text-2); font-size: 12.5px; white-space: nowrap; }
 
 /* Board: white lanes parted by hairlines, a caps header with a count, and a ring card for each role */
@@ -136,8 +137,10 @@
 .column { display: flex; flex-direction: column; flex: 0 0 296px; min-width: 0; border-right: 1px solid var(--line); background: var(--bg); }
 .col-head { display: flex; align-items: center; gap: 8px; height: 40px; margin: 0; padding: 0 var(--gutter); border-bottom: 1px solid var(--line); }
 .col-head .fr-count { margin: 0; }
+.col-note { margin: 0; padding: 10px var(--gutter); border-bottom: 1px solid var(--line); color: var(--text-2); font-size: 12px; line-height: 18px; }
 /* The side padding leaves room for the cards' ring, which the scroller would clip. */
 .col-body { display: flex; flex-direction: column; gap: 8px; padding: 12px; max-height: calc(100vh - 210px); overflow-y: auto; }
+:where(.col-note) + .col-body { max-height: calc(100vh - 267px); } /* two lines of note above it */
 .card {
   display: flex;
   flex-direction: column;

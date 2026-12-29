@@ -13,10 +13,11 @@ interface AppEntry { id: string; folder: string; resume: string; resume_tailored
 
 const COMPONENTS: [string, number][] = [['fd_30', 30], ['ai_25', 25], ['reach_20', 20], ['level_15', 15], ['stack_10', 10]]
 
-// The board's six columns, in All and in every hunt. The engine keeps its finer statuses and lanes, and each maps to one column.
+// The board's columns, in All and in every hunt. The engine keeps its finer statuses and lanes, and each maps to one column.
 // A held row goes to Pair instead of Held when it waits on the candidate doing something themselves (needsPair). `stated` 2026-12-08
 // A row at the `account` status always goes to Pair. `ours` 2026-12-14
-const COLUMNS: readonly string[] = ['new', 'processing', 'held', 'pair', 'applied', 'dropped']
+// An applied row whose response is `rejected` goes to Rejected. The ledger keeps it `applied`, so wasApplied counts it as an application. `stated` 2026-12-29
+const COLUMNS: readonly string[] = ['new', 'processing', 'held', 'pair', 'applied', 'rejected', 'dropped']
 export const COLUMN_OF: Readonly<Record<string, string>> = {
   new: 'new', swept: 'new',
   extracted: 'processing', scored: 'processing', ready: 'processing', queued: 'processing',
@@ -26,6 +27,9 @@ export const COLUMN_OF: Readonly<Record<string, string>> = {
   applied: 'applied', sent: 'applied',
   skipped: 'dropped', wrong_job: 'dropped', dropped: 'dropped',
 }
+
+// An application that was sent, whatever came of it. Every count of applications uses this, never the column alone.
+export const wasApplied = (c: Card): boolean => c.column === 'applied' || c.column === 'rejected'
 
 // The files cannot change without a page reload, and several callers read the same ones, so each is parsed once.
 const parsed = new Map<string, { text: string; rows: Rec[]; problems: string[] }>()
@@ -144,7 +148,7 @@ function buildCard(id: string, key: string, led: Rec | undefined, board: Rec | u
     role: r.role ?? '',
     source: r.source ?? '',
     channel: r.channel ?? '',
-    column: base === 'held' && needsPair(holds, key === 'blocked') ? 'pair' : base,
+    column: base === 'held' && needsPair(holds, key === 'blocked') ? 'pair' : base === 'applied' && r.response === 'rejected' ? 'rejected' : base,
     ledgerStatus: led?.status ?? null,
     match: num(r.match),
     semantic: num(r.semantic),
@@ -155,6 +159,8 @@ function buildCard(id: string, key: string, led: Rec | undefined, board: Rec | u
     link: r.link ?? '',
     dateFound: r.date_found ?? '',
     appliedDate: r.applied_date ?? '',
+    response: (r.response ?? '').trim(),
+    responseDate: r.response_date ?? '',
     missing: missing[id] ?? [],
     jdPaths: [...(app ? [`/my-applications/${app.folder}/jd.md`] : []), `/my-sessions/ledger/roles/${id}.jd.md`],
     resume,
@@ -190,10 +196,10 @@ export function analytics(cards: Card[], session: boolean): Analytics {
     })
   return {
     sources: tally(cards.map((c) => c.source || 'unknown')),
-    lanes: tally(cards.map(laneKey)).map((t) => ({ ...t, applied: cards.filter((c) => laneKey(c) === t.name && c.column === 'applied').length })),
+    lanes: tally(cards.map(laneKey)).map((t) => ({ ...t, applied: cards.filter((c) => laneKey(c) === t.name && wasApplied(c)).length })),
     found: cards.length,
     swept: session ? cards.length : cards.filter((c) => c.column !== 'new').length,
-    applied: cards.filter((c) => c.column === 'applied').length,
+    applied: cards.filter(wasApplied).length,
     avgMatch: scored.length ? Math.round(scored.reduce((s, c) => s + (c.match ?? 0), 0) / scored.length) : null,
     scoredCount: scored.length,
     missingNo: tally(termsOf('no')),

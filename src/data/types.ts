@@ -10,7 +10,7 @@ export interface Card {
   role: string
   source: string
   channel: string
-  column: string             // one of the five board columns; a value outside the vocabulary keeps its own name
+  column: string             // one of the board columns; a value outside the vocabulary keeps its own name
   ledgerStatus: string | null
   match: number | null
   semantic: number | null
@@ -21,6 +21,8 @@ export interface Card {
   link: string
   dateFound: string
   appliedDate: string
+  response: string           // what the employer answered (APPLICATION_STATUSES); empty while there is no answer
+  responseDate: string
   missing: MissingKeyword[]
   jdPaths: string[]          // where the JD may be saved, best first; readJd fetches it when the drawer shows it
   resume: { url: string; tailored: boolean; variant?: string } | null // variant: the my-profile/resume/<folder> name of a fixed variant

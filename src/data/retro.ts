@@ -2,6 +2,7 @@
 // The one other read is the bundled ledger, for the Replied step of the funnel.
 // Unresolved holds come from the rows held now. Resolved ones come from the earlier `held:` fragments of rows that are
 // no longer held, plus open holds whose every row has a run queued or running.
+import { wasApplied } from './board.ts'
 import { parseCsv } from '../../process/lib/csv.ts'
 import { readText } from './files.ts'
 import { HELD, INFO, classify, holdReasons, hostIn, maskEmail, type Hold, type HoldKind } from './holds.ts'
@@ -138,7 +139,7 @@ export function repliedCount(cards: readonly Card[], since?: string): number {
   const response = head.indexOf('response')
   const at = head.indexOf('response_date')
   if (id < 0 || response < 0) return 0
-  const applied = new Set(cards.filter((c) => c.column === 'applied').map((c) => c.id))
+  const applied = new Set(cards.filter(wasApplied).map((c) => c.id))
   return rows.filter((r) => applied.has(r[id] ?? '') && (r[response] ?? '').trim() !== '' && (!since || (r[at] ?? '').slice(0, 10) >= since)).length
 }
 
@@ -151,7 +152,7 @@ export interface AppliedStats { applied: number; week: number; days: number[]; h
 // Applications from the ledger rows, in local dates, so Today, the rail card and Hunt agree. `days` is the last 14, oldest first.
 export function appliedStats(cards: readonly Card[], now = Date.now()): AppliedStats {
   const from = ymd(new Date(now - 6 * 86_400_000))
-  const applied = cards.filter((c) => c.column === 'applied')
+  const applied = cards.filter(wasApplied)
   const perDay = new Map<string, number>()
   for (const c of applied) { const d = c.appliedDate.slice(0, 10); perDay.set(d, (perDay.get(d) ?? 0) + 1) }
   return {

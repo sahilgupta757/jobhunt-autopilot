@@ -8,7 +8,7 @@ import { Blocks, Narr, lex, words, type RenderCtx } from '../reading/render.tsx'
 import type { Target } from '../reading/router.ts'
 import { BookmarkButton } from '../reading/Bookmark.tsx'
 import { INFO, classify } from '../data/holds.ts'
-import { COLUMN_OF } from '../data/board.ts'
+import { COLUMN_OF, wasApplied } from '../data/board.ts'
 import { readJd } from '../data/files.ts'
 import { rowHistory, type HeldStatus, type HistoryEvent } from '../data/heldApi.ts'
 import { HeldActions } from './HeldActions.tsx'
@@ -154,7 +154,8 @@ function Overview({ card: c, session, setLeadHost }: { card: Card; session: bool
       </>) : (<>
         <h3>{c.ledgerStatus === 'new' ? 'What it waits for' : COLUMN_OF[c.ledgerStatus ?? ''] === 'processing' ? 'How far it got' : 'Where it stands'}</h3>
         <div ref={setLeadHost} />
-        {c.column === 'applied' && <p className="muted">{c.appliedDate ? `Applied ${shortDate(c.appliedDate.slice(0, 10))}.` : 'Applied.'}</p>}
+        {c.column === 'rejected' && <p className="muted">{c.responseDate ? `Rejected ${shortDate(c.responseDate.slice(0, 10))}.` : 'Rejected.'}</p>}
+        {wasApplied(c) && <p className="muted">{c.appliedDate ? `Applied ${shortDate(c.appliedDate.slice(0, 10))}.` : 'Applied.'}</p>}
       </>)}
       {session && <p className="muted">Ledger status: {c.ledgerStatus ? label(shownStatus(c.ledgerStatus)) : 'not in the ledger'}.</p>}
       {facts && <p className="muted">{facts}.</p>}

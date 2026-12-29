@@ -1,6 +1,7 @@
 import type { Card } from '../data/types.ts'
 import { INFO, classify } from '../data/holds.ts'
-import { laneKey } from '../data/board.ts'
+import { laneKey, wasApplied } from '../data/board.ts'
+import { pct } from './format.ts'
 
 export type SortKey = 'match' | 'company' | 'role' | 'source' | 'channel' | 'column' | 'location' | 'dateFound' | 'appliedDate'
 type SortDir = 'asc' | 'desc'
@@ -60,4 +61,32 @@ export function reasonOf(c: Card): string | null {
   if (!first) return null
   const kind = classify(first, false).kind
   return INFO[kind].label
+}
+
+// Whole days from the application to the rejection. Null when the role was not rejected or a date is missing.
+function daysToReject(c: Card): number | null {
+  if (c.column !== 'rejected') return null
+  const d = (Date.parse(c.responseDate.slice(0, 10)) - Date.parse(c.appliedDate.slice(0, 10))) / 86_400_000
+  return Number.isFinite(d) && d >= 0 ? Math.round(d) : null
+}
+
+// How long a rejection took, for its card, its row and the drawer.
+export function rejectedAfter(c: Card): string | null {
+  const d = daysToReject(c)
+  return d === null ? null : d === 0 ? 'Same day' : `After ${d} ${d === 1 ? 'day' : 'days'}`
+}
+
+// The line over the Rejected column that sets the rejections against every application in view. Pass the cards before the
+// status filter, so the share keeps its whole.
+export function rejectionNote(cards: readonly Card[]): string {
+  const sent = cards.filter(wasApplied)
+  const rejected = sent.filter((c) => c.column === 'rejected')
+  const days = rejected.map(daysToReject).filter((d) => d !== null).sort((a, b) => a - b)
+  const half = days[Math.ceil(days.length / 2) - 1]
+  const quiet = sent.filter((c) => c.response === '').length
+  return [
+    `${pct(rejected.length, sent.length)} of ${sent.length} ${sent.length === 1 ? 'application' : 'applications'}.`,
+    days.length < 4 ? '' : half === 0 ? 'Half came the same day.' : `Half came within ${half} ${half === 1 ? 'day' : 'days'}.`,
+    quiet > 0 ? `${quiet} ${quiet === 1 ? 'has' : 'have'} no answer yet.` : '',
+  ].filter(Boolean).join(' ')
 }

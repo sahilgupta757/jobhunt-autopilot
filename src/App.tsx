@@ -32,7 +32,7 @@ import { ReadAlongPill } from './reading/ReadAlong.tsx'
 import { useHashTarget } from './reading/router.ts'
 import { addr, go, usePath } from './components/nav.ts'
 import { isTyping, toggleSet, toTop } from './util.ts'
-import { NO_FILTERS, applyFilters, isFiltered, sortCards, type Filters, type Sort } from './components/rows.ts'
+import { NO_FILTERS, applyFilters, isFiltered, rejectionNote, sortCards, type Filters, type Sort } from './components/rows.ts'
 
 // One address per area. The Jobs views get their own: /hunt, /retro, /outreach and /prospects.
 const pathOf = (tab: TabKey, view: JobsView): string => `/${tab === 'jobs' ? view : tab}`
@@ -132,6 +132,7 @@ export function App() {
     () => (prefs.grouped ? columns.filter((g) => g.cards.length > 0) : [{ key: '', cards: shown }]),
     [prefs.grouped, columns, shown],
   )
+  const rejectedNote = useMemo(() => rejectionNote(applyFilters(allCards, { ...filters, columns: [] })), [allCards, filters])
   // The order j and k walk: the rows as drawn in the list, or column by column on the board.
   const nav = useMemo(
     () => (prefs.mode === 'board' ? columns.flatMap((c) => c.cards) : groups.flatMap((g) => (collapsed.has(g.key) ? [] : g.cards))),
@@ -355,7 +356,7 @@ export function App() {
                 onOpen={open}
               />
             ) : (
-              <BoardView columns={columns} selectedId={selectedId} openId={openId} onOpen={open} />
+              <BoardView columns={columns} rejectedNote={rejectedNote} selectedId={selectedId} openId={openId} onOpen={open} />
             )}
           </div>
         </TabBoundary>)}

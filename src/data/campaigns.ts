@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react'
 import type { Count, OpenRun, Run } from '../../server/runs.ts'
 import { laneOf } from '../../server/lanes.ts'
 import { shortDate } from '../components/format.ts'
+import { wasApplied } from './board.ts'
 import { maskEmail, plainLines } from './holds.ts'
 import type { Contact } from './outreach.ts'
 import { repliedCount } from './retro.ts'
@@ -89,9 +90,9 @@ export function stats(d: RunsData, cards: readonly Card[], contacts: readonly Co
     const paused = campaign.linkedin && d.cooldownUntil !== null && !running
     const days = Array.from({ length: 14 }, (_, i) => { const day = ymd(new Date(now - (13 - i) * DAY)); return recent.filter((r) => ymd(new Date(r.started)) === day).length })
     const mine = campaign.people ? [] : cards.filter((c) => laneOf(c.source, c.channel) === campaign.key)
-    const appliedOn = (day: string): number => mine.filter((c) => c.column === 'applied' && c.appliedDate.slice(0, 10) === day).length
+    const appliedOn = (day: string): number => mine.filter((c) => wasApplied(c) && c.appliedDate.slice(0, 10) === day).length
     const roleDays = Array.from({ length: 14 }, (_, i) => appliedOn(ymd(new Date(now - (13 - i) * DAY))))
-    const roleStats = { found: mine.filter((c) => c.dateFound.slice(0, 10) >= from).length, applied: mine.filter((c) => c.column === 'applied' && c.appliedDate.slice(0, 10) >= from).length,
+    const roleStats = { found: mine.filter((c) => c.dateFound.slice(0, 10) >= from).length, applied: mine.filter((c) => wasApplied(c) && c.appliedDate.slice(0, 10) >= from).length,
       replies: repliedCount(mine, from), held: mine.filter((c) => c.column === 'held' || c.column === 'pair').length }
     return {
       campaign, runs, last: runs[0] ?? null, days: campaign.people ? days : roleDays, cards: mine, people: who,

@@ -2,7 +2,7 @@ import { MapPin } from 'lucide-react'
 import type { Card } from '../data/types.ts'
 import { FitBar, SegTag, StateLabel, Tile, WarnMark } from './Chip.tsx'
 import { age, human, laneOf, longDate, shortDate } from './format.ts'
-import { defaultDir, reasonOf, type Sort, type SortKey } from './rows.ts'
+import { defaultDir, reasonOf, rejectedAfter, type Sort, type SortKey } from './rows.ts'
 import { DataTable, type Column } from './ui.tsx'
 
 export interface Group { key: string; cards: Card[] }
@@ -16,6 +16,13 @@ interface Props {
   selectedId: string | null
   openId: string | null
   onOpen: (c: Card) => void
+}
+
+// The one line under a status: what a held role waits for, or how long a rejection took. Only the first is amber, because it asks for something.
+function Reason({ c }: { c: Card }) {
+  const reason = reasonOf(c)
+  const text = reason ?? rejectedAfter(c)
+  return text ? <span className={`reason${reason ? '' : ' quiet'}`} title={text}>{text}</span> : null
 }
 
 // The role leads with its company tile and its lane, as Contacts leads with a person. Location, match, status and dates follow.
@@ -45,8 +52,7 @@ const COLUMNS: Column<Card>[] = [
   { key: 'match', head: 'Match', className: 'c-match', sortable: true, cell: (c) => <FitBar value={c.match} /> },
   {
     key: 'column', head: 'Status', className: 'c-status', sortable: true, cell: (c) => {
-      const reason = reasonOf(c)
-      return <span className="status-cell"><StateLabel value={c.column} />{reason && <span className="reason" title={reason}>{reason}</span>}</span>
+      return <span className="status-cell"><StateLabel value={c.column} /><Reason c={c} /></span>
     },
   },
   { key: 'appliedDate', head: 'Applied', className: 'c-applied', sortable: true, cell: (c) => <span className="date-cell num" title={c.appliedDate ? longDate(c.appliedDate) : undefined}>{c.appliedDate ? shortDate(c.appliedDate) : <span className="faint">–</span>}</span> },
@@ -56,7 +62,7 @@ const COLUMNS: Column<Card>[] = [
 // Under a status group header the status is already named, so the column shows the reason alone.
 const REASON: Column<Card> = {
   key: 'column', head: 'Reason', className: 'c-status', sortable: true,
-  cell: (c) => { const r = reasonOf(c); return r ? <span className="status-cell"><span className="reason" title={r}>{r}</span></span> : <span className="faint">–</span> },
+  cell: (c) => (reasonOf(c) || rejectedAfter(c) ? <span className="status-cell"><Reason c={c} /></span> : <span className="faint">–</span>),
 }
 
 export function ListView(p: Props) {
