@@ -503,6 +503,8 @@ async function readJobPage(p: Page, link: string): Promise<JobPage> {
     }
     if (!j.title) j.title = (await p.locator('h1').first().innerText({ timeout: 2000 }).catch(() => '')).trim()
     j.offsite ||= await p.getByRole('button', { name: /apply on company site/i }).count().catch(() => 0) > 0
+    // Section headings with no text under them are no JD. `artefact` 2026-12-29
+    if (!/[a-z]/i.test(j.jd.replace(/job description|roles? (&|and) responsibilities|preferred candidate profile|perks (&|and) benefits/gi, ''))) j.jd = ''
     if (!j.jd) j.miss = scrub(text.slice(0, 600))
   } finally { p.off('response', onResp) }
   return j

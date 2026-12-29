@@ -61,7 +61,7 @@ export function contact(): { country: string; number: string; countryName: strin
 }
 
 // A label that asks for pay, notice or joining time. The model may only answer these with `pay` or `hold`, and no value is ever written down.
-export const PAY_LABEL = /salary|ctc|compensation|remuneration|(current|expected|present|annual) package|expected pay|current pay|variable pay|\bbonus\b|incentives?|pay expectation|notice period|\bnp\b|how soon|when can you (join|start)|joining (date|time)/i
+export const PAY_LABEL = /salary|ctc|compensation|remuneration|(current|expected|present|annual) package|expected pay|current pay|variable pay|\bbonus\b|incentives?|pay expectation|notice period|\bnp\b|how soon|when can you (join|start)|joining (date|time)|how many days[^?]*\bjoin/i
 // A pay or notice question that offers only Yes and No carries no figure, so it may take an answer of Yes. `stated` 2026-12-08
 export function yesNoOnly(f: { kind: string; options?: string[] }): boolean {
   const o = (f.options ?? []).map((x) => x.trim().toLowerCase()).filter((x) => x && !/^(select( an)?( option)?|choose|please select)/u.test(x))
@@ -245,7 +245,7 @@ export async function answerQuestions(job: Job, fields: Field[]): Promise<{ answ
 Reply with one JSON object and nothing else. Its keys are the field keys, and each value is one of:
 {"action":"answer","value":"..."}  the answer. For a select or radio, value is exactly one of the field's options. For a checkbox, "true" or "false". A number or years field takes a whole number only, so write 1.5 as 2.
 {"action":"keep"}  the pre-filled value already matches the bank.
-{"action":"pay","key":"pay.<name>"}  a pay, salary, CTC or notice-period question. Name the pay key the bank row gives. Never write a figure yourself.
+{"action":"pay","key":"pay.<name>"}  a pay, salary, CTC or notice-period question, or one that asks in how many days you can join. Name the pay key the bank row gives. Never write a figure yourself.
 {"action":"hold","reason":"..."}  the bank cannot answer it truthfully. A required field with no truthful answer must be a hold.
 Use pay only for a text or number field. For a select or radio about notice period, pay is also allowed and the script picks the option. A pay or notice question that offers only Yes and No gets {"action":"answer","value":"Yes"}, because it carries no figure.
 Where the bank and a pre-filled value conflict, the bank wins.
