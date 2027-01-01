@@ -80,7 +80,7 @@ ingest writes these note fragments, so a reader can search for them:
 - `candidate skip: <reason>` when `ingest skip` closes a row.
 - `account wall under match 50: <reasons>` (`ACCOUNT_SKIP_NOTE`) when an account wall skips a row, and `pay band below floor, employer's own band <band>` (`PAY_SKIP_NOTE`) when an apply file carries `pay_below`. `stated` 2026-12-24
 - `sent by hand <YYYY-MM-DD>: <reason>` when `ingest sent` marks a row the candidate sent themselves as `applied`.
-- `reopened <YYYY-MM-DD>: <reason>` when `ingest reopen` sends a skipped row back to triage.
+- `reopened <YYYY-MM-DD>: <reason>` when `ingest reopen` sends a skipped or dropped row back to triage.
 - `aged out, never reached` (`AGED_NOTE`) when `ingest age` skips a stale `new` row.
 - `posting older than the apply cutoff, <n> days` (`POSTED_AGED_NOTE`) when `ingest age`, run for a hunt session, skips an open row (a `country_boards` row counts from `date_found`) whose `posted_at` is more than `budgets.apply_posted_within_days` days old. `stated` 2026-12-14
 - `declined (Not interested): <reason>` (`DECLINED_PREFIX`) when an apply file with outcome `declined` closes a Naukri invite.
@@ -497,7 +497,7 @@ The ingest commands outside the stage files are these.
    so a tailor picks the variant again. Each exits 1 and writes nothing if
    an id is missing or at the wrong status. None needs an open session, and each moves the open
    session's board rows to match. `unblock` is the older name for `release`. `ours` 2026-10-16
-   `node process/engine.ts ingest reopen <id> ... --reason R` takes `skipped` rows. It sets each
+   `node process/engine.ts ingest reopen <id> ... --reason R` takes `skipped` and `dropped` rows. It sets each
    to `extracted`, empties `match`, `semantic` and the five `TRIAGE_COMPONENTS`, and appends
    `reopened <YYYY-MM-DD>: <reason>`. `queue triage` then returns the row, so the next hunt's matcher
    scores it again. It keeps `evidence` until triage overwrites it. Same exit code, lock and board

@@ -1159,7 +1159,7 @@ node process/engine.ts --ledger my-sessions/ledger ingest sent <id> --reason "<w
 
 `hold` sets an open row to `held`. `release` sets a held or `account` row to `ready`, or with `--retailor` to
 `scored` with `PENDING_TAILOR`, so a tailor picks the resume variant again by the R4 rule. `skip` sets an open row to `skipped` with the
-note `candidate skip: <why>`. `reopen` sets a `skipped` row back to `extracted` with its scores
+note `candidate skip: <why>`. `reopen` sets a `skipped` or `dropped` row back to `extracted` with its scores
 cleared, so the next hunt's matcher scores it again after a rubric change. Rows at the older status `blocked_info` are held rows too. `ours`
 2026-10-16
 
