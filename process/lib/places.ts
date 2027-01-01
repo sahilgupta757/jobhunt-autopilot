@@ -7,7 +7,7 @@ const NAMES: Record<string, RegExp> = {
   'France': /\bfrance\b/iu, 'Austria': /\baustria\b|\bösterreich\b/iu, 'Belgium': /\bbelgium\b|\bbelgië\b|\bbelgique\b/iu, 'Luxembourg': /\bluxembourg\b/iu, 'Sweden': /\bsweden\b|\bsverige\b/iu,
   'Denmark': /\bdenmark\b|\bdanmark\b/iu, 'Norway': /\bnorway\b|\bnorge\b/iu, 'Finland': /\bfinland\b/iu, 'Spain': /\bspain\b|\bespaña\b/iu, 'Portugal': /\bportugal\b/iu, 'Italy': /\bitaly\b|\bitalia\b/iu,
   'Poland': /\bpoland\b|\bpolska\b/iu, 'Czechia': /\bczech/iu, 'Canada': /\bcanada\b|\bontario\b|\bquebec\b|\bbritish columbia\b/iu, 'Oman': /\boman\b/iu, 'Qatar': /\bqatar\b/iu,
-  'Saudi Arabia': /\bsaudi\b/iu, 'Malaysia': /\bmalaysia\b/iu, 'Hong Kong': /\bhong kong\b/iu, 'India': /\bindia\b/iu,
+  'Saudi Arabia': /\bsaudi\b/iu, 'Malaysia': /\bmalaysia\b/iu, 'South Korea': /\b(south |republic of )?korea\b(?!, democratic)|대한민국|한국/iu, 'Taiwan': /\btaiwan\b|臺灣|台灣/iu, 'Thailand': /\bthailand\b|ประเทศไทย/iu, 'Hong Kong': /\bhong kong\b|香港/iu, 'India': /\bindia\b/iu,
   'United States': /\bunited states\b|\bu\.?s\.?a\b|,\s*(?-i:A[LKZR]|C[AOT]|FL|GA|HI|I[DLA]|K[SY]|LA|M[EDAINSOT]|N[EVHJMYCD]|O[HKR]|PA|RI|S[CD]|T[NX]|UT|V[TA]|W[AVIY])\b/iu,
 }
 const CITIES: Record<string, string> = {
@@ -17,7 +17,7 @@ const CITIES: Record<string, string> = {
   'Ireland': 'dublin cork galway limerick', 'United Kingdom': 'london manchester edinburgh birmingham bristol leeds glasgow cardiff belfast oxford cambridge liverpool sheffield newcastle nottingham brighton reading',
   'Australia': 'sydney melbourne brisbane perth canberra adelaide hobart', 'New Zealand': 'auckland wellington christchurch', 'Switzerland': 'zürich zurich geneva genève basel bern lausanne zug',
   'France': 'paris lyon bordeaux toulouse nantes lille marseille', 'Austria': 'vienna wien graz linz', 'Belgium': 'brussels bruxelles antwerp ghent leuven', 'Sweden': 'stockholm gothenburg malmö', 'Denmark': 'copenhagen københavn kobenhavn',
-  'Norway': 'oslo', 'Finland': 'helsinki', 'Spain': 'madrid barcelona valencia', 'Portugal': 'lisbon porto', 'Italy': 'milan rome', 'Poland': 'warsaw krakow wroclaw', 'Czechia': 'prague', 'Canada': 'toronto vancouver montreal ottawa', 'Oman': 'muscat', 'Qatar': 'doha', 'Saudi Arabia': 'riyadh jeddah', 'Malaysia': 'kuala_lumpur',
+  'Norway': 'oslo', 'Finland': 'helsinki', 'Spain': 'madrid barcelona valencia', 'Portugal': 'lisbon porto', 'Italy': 'milan rome', 'Poland': 'warsaw krakow wroclaw', 'Czechia': 'prague', 'Canada': 'toronto vancouver montreal ottawa', 'Oman': 'muscat', 'Qatar': 'doha', 'Saudi Arabia': 'riyadh jeddah', 'Malaysia': 'kuala_lumpur petaling_jaya cyberjaya selangor penang johor_bahru', 'South Korea': 'seoul busan pangyo seongnam incheon 서울 서울특별시', 'Taiwan': 'taipei hsinchu taichung kaohsiung tainan 臺北 台北', 'Thailand': 'bangkok chiang_mai phuket nonthaburi pattaya',
 }
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
 const word = (s: string): RegExp => new RegExp(/[\p{sc=Han}]/u.test(s) ? esc(s) : `(?<![\\p{L}])${esc(s)}(?![\\p{L}])`, 'iu')

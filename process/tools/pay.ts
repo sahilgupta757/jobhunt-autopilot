@@ -21,6 +21,7 @@ abroad takes US dollars a year, india and invite take lakh rupees a year and hou
 ask prints the founder ask.
 value prints one key of an allow-list, for an application form that asks for it. Any other key exits 2.
 It also prints expected_<place>_<currency>_year for a country abroad, and the same key ending in _month.
+expected_<place>_usd_year and _month, India included, are that place's own figure in US dollars at the day's rate, to the nearest thousand a year.
 No other [pay] value is ever printed.
 `
 
@@ -48,7 +49,31 @@ class PayError extends Error {}
 // The expected pay for one country abroad, in its own currency: `expected_<place>_<currency>_year` in [pay], such as expected_japan_jpy_year.
 // The same name ending in _month is that figure over 12. Only a key inputs.toml holds is printed. `ours` 2026-12-26
 const ABROAD_KEY = /^expected_[a-z_]+_(?!inr_)[a-z]{3}_(year|month)$/u
-const abroadFigure = (key: string): number => key.endsWith('_month') ? Math.round(figure(key.replace(/_month$/u, '_year')) / 12) : figure(key)
+async function abroadFigure(key: string): Promise<number> {
+  const k = key.replace(/_month$/u, '_year'), place = /^expected_([a-z_]+)_usd_year$/u.exec(k)?.[1]
+  const year = place && cfg().pay[k] === undefined ? await inDollars(place) : figure(k)
+  return key.endsWith('_month') ? Math.round(year / 12) : year
+}
+
+// A form may ask for US dollars whatever the country, so the place's own figure is converted at the day's rate. `stated` 2027-01-01, the rounding `ours` 2026-12-30
+async function inDollars(place: string): Promise<number> {
+  const own = Object.keys(cfg().pay).map((k) => /^expected_([a-z_]+)_([a-z]{3})_year$/u.exec(k)).find((m) => m?.[1] === place)
+  if (place !== 'india' && !own) throw new PayError(`pay holds no expected figure for ${place}`)
+  const local = own ? figure(own[0]) : figure('expected_india_inr_lakh') * 100_000
+  return Math.round(local / await perDollar(own ? own[2].toUpperCase() : 'INR') / 1000) * 1000
+}
+
+// How much of a currency one US dollar buys today. Only the word USD goes out, never a figure.
+async function perDollar(currency: string): Promise<number> {
+  for (const url of ['https://open.er-api.com/v6/latest/USD', 'https://api.frankfurter.dev/v1/latest?base=USD']) {
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(10_000) })
+      const rate = res.ok ? (await res.json() as { rates?: Record<string, unknown> }).rates?.[currency] : undefined
+      if (typeof rate === 'number' && rate > 0) return rate
+    } catch { /* the next source */ }
+  }
+  throw new PayError(`no US dollar rate for ${currency} could be read today`)
+}
 
 function figure(key: string): number {
   const v = cfg().pay[key]
@@ -56,12 +81,12 @@ function figure(key: string): number {
   return v
 }
 
-export function main(argv: string[], out: Out = (s) => { process.stdout.write(s) }): number {
+export async function main(argv: string[], out: Out = (s) => { process.stdout.write(s) }): Promise<number> {
   if (argv.some((a) => a === '-h' || a === '--help')) { out(USAGE); return 0 }
   try {
     if (argv.length === 1 && argv[0] === 'ask') { out(`${figure('waas_ask_usd_year')}\n`); return 0 }
     if (argv.length === 2 && argv[0] === 'value') {
-      if (ABROAD_KEY.test(argv[1])) { out(`${abroadFigure(argv[1])}\n`); return 0 }
+      if (ABROAD_KEY.test(argv[1])) { out(`${await abroadFigure(argv[1])}\n`); return 0 }
       if (!FORM_KEYS.includes(argv[1])) throw new PayError(`pay.${argv[1].slice(0, 60)} is not a key that pay value prints`)
       out(`${(DERIVED[argv[1]] ?? (() => figure(argv[1])))()}\n`); return 0
     }

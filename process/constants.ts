@@ -446,8 +446,12 @@ let cfgMemo: Config | undefined
 
 // [abroad] is optional: the LinkedIn search outside the home market that `/hunt --abroad` runs. Each place is "<name>|<LinkedIn geo id>".
 // `first` is searched on every run in its order, and `rotate` starts one place later each day. `ours` 2026-12-26
+// `week` is optional and takes the place of `first` and `rotate` as the order of work: seven lines such as "Mon: Japan / Singapore", a slot between
+// slashes and a slot's places between commas, each named in `first`. `remote` is one more place, searched on every run for remote roles whose advert
+// holds one of `remote_terms`. `stated` 2027-01-01
 export type AbroadPlace = { name: string; geo: string }
-export type Abroad = { queries: readonly string[]; first: readonly AbroadPlace[]; rotate: readonly AbroadPlace[]; pages_per_run: number; keep_per_run: number
+export type Abroad = { queries: readonly string[]; first: readonly AbroadPlace[]; rotate: readonly AbroadPlace[]; pages_per_run: number; keep_per_run: number; week: readonly (readonly (readonly AbroadPlace[])[])[]; rows_per_slot: number; applications_per_slot: number
+  remote: AbroadPlace | null; remote_rows: number; remote_terms: readonly string[]
   adjacent_titles: readonly string[]; work_rights: readonly string[] } // both optional: title patterns that also count abroad, and the countries that need no sponsor
 function abroadOf(t: unknown): Abroad | null {
   if (t === undefined) return null
@@ -457,13 +461,29 @@ function abroadOf(t: unknown): Abroad | null {
     if (!Array.isArray(v) || !v.every((x) => typeof x === 'string' && x.trim())) return fail(`key abroad.${k} must be a list of strings`)
     return v as string[]
   }
-  const places = (k: string) => list(k).map((x) => {
+  const place = (k: string, x: string): AbroadPlace => {
     const m = /^([^|]+)\|(\d+)$/u.exec(x.trim())
     return m ? { name: m[1].trim(), geo: m[2] } : fail(`key abroad.${k} needs "<name>|<LinkedIn geo id>", found ${reprv(x)}`)
-  })
+  }
+  const places = (k: string) => list(k).map((x) => place(k, x))
   const int = (k: string): number => (Number.isInteger(t[k]) && (t[k] as number) > 0 ? t[k] as number : fail(`key abroad.${k} must be a whole number above 0`))
-  return { queries: list('queries'), first: places('first'), rotate: places('rotate'), pages_per_run: int('pages_per_run'), keep_per_run: int('keep_per_run'),
+  const first = places('first'), week = t['week'] === undefined ? [] : weekOf(list('week'), first), remote = t['remote'] ? place('remote', String(t['remote'])) : null
+  return { queries: list('queries'), first, rotate: places('rotate'), pages_per_run: int('pages_per_run'), keep_per_run: int('keep_per_run'),
+    week, rows_per_slot: week.length ? int('rows_per_slot') : 0, applications_per_slot: week.length ? int('applications_per_slot') : 0,
+    remote, remote_rows: remote ? int('remote_rows') : 0, remote_terms: remote ? list('remote_terms') : [],
     adjacent_titles: patterns(t['adjacent_titles'] === undefined ? [] : list('adjacent_titles')), work_rights: t['work_rights'] === undefined ? [] : list('work_rights') }
+}
+const WEEK = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+function weekOf(lines: string[], first: readonly AbroadPlace[]): AbroadPlace[][][] {
+  if (!lines.length) return []
+  if (lines.length !== 7) return fail('key abroad.week needs seven lines, Mon to Sun')
+  return lines.map((line, i) => {
+    const m = /^\s*(\w+)\s*:(.+)$/u.exec(line)
+    if (m?.[1] !== WEEK[i]) return fail(`key abroad.week: line ${i + 1} must start "${WEEK[i]}:", found ${reprv(line)}`)
+    const slots = m[2].split('/').map((slot) => slot.split(',').map((x) => first.find((p) => p.name === x.trim()) ?? fail(`key abroad.week names ${reprv(x.trim())}, which is not in abroad.first`)))
+    const names = slots.flat().map((p) => p.name)
+    return new Set(names).size === names.length ? slots : fail(`key abroad.week names a place twice on ${WEEK[i]}`)
+  })
 }
 function patterns(xs: string[]): string[] {
   for (const x of xs) try { new RegExp(x, 'iu') } catch { fail(`key abroad.adjacent_titles holds a bad pattern: ${x}`) }
@@ -471,7 +491,7 @@ function patterns(xs: string[]): string[] {
 }
 
 // [country_boards] is optional: the country job portals `/hunt --abroad` reads. PORTAL_NAMES are the ones country-boards.ts has a reader for. `stated` 2026-12-28
-export const PORTAL_NAMES = ['japan_dev', 'relocate_me', 'arbeitnow'] as const
+export const PORTAL_NAMES = ['japan_dev', 'relocate_me', 'arbeitnow', 'agoda', 'lineman_wongnai'] as const
 export type PortalName = typeof PORTAL_NAMES[number]
 export type CountryBoards = { portals: readonly PortalName[]; terms: readonly string[]; max_rows_per_run: number; max_requests_per_run: number; posted_within_days: number; under_floor_titles: readonly string[] }
 // Does scores.cb_match_floor hold for this title? One that holds a word of country_boards.under_floor_titles passes under it. `stated` 2026-12-08

@@ -11,6 +11,7 @@ import { existsSync, mkdirSync, opendirSync, readFileSync, realpathSync, statSyn
 import { homedir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import * as C from '../constants.ts'
+import { runStart, slotsOn } from '../lib/abroad.ts'
 import { readDicts, writeDicts, type CsvRow } from '../lib/csv.ts'
 import {
   byKey, decodeStrict, isoSeconds, markOrder, pyKeys, PY_WS, PYFLOAT, PyExc, pyInt, pyJson, pyLstrip, pyRstrip, pyStr, pyStrip, strftime,
@@ -704,10 +705,10 @@ function resetInFlight(d: string, lanes: readonly string[] | null = null): [numb
 const sweptAbroad = (n: Notes): boolean => n.lines('Sweeps').some((ln) => /\babroad yes\b/.test(ln))
 
 // `r<seconds>` for the next abroad sweep: the time since the newest closed abroad run that read a results page started, at least a day
-// and at most a week. The week when there is none.
-function abroadWindow(): string {
+// and at most a week. The week when there is none. With a place, only a run whose LinkedIn queries named that place counts. `ours` 2026-12-31
+function abroadWindow(place = ''): string {
   const runs = allSessions().filter((d) => phaseOf(d) === 'closed').map((d) => new Notes(d))
-    .filter((n) => n.lines('Sweeps').some((ln) => ln.startsWith('- linkedin-') && /\babroad yes\b/.test(ln) && /\bpages [1-9]/.test(ln)))
+    .filter((n) => n.lines('Sweeps').some((ln) => ln.startsWith('- linkedin-') && /\babroad yes\b/.test(ln) && /\bpages [1-9]/.test(ln) && (!place || ln.includes(` in ${place}"`))))
   const at = runs.length ? Date.parse(pyStr(runs[runs.length - 1].front['started'])) : NaN
   return `r${Number.isNaN(at) ? 604800 : Math.min(604800, Math.max(86400, Math.floor((Date.now() - at) / 1000)))}`
 }
@@ -931,11 +932,59 @@ function inTurns(pool: [Row, Row][]): [Row, Row][] {
   return out
 }
 
+// A run with abroad.week works slots of places. The slot with the fewest applications sent or in flight applies next, and a slot still under
+// abroad.applications_per_slot is not stopped by budgets.apply or the Easy Apply share. A row with no slot goes last. Null in any other run. `stated` 2027-01-01
+export const ABROAD_STATE = '.li/abroad.json' // li-harvest.ts keeps the run's slots here between its calls
+const placeOf = (p: Row): string => /abroad search: ([^;|]+)/u.exec(p['notes'] || '')?.[1].trim() ?? ''
+const sentOrGoing = (r: Row): boolean => r['lane'] === 'sent' || (r['lane'] === 'applying' && !!r['owner'])
+// Applications sent, in flight or ready to go in these places in this run.
+export function slotCount(d: string, places: readonly string[]): number {
+  const at = new Map(prospects().map((p) => [p['id'] as string, placeOf(p)]))
+  return board(d).filter((r) => (r['lane'] === 'sent' || r['lane'] === 'applying' || r['lane'] === 'tailored') && places.includes(at.get(r['id'] as string) ?? '')).length
+}
+// The slot li-harvest.ts has still to read, or ''. The run is not over while there is one.
+function slotLeft(d: string): string {
+  try {
+    const w = JSON.parse(readFileSync(join(d, ABROAD_STATE), 'utf8')) as { done: string; slots: { name: string; done: string }[] }
+    return w.done ? '' : w.slots.find((x) => !x.done)?.name ?? ''
+  } catch { return '' }
+}
+function placeTurns(d: string, rows: Row[], prows: Row[]): { sort: (pool: [Row, Row][]) => [Row, Row][]; short: (p: Row) => boolean; took: (p: Row) => void } | null {
+  const a = C.cfg().abroad
+  if (!a?.week.length || !sweptAbroad(new Notes(d))) return null
+  const target = a.applications_per_slot, slots = new Map(slotsOn(a, runStart(d)).flatMap((x) => x.places.map((p) => [p.name, x.name] as const)))
+  const keyOf = (p: Row): string => slots.get(placeOf(p)) ?? ''
+  const idx = new Map(prows.map((r) => [r['id'] as string, r]))
+  const n = new Map<string, number>()
+  const add = (m: Map<string, number>, p: Row): void => { const k = keyOf(p); if (k) m.set(k, (m.get(k) ?? 0) + 1) }
+  for (const r of rows) { const p = idx.get(r['id'] as string); if (p && sentOrGoing(r)) add(n, p) }
+  return {
+    short: (p) => !!keyOf(p) && (n.get(keyOf(p)) ?? 0) < target,
+    took: (p) => add(n, p),
+    sort: (pool) => {
+      const out = pool.filter(([r, p]) => over(p) || r['source'] === C.INVITE_SOURCE)
+      const rest = pool.filter((x) => !out.includes(x)), m = new Map(n)
+      const least = (p: Row): number => (keyOf(p) ? m.get(keyOf(p)) ?? 0 : Infinity)
+      while (rest.length) {
+        let at = 0
+        rest.forEach(([, p], i) => { if (least(p) < least(rest[at][1])) at = i })
+        const [x] = rest.splice(at, 1)
+        out.push(x); add(m, x[1])
+      }
+      return out
+    },
+  }
+}
+
 function claim(d: string, lane: string, limit: number, rows: Row[], s: State, prows: Row[], doClaim: boolean,
                ph: unknown, goAhead: unknown = ''): Dict[] {
   const c = C.cfg()
   if (lane === 'applying' && !pyStrip(pyStr(goAhead || ''))) return []
-  const pool = lane === 'applying' ? inTurns(eligible(d, lane, rows, s, prows, ph)) : eligible(d, lane, rows, s, prows, ph)
+  const turns = lane === 'applying' && ph === 'running' ? placeTurns(d, rows, prows) : null
+  const inOrder = lane === 'applying' ? inTurns(eligible(d, lane, rows, s, prows, ph)) : eligible(d, lane, rows, s, prows, ph)
+  const pool = turns ? turns.sort(inOrder) : inOrder
+  // an abroad run scores every role it found abroad, past budgets.extract and budgets.triage, because its countries fill them. `ours` 2027-01-01
+  const allAbroad = lane === 'matching' && ph === 'running' && sweptAbroad(new Notes(d))
   const inFlight = rows.filter((r) => r['lane'] === lane && r['owner'])
   const budget = budgets()[lane] as number | undefined
   let room = limit
@@ -949,9 +998,11 @@ function claim(d: string, lane: string, limit: number, rows: Row[], s: State, pr
   let newUsed: number = s['claimed']['extract'] ?? 0                   // B14: `new` rows claimed for matching so far
   let founderUsed: number = s['claimed'][FOUNDER_CHANNEL] ?? 0         // A-15: founder messages claimed for tailoring
   for (const [r, p] of pool) {
-    if (picked.length >= room) break
+    if (picked.length >= limit) break
+    const short = turns?.short(p) ?? (allAbroad && !!placeOf(p))
+    if (picked.length >= room && !short) { if (turns || allAbroad) continue; break }
     if (lane === 'matching' && ph === 'running' && pyStrip(p['status'] || '') === 'new') {
-      if (newUsed >= extractBudget()) continue
+      if (newUsed >= extractBudget() && !short) continue
     }
     if (lane === 'tailoring' && ph === 'running' && r['channel'] === FOUNDER_CHANNEL) {
       if (founderUsed >= c.waas_messages) {
@@ -971,9 +1022,10 @@ function claim(d: string, lane: string, limit: number, rows: Row[], s: State, pr
     if (lane === 'matching' && ph === 'running' && pyStrip(p['status'] || '') === 'new') newUsed += 1
     if (lane === 'applying' && ph === 'running' && r['channel'] === 'easy_apply' && others) {
       const used = (s['claimed']['easy_apply'] ?? 0) + picked.filter(([x]) => x['channel'] === 'easy_apply').length
-      if (used >= easyCap) continue
+      if (used >= easyCap && !short) continue
     }
     picked.push([r, p])
+    turns?.took(p)
   }
   if (lane === 'applying' && picked.length > 1) {                     // channels mixed: alternate where the pool allows
     const by = new Map<string | undefined, [Row, Row][]>()
@@ -1555,7 +1607,7 @@ function tick(d: string, returned: string[] = [], doIngest = true): Dict {
       left.delete('applying')
     }
     inFlight = inFlightOf(rows)
-    drained = ph === 'running' && !dispatch.length && !inFlight.length && !s['background'].length
+    drained = ph === 'running' && !dispatch.length && !inFlight.length && !s['background'].length && !slotLeft(d)
     heldBack = drained ? [...left.values()].reduce((a, b) => a + b, 0) : 0
     s['held_back'] = heldBack
     if (ingestOut) notes.log(`ingest: ${ingestOut}`)
@@ -1586,6 +1638,7 @@ function tick(d: string, returned: string[] = [], doIngest = true): Dict {
   }
   if (!drained && left.size) out['eligible_left'] = [...left.values()].reduce((a, b) => a + b, 0)
   if (waiting) out['waiting_for_go_ahead'] = waiting
+  if (slotLeft(d)) out['abroad_next'] = slotLeft(d)                     // li-harvest.ts has this slot still to read
   if (filed.length) out['filed'] = filed
   return out
 }
@@ -1786,7 +1839,7 @@ const SPECS: Record<string, Spec> = {
   resume: { key: 'resume', opts: [], pos: [] },
   'last-started': { key: 'last-started', opts: [], pos: [] },
   'ea-window': { key: 'ea-window', opts: [], pos: [] },
-  'abroad-window': { key: 'abroad-window', opts: [], pos: [] },
+  'abroad-window': { key: 'abroad-window', opts: [{ name: '--place', dest: 'place', kind: 'str', metavar: 'NAME' }], pos: [] },
   'close-abandoned': { key: 'close-abandoned', opts: [{ name: '--reason', dest: 'reason', kind: 'str', metavar: 'TEXT' }], pos: [{ dest: 'run', nargs: 1 }] },
   board: { key: 'board', opts: [], pos: [{ dest: 'action', nargs: 1, choices: ['set'] }, { dest: 'key', nargs: 1 }, { dest: 'pairs', nargs: '+' }] },
   log: { key: 'log', opts: [], pos: [{ dest: 'text', nargs: '+' }] },
@@ -2045,7 +2098,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     return 0
   }
   if (key === 'abroad-window') {
-    print(abroadWindow())
+    print(abroadWindow((args['place'] as string | undefined) ?? ''))
     return 0
   }
   if (key === 'ea-window') {
@@ -2113,7 +2166,7 @@ const HELP: Record<string, string> = {
   "resume": "usage: engine.ts session resume [-h] [--session SESSION]\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
   "last-started": "usage: engine.ts session last-started [-h] [--session SESSION]\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
   "ea-window": "usage: engine.ts session ea-window [-h] [--session SESSION]\n\nPrints r<seconds>: the time since the newest closed session whose linkedin-ea sweep finished its search pages started, held between\nsearch.linkedin_ea_window_min_minutes and search.linkedin_ea_window_max_minutes. With no such session it prints the longest window.\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",
-  "abroad-window": "usage: engine.ts session abroad-window [-h] [--session SESSION]\n\nPrints r<seconds>: the time since the newest closed /hunt --abroad run that read a results page started, between a day and a week.\n",
+  "abroad-window": "usage: engine.ts session abroad-window [-h] [--session SESSION] [--place NAME]\n\nPrints r<seconds>: the time since the newest closed /hunt --abroad run that read a results page started, between a day and a week.\n--place NAME counts only a run that searched that place.\n",
   "close-abandoned": "usage: engine.ts session close-abandoned [-h] [--session SESSION]\n                                         [--reason TEXT]\n                                         run\n\nClose a run that was left open. Each row it had in flight is held with\n`STOPPED: <reason>. Check the employer site or your email before you send it again.`, its owners are cleared and the phase is set to closed.\n\npositional arguments:\n  run\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n  --reason TEXT      why the run is closed; default is that the run stopped before it finished\n",
   "board": "usage: engine.ts session board [-h] [--session SESSION]\n                               {set} key pairs [pairs ...]\n\npositional arguments:\n  {set}\n  key\n  pairs\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n\nA lane never moves backwards (matching to swept): the row keeps its lane and\nowner and `kept lane <lane>` is printed. force=yes lifts that for a reset.\n",
   "log": "usage: engine.ts session log [-h] [--session SESSION] text [text ...]\n\npositional arguments:\n  text\n\noptions:\n  -h, --help         show this help message and exit\n  --session SESSION  session folder; default is the open one\n",

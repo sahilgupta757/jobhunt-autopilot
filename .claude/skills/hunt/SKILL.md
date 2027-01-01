@@ -50,7 +50,7 @@ the model on every Agent call, as each step says.
 ## /hunt --abroad
 
 `--abroad` hunts roles outside the home market, on LinkedIn first, then on Naukri search, then on the country portals. `stated` 2026-12-28 Pass `--lanes linkedin-ea linkedin-ex naukri_search country_boards` to `session open`, or
-whichever of the four are live. Run `engine.ts sponsors refresh` first. Add `--abroad` to the `li-harvest.ts hunt-sweep` call, and once it has exited to the `naukri.ts search-sweep` call, then run `engine.ts country-boards sweep`, as step 2 says. The countries, titles and
+whichever of the four are live. Run `engine.ts sponsors refresh` first. Add `--abroad` to the `li-harvest.ts hunt-sweep` call and repeat that call until it prints `LH-NEXT done`. Then add it to the `naukri.ts search-sweep` call, and last run `engine.ts country-boards sweep`, as step 2 says. `abroad.week` names the countries of each night. `stated` 2027-01-01 The countries, titles and
 quotas are in the `[abroad]` table of `inputs.toml`. If the table is missing, stop and say so. It combines with `--dry-run` and
 `go`, and with no lane flag. While the LinkedIn cooldown runs, the run works Naukri and the portals. `stated` 2026-12-26
 

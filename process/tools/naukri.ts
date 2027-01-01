@@ -9,6 +9,7 @@ import { join, resolve } from 'node:path'
 import { chromium, type Locator, type Page } from 'playwright-core'
 import * as C from '../constants.ts'
 import { readDicts } from '../lib/csv.ts'
+import { placesOn, runStart } from '../lib/abroad.ts'
 import { inCountry } from '../lib/places.ts'
 import { answerQuestions, bankNotice, ceilingAnswer, engine, PAY_LABEL, payValue, yesNoOnly, type Answer, type Field } from './ea-apply.ts'
 
@@ -456,11 +457,6 @@ function searchUrl(term: string, si: SearchInputs, pg = 1, place = ''): string {
   return `https://www.naukri.com/${slug(term)}-jobs${loc}?k=${encodeURIComponent(term)}${locs.length ? `&l=${encodeURIComponent(locs.join(', '))}` : ''}&jobAge=${age}`
 }
 
-// The [abroad] places in this run's order: the first ones, then the rotating ones, which start one place later each day, as li-harvest.ts does.
-function abroadPlaces(a: C.Abroad): C.AbroadPlace[] {
-  const by = a.rotate.length ? Math.floor((Date.now() + 5.5 * 3600_000) / 86400e3) % a.rotate.length : 0
-  return [...a.first, ...a.rotate.slice(by), ...a.rotate.slice(0, by)]
-}
 // A job link with no query string: www.naukri.com/job-listings-<slug>-<job id>.
 const jobIdOf = (link: string) => /^https:\/\/www\.naukri\.com\/job-listings-[^?#]*?-(\d+)(?:[?#]|$)/.exec(link)?.[1] ?? ''
 const jobLink = (jdURL: string) => (/^https?:/.test(jdURL) ? jdURL : `https://www.naukri.com${jdURL.startsWith('/') ? '' : '/'}${jdURL}`).replace(/[?#].*$/, '')
@@ -516,7 +512,7 @@ async function readJobPage(p: Page, link: string): Promise<JobPage> {
 // `wide` widens one run and never the profile's keys: days replaces posted_within_days, held to budgets.apply_posted_within_days, and page
 // reads that results page of every term. The scheduled runs pass neither. `ours` 2026-12-23
 // `abroad` searches the [abroad] places with the [abroad] queries, for `/hunt --abroad`. `stated` 2026-12-28
-type Wide = { days?: number; page?: number; abroad?: C.Abroad }
+type Wide = { days?: number; page?: number; abroad?: C.Abroad; session?: string }
 async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<number> {
   mkdirSync(out, { recursive: true }); mkdirSync(jdDir, { recursive: true })
   const t0 = Date.now()
@@ -568,7 +564,8 @@ async function searchSweep(out: string, jdDir = out, wide: Wide = {}): Promise<n
     }
     const clean = (q: string) => q.replace(/"/g, '').trim()
     const all = [...conf.search_primary, ...conf.search_rotation].map(clean).filter(Boolean)
-    if (wide.abroad) { for (const place of abroadPlaces(wide.abroad)) for (const q of wide.abroad.queries) await runQuery(clean(q), 1, place.name) }
+    // the run's places for the day it started, and every place gets the first query before any place gets the second, so the query cap leaves no place out. `ours` 2026-12-31
+    if (wide.abroad) { for (const q of wide.abroad.queries) for (const place of placesOn(wide.abroad, runStart(wide.session))) await runQuery(clean(q), 1, place.name) }
     else if (wide.page) for (const q of all) await runQuery(q, wide.page)
     else for (const q of conf.search_primary.map(clean).filter(Boolean)) await runQuery(q)
     // Count only jobs inside the freshness window: on 13 Dec, 119 of 156 primary results were older than 2 days, which a raw
@@ -1170,7 +1167,7 @@ async function huntSweep(S: string, lane: 'naukri' | typeof SEARCH = 'naukri', w
   if (s0.code !== 0) { out(`${tok} fallback session started failed: ${first(s0.out)}`); return 0 }
   const work = join(S, '.nk', lane === 'naukri' ? 'sweep' : 'search-sweep')
   rmSync(work, { recursive: true, force: true })
-  const code = lane === 'naukri' ? await sweep(work, C.ROLES) : await searchSweep(work, C.ROLES, wide)
+  const code = lane === 'naukri' ? await sweep(work, C.ROLES) : await searchSweep(work, C.ROLES, { ...wide, session: S })
   for (const a of sweepAsks) { const r = fileMailAsk(S, { id: 'NK-' + a.link.split('#')[1], company: a.company, role: a.role, link: a.link, date: a.date }, a.ask); out(`NK-ASK ${a.company} | ${a.role}: ${r}`) }
   let sum: { kept?: number; reason?: string; no_jd?: number; truncated?: boolean; diag?: { drawer_errors?: string[] }; perQuery?: { q: string; pages: number; kept: number }[] } = {}
   try { sum = JSON.parse(readFileSync(join(work, lane === 'naukri' ? 'naukri-sweep-summary.json' : 'naukri-search-sweep-summary.json'), 'utf8')) } catch { /* no summary: fall back below */ }

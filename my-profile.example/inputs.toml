@@ -65,6 +65,7 @@ naukri_invite_floor_inr_lakh = 0  # set me
 floor_abroad_usd_year = 0  # set me
 # Optional. The yearly pay to ask for from a job in one country, in its own currency, named expected_<place>_<currency>_year.
 # expected_japan_jpy_year = 0
+# A form that asks for US dollars gets that figure converted at the day's rate, through `pay value expected_<place>_usd_year`.
 # The ask shown to founders on Work at a Startup.
 waas_ask_usd_year = 0  # set me
 # The longest notice period they will accept, in days.
@@ -89,6 +90,15 @@ rotate = ["Germany|101282230", "Netherlands|102890719"]
 # Results pages one run may load, and the roles it may keep.
 pages_per_run = 10
 keep_per_run = 30
+# Optional. A week of countries in place of the search above, so a run reads a few countries in depth. Seven lines, Mon to Sun. A slash parts the
+# night's slots and a comma joins small countries in one slot. Each name is one of first. It needs the two keys after it.
+# week = ["Mon: Japan", "Tue: Japan", "Wed: Japan", "Thu: Japan", "Fri: Japan", "Sat: Japan", "Sun: Japan"]
+# rows_per_slot = 45
+# applications_per_slot = 5
+# Optional, with week. One more place searched every night for remote roles, and the words an advert must hold one of.
+# remote = "United States|103644278"
+# remote_rows = 10
+# remote_terms = ["worldwide", "work from anywhere", "contractor"]
 # Title patterns that also count on LinkedIn abroad, each a regex, such as '(statutory|internal) auditor'.
 adjacent_titles = []
 # Countries where they may work with no sponsor. Rows there skip every sponsorship rule.

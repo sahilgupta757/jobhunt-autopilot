@@ -220,13 +220,17 @@ function claudeJson(prompt: string): Promise<{ text: string; tokens: number }> {
 // factor of thousands, so the script checks the model's choice. `ours` 2026-12-26
 export function abroadPayMiss(abroad: string | undefined, label: string, key: string): string {
   const k = key.replace(/^pay\./u, '')
-  if (!abroad || k === 'notice_days_max') return ''
+  if (k === 'notice_days_max') return ''
   const rupees = /\binr\b|rupee|₹|lakh|\blpa\b/i.test(label)
+  // In five of the countries a bare $ is the local dollar. Elsewhere it is the US one, unless a letter names another, as in HK$.
+  const dollars = /^(australia|new zealand|singapore|hong kong|taiwan)$/i.test(abroad ?? '') ? /\busd\b|\bus ?\$|\bu\.?s\.? dollar/i : /\busd\b|\bus ?\$|(?<![a-z])\$|\bu\.?s\.? dollar|(?<!\b(australian|new zealand|singapore|canadian|hong kong|taiwan) )\bdollar/i
+  if (!abroad) return /_inr_/.test(k) && !rupees && dollars.test(label) ? 'a rupee figure on a question that asks for US dollars' : ''
   if (/_inr_/.test(k)) return rupees ? '' : `a rupee figure on a job in ${abroad}`
   const m = /^expected_([a-z_]+)_([a-z]{3})_(year|month)$/u.exec(k)
   if (!m || m[1] !== abroad.toLowerCase().replace(/[^a-z]+/gu, '_')) return `no pay figure recorded for ${abroad}`
   if (/current|present|last|previous|existing|bonus|variable/i.test(label)) return 'an expected figure on a question about other pay'
-  const named: Record<string, RegExp> = { jpy: /\bjpy\b|\byen\b|[¥円]/i, aed: /\baed\b|dirham|\bdhs?\b/i, usd: /\busd\b|\$|dollar/i, eur: /\beur\b|euro|€/i, gbp: /\bgbp\b|pound|£/i }
+  if (m[2] === 'usd' && !dollars.test(label)) return 'a US dollar figure on a question that does not ask for dollars'
+  const named: Record<string, RegExp> = { jpy: /\bjpy\b|\byen\b|[¥円]/i, aed: /\baed\b|dirham|\bdhs?\b/i, usd: /^(aud|nzd|sgd|hkd|twd)$/.test(m[2]) ? /\busd\b|\bus ?\$|\bu\.?s\.? dollar/i : /\busd\b|\$|dollar/i, aud: /\baud\b|\bau?\$|australian dollar/i, nzd: /\bnzd\b|\bnz\$|new zealand dollar/i, sgd: /\bsgd\b|\bs\$|singapore dollar/i, eur: /\beur\b|euro|€/i, gbp: /\bgbp\b|pound|£/i, thb: /\bthb\b|\bbaht\b|฿/i, hkd: /\bhkd\b|\bhk\$|hong kong dollar/i, twd: /\btwd\b|\bntd\b|\bnt\$|taiwan dollar/i, krw: /\bkrw\b|\bwon\b|₩/i, myr: /\bmyr\b|\brm\b|ringgit/i }
   if (rupees || Object.entries(named).some(([c, re]) => c !== m[2] && re.test(label))) return 'the form asks in another currency'
   if (/million|thousand|万|\bman[- ]?yen|\(m\)|\bk\b|hour|\bday\b|daily|week/i.test(label)) return 'the form asks in another unit'
   return /month/i.test(label) === (m[3] === 'month') ? '' : 'the form asks for another period'
@@ -713,7 +717,14 @@ export async function apply(id: string, o: { out: string; answers?: string; subm
     await press(page, easy)
     // a native <dialog open data-testid="dialog">, so CSS [role=dialog] misses it; getByRole matches the implicit role
     const modal = formDialog(page).first()
-    await withInputs(page).first().waitFor({ timeout: 30_000 }).catch(() => { throw new Stop('no form dialog opened') })
+    // LinkedIn sometimes puts a "Job search safety reminder" dialog before the form
+    const goOn = page.getByRole('dialog').filter({ hasText: /safety reminder/i }).getByText(/^\s*continue applying\s*$/i).first()
+    await withInputs(page).or(goOn).first().waitFor({ timeout: 30_000 }).catch(() => { throw new Stop('no form dialog opened') })
+    if (await goOn.isVisible().catch(() => false)) {
+      await press(page, goOn)
+      notes.push('safety reminder: continued')
+      await withInputs(page).first().waitFor({ timeout: 30_000 }).catch(() => { throw new Stop('no form dialog opened after the safety reminder') })
+    }
     const formTitle = ((await modal.locator('#dialog-header').innerText().catch(() => '')) || '').replace(/^\s*apply to\s+/i, '')
     if (!either(formTitle, row.company)) throw new Stop('FOCUS COLLISION DETECTED: the form does not name the company', 'held', 'script')
     res.launch_to_form_s = +((Date.now() - t0) / 1000).toFixed(1)

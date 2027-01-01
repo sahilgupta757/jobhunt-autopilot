@@ -13,6 +13,7 @@ import { join } from 'node:path'
 import * as C from '../constants.ts'
 import { readDicts } from '../lib/csv.ts'
 import { allows, mainLanguage, titleBlocked, type Level } from '../lib/languages.ts'
+import { placesOn, runStart } from '../lib/abroad.ts'
 import { canonical, countryOf } from '../lib/places.ts'
 import { decodeStrict, isoSeconds, strftime } from '../lib/py.ts'
 import { get, htmlToText, keyOf, requestCount, sha12, titleMatcher } from './boards.ts'
@@ -71,6 +72,7 @@ const known = (s: ReturnType<typeof saysSponsor>): Job['sponsors'] => (s === 'mi
 
 const JD_LEVEL: Record<string, Level> = { conversational: 'conversational', business_level: 'business', fluent: 'fluent', native: 'fluent', basic: 'basic' }
 async function japanDev(r: Run, take: (j: Job) => void): Promise<void> {
+  if (!r.countryOf('Japan')) return
   const list = sitemap(await r.list('https://japan-dev.com/cdn/sitemaps/sitemap.xml'), /japan-dev\.com\/jobs\/[^/]+\/[^/]+$/u)
   if (!list.length) throw new Error('no job in the sitemap')
   let read = 0, bad = 0
@@ -154,10 +156,56 @@ async function arbeitnow(r: Run, take: (j: Job) => void): Promise<void> {
   }
 }
 
+// ---------------------------------------------------------------- one employer's own job list, on Greenhouse or Breezy
+
+// The whole list with its adverts comes in one request. `updated_at` moves for every job at once, so it says that a job is still listed and not that it is new.
+const greenhouse = (board: string, company: string): Portal['read'] => async (r, take) => {
+  const d: unknown = JSON.parse(await r.list(`https://boards-api.greenhouse.io/v1/boards/${board}/jobs?content=true`))
+  const rows = isDict(d) && Array.isArray(d['jobs']) ? d['jobs'].filter(isDict) : []
+  if (!rows.length) throw new Error('no job in the reply')
+  for (const x of rows) {
+    const url = str(x['absolute_url']), role = str(x['title']), changed = day(str(x['updated_at'])), location = isDict(x['location']) ? str(x['location']['name']) : ''
+    if (!r.terms(role) || !r.fresh(url, changed)) continue
+    const visa = (Array.isArray(x['metadata']) ? x['metadata'].filter(isDict) : []).find((m) => /visa/iu.test(str(m['name'])))?.['value']
+    const text = htmlToText(htmlToText(str(x['content']))) // the advert arrives escaped
+    take({
+      company, role, link: url, apply: url, country: r.countryOf(location), location, posted: day(str(x['first_published'])), changed, text,
+      sponsors: visa === true ? 'yes' : visa === false ? 'no' : known(saysSponsor(text)), fromAbroad: null, anywhere: false, mode: '', pay: '', facts: [], needs: [],
+    })
+  }
+}
+
+// The list has no advert text, so each job that fits costs one page.
+const breezy = (site: string, company: string): Portal['read'] => async (r, take) => {
+  const d: unknown = JSON.parse(await r.list(`https://${site}.breezy.hr/json`))
+  const rows = Array.isArray(d) ? d.filter(isDict) : []
+  if (!rows.length) throw new Error('no job in the reply')
+  let read = 0, bad = 0
+  for (const x of rows) {
+    if (!r.room()) break
+    const url = str(x['url']), role = str(x['name']), at = isDict(x['location']) ? x['location'] : {}, posted = day(str(x['published_date']))
+    const location = [str(at['city']), isDict(at['country']) ? str(at['country']['name']) : ''].filter(Boolean).join(', ') || str(at['name']), country = r.countryOf(location)
+    if (!country || !(Date.parse(posted) >= r.since) || !r.terms(role) || !r.fresh(url, posted)) continue
+    const html = await r.page(url, posted)
+    if (html === null) continue
+    read++
+    const p = posting(html)
+    if (!p) { bad++; continue }
+    const text = htmlToText(str(p['description']))
+    take({
+      company, role, link: url, apply: `${url}/apply`, country, location, posted, changed: posted, text,
+      sponsors: known(saysSponsor(text)), fromAbroad: null, anywhere: false, mode: at['is_remote'] === true ? 'remote' : '', pay: '', facts: [], needs: [],
+    })
+  }
+  if (read >= 3 && bad === read) throw new Error('the job pages changed')
+}
+
 const PORTALS: Record<C.PortalName, Portal> = {
   japan_dev: { label: 'Japan Dev', covers: 'Japan', work: 'tech only', read: japanDev },
   relocate_me: { label: 'Relocate.me', covers: 'the United Kingdom, Germany, the Netherlands, Japan, the United Arab Emirates and others', work: 'tech only', read: relocateMe },
   arbeitnow: { label: 'Arbeitnow', covers: 'Germany, the Netherlands, the United Kingdom and others in Europe', work: 'all fields', read: arbeitnow },
+  agoda: { label: 'Agoda careers', covers: 'Thailand mostly, with some roles in Japan and Singapore', work: 'all fields', read: greenhouse('agoda', 'Agoda') },
+  lineman_wongnai: { label: 'LINE MAN Wongnai careers', covers: 'Thailand', work: 'all fields', read: breezy('wongnai-media-co-ltd', 'LINE MAN Wongnai') },
 }
 
 // ---------------------------------------------------------------- the sweep
@@ -180,6 +228,8 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
   if (!b.terms.length) fail('country_boards.terms is empty')
   if (!conf.abroad) fail('country_boards needs the [abroad] table, which names the countries')
   const places = [...conf.abroad!.first, ...conf.abroad!.rotate].map((p) => canonical(p.name))
+  // A run with abroad.week keeps only its own day's countries. Another day's job is not marked as judged, so its own night still finds it. `stated` 2027-01-01
+  const now = new Set(placesOn(conf.abroad!, runStart(S)).map((p) => canonical(p.name)))
   const free = new Set(conf.abroad!.work_rights.map(canonical))
 
   // A page judged once is not read again until it changes or a setting that judges it does.
@@ -207,7 +257,7 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
     results.push(res)
     const left = (why: string): void => { res.why.set(why, (res.why.get(why) ?? 0) + 1) }
     const run: Run = {
-      countryOf: (location) => countryOf(location, places),
+      countryOf: (location) => { const c = countryOf(location, places); return now.has(c) ? c : '' },
       terms: titleMatcher(b.terms), since, room: () => used < share, fresh: (url, changed) => seen[url] !== changed && !links.has(url),
       list: fetchPage,
       page: async (url) => { try { return await fetchPage(url) } catch (e) { if (/HTTP (403|429)/u.test((e as Error).message)) throw e; left('page not read'); return null } },
@@ -233,6 +283,7 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
     try {
       await portal.read(run, (j) => {
         res.seen++
+        if (!now.has(j.country) && places.includes(j.country || countryOf(j.location, places))) { left('another night'); return }
         const why = judge(j)
         if (why) { left(why); seen[j.link] = j.changed; return }
         const notes = [`abroad search: ${j.country}`, `portal: ${portal.label}`, j.sponsors && `visa sponsorship: ${j.sponsors}`, ...j.needs.map(([l, v]) => `${l}: ${v}`),
@@ -243,8 +294,8 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
     } catch (e) { res.error = (e as Error).name === 'TimeoutError' ? 'timeout' : (e as Error).message.split('\n')[0]; out(`PORTAL FAILED ${name}: ${res.error}\n`) }
   }))
 
-  // Newest change first within each portal, portals in turns, so one busy portal cannot take every place. What is over the cap is read again next time.
-  const queues = b.portals.map((p) => live.filter((x) => x.portal === p).sort((x, y) => y.job.changed.localeCompare(x.job.changed)))
+  // Newest change first, in turns across each portal's countries, so neither a busy portal nor a busy country takes every place. What is over the cap is read again next time.
+  const queues = places.flatMap((c) => b.portals.map((p) => live.filter((x) => x.portal === p && x.job.country === c).sort((x, y) => y.job.changed.localeCompare(x.job.changed))))
   const kept: Kept[] = []
   while (kept.length < b.max_rows_per_run && queues.some((q) => q.length)) for (const q of queues) { const x = q.shift(); if (x && kept.length < b.max_rows_per_run) kept.push(x) }
   for (const x of kept) { seen[x.job.link] = x.job.changed; results.find((r) => r.portal === x.portal)!.kept++ }
@@ -275,7 +326,7 @@ export async function sweep(dry: boolean, out: Out): Promise<number> {
 export async function main(argv: string[], out: Out = (s) => { process.stdout.write(s) }): Promise<number> {
   const usage = 'usage: engine.ts [--session S] country-boards sweep [--dry-run] | country-boards list\n'
   if (argv.includes('-h') || argv.includes('--help')) { out(usage); return 0 }
-  if (argv[0] === 'list' && argv.length === 1) { for (const [k, p] of Object.entries(PORTALS)) out(`${k.padEnd(12)} ${p.label}: ${p.work}, covers ${p.covers}\n`); return 0 }
+  if (argv[0] === 'list' && argv.length === 1) { for (const [k, p] of Object.entries(PORTALS)) out(`${k.padEnd(16)} ${p.label}: ${p.work}, covers ${p.covers}\n`); return 0 }
   if (argv[0] === 'sweep' && argv.slice(1).every((a) => a === '--dry-run')) return sweep(argv.length > 1, out)
   process.stderr.write(usage)
   return 2

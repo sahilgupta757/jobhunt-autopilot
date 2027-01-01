@@ -5,7 +5,8 @@
 
 Job portals of one country or region, read for `/hunt --abroad` after LinkedIn and Naukri. `stated` 2026-12-28 `node process/engine.ts country-boards list` prints
 each portal the engine can read, with its countries and whether it is tech only or covers all fields. `country_boards.portals` in `inputs.toml` names the ones this
-candidate uses. The countries are those of `[abroad]`.
+candidate uses. The countries are those of `[abroad]`. Two entries are not portals but one employer's own job list, Agoda and LINE MAN Wongnai, because no Thai portal allows
+automated reading and covers the field as well. `stated` 2027-01-01 Another employer on Greenhouse or Breezy is one line in `PORTALS`.
 
 ## Access
 
@@ -42,7 +43,7 @@ The applier follows `external-ats.md` from the `apply link:` in the row's notes,
 2. When it is not signed in, look for the same opening on the employer's own careers page and apply there. If it is not there, hold the row with the reason `ACCOUNT: <portal> asks for an
    account to apply`, which the candidate settles by signing up once.
 3. The candidate makes the accounts. Never make one, and never sign in to one.
-4. "How did you hear about this job?" gets the portal's name from the row's `batch`.
+4. "How did you hear about this job?" gets the portal's name from the row's `batch`. A `batch` that ends in `careers` is the employer's own list, so the answer is the company's website.
 5. A language question gets the words in `languages.<name>.say`, and the answer bank's rows on languages.
 
 ## Known quirks
@@ -55,6 +56,10 @@ The applier follows `external-ats.md` from the `apply link:` in the row's notes,
 - One employer on Japan Dev starts with its own coding challenge, and takes the resume only after it is solved. That is the candidate's own work: hold the row as a candidate step with the link. `artefact` 2026-12-28
 - Arbeitnow's `visa_sponsorship` flag is unreliable, so the engine reads the advert: it needs words that offer a visa or a move, and none that refuse. `artefact` 2026-12-28
 - Arbeitnow gives a city and often no country. `process/lib/places.ts` holds the large cities. A place it does not know is left out and counted as `place unknown`. `artefact` 2026-12-28
+
+- Agoda's list is its Greenhouse feed, read in one request with every advert in it. Its `Visa sponsored` field is filled on every job. `updated_at` moves for all jobs at once, so a job passes `posted_within_days` for as long as it is listed, and some were first posted over a year ago. `first_published` goes in `posted_at`. `artefact` 2027-01-01
+- LINE MAN Wongnai's list is its Breezy feed, which has no advert text, so each job that fits costs one page. It gives a first posting date only, and a job older than `posted_within_days` is left out. Many jobs in it are for China or Korea. Apply is the same address with `/apply`. No form on it has been filled yet. `artefact` 2027-01-01
+- JobsDB and WorkVenture in Thailand forbid automated reading, and thailand-dev.com blocks it. `artefact` 2026-12-31
 
 ## Open findings
 

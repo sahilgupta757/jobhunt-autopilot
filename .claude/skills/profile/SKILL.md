@@ -122,7 +122,7 @@ key has a comment above it. Go table by table and find them with `grep -n '^\[' 
    as finance, gets a rubric of their own here, and the engine stays as it is. `stated` 2026-12-14
 
 6. Roles abroad, only when the candidate wants them. `stated` 2026-12-28 Ask in this order, one question at a time.
-   a. The countries, in order of preference, for `abroad.first` and `abroad.rotate`, and the titles for `abroad.queries`. A country where they may already work goes in
+   a. The countries, in order of preference, for `abroad.first` and `abroad.rotate`, and the titles for `abroad.queries`. List every country in `abroad.first`. Then offer `abroad.week`, which gives each night two slots and is how a run reads a country in depth: favourites get two nights, and small markets share a slot. Set `abroad.rows_per_slot` and `abroad.applications_per_slot` with it. `abroad.remote` adds one country searched every night for remote roles, with the words an advert must hold in `abroad.remote_terms`. Without `abroad.week` every run searches them all, a page or two each. A country where they may already work goes in
       `abroad.work_rights`, and the hunt then ignores sponsorship there.
    b. Their languages, for `[languages]`: the level they have, the highest level a role may ask for, and the certificate exactly as it may be written. Read the scale above
       the table aloud. Never write a level or a study plan they have not said.
