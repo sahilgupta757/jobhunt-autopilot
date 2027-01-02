@@ -5,7 +5,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import type { ServerResponse } from 'node:http'
 import { basename, join } from 'node:path'
 import { readDicts } from '../process/lib/csv.ts'
-import { laneOf as outreachLaneOf } from '../process/lib/lane.ts'
+import { foundBy, laneOf as outreachLaneOf } from '../process/lib/lane.ts'
 import { sessionStamp } from '../process/lib/sessionName.ts'
 import { liveRuns, pausedRuns } from '../process/constants.ts'
 import { REPO } from '../process/tools/profiles.ts'
@@ -84,17 +84,18 @@ function runs(): Run[] {
     if (kind === 'outreach') {
       // A run before 2 Nov only answered inbox threads, so its `replied` count is the messages it sent.
       const sent = /prospect send: (\d+) sent/u.exec(notes)?.[1]
-      const forRoles = int(/prospect send: \d+ sent \((\d+) for roles\)/u.exec(notes)?.[1])
+      const forRoles = int(/prospect send: \d+ sent \((\d+) for roles/u.exec(notes)?.[1])
+      const forPeople = int(/prospect send: \d+ sent \([^)]*?(\d+) for people/u.exec(notes)?.[1])
       const named = /  lanes: ([a-z ]+)$/mu.exec(notes)?.[1]?.trim().split(/\s+/u) ?? []
-      const worked = named.length ? named : [...(/  roles: \d/u.test(notes) ? ['roles'] : []), ...(/  posts: /u.test(notes) ? ['posts'] : []), ...(/  connections: \d/u.test(notes) ? ['connections'] : [])]
+      const worked = named.length ? named : [...(/  roles: \d/u.test(notes) ? ['roles'] : []), ...(/  posts: /u.test(notes) ? ['posts'] : []), ...(/  people: \d/u.test(notes) ? ['people'] : []), ...(/  connections: \d/u.test(notes) ? ['connections'] : [])]
       if (worked.length === 0) {
         out.push({ ...base, kind, lanes: [], found: 0, applied: sent === undefined ? int(f['replied']) : int(sent),
           held: int(f['held']), replies: contacted.filter((r) => r['session'] === name && (r['replied_date'] ?? '') !== '').length, by: {} })
       }
       for (const lane of worked) {
-        const mine = contacted.filter((r) => r['session'] === name && outreachLaneOf(r) === lane)
+        const mine = contacted.filter((r) => r['session'] === name && (lane === 'connections' ? outreachLaneOf(r) : foundBy(r)) === lane)
         out.push({ ...base, kind, lanes: [lane], found: int(new RegExp(`${lane}: .*?(\\d+) drafted`, 'u').exec(notes)?.[1]),
-          applied: lane === 'roles' ? forRoles : lane === 'connections' ? 0 : sent === undefined ? int(f['replied']) : int(sent) - forRoles,
+          applied: lane === 'roles' ? forRoles : lane === 'people' ? forPeople : lane === 'connections' ? 0 : sent === undefined ? int(f['replied']) : int(sent) - forRoles - forPeople,
           held: mine.filter((r) => (r['pending'] || r['status']) === 'drafted').length, replies: mine.filter((r) => (r['replied_date'] ?? '') !== '').length, by: {} })
       }
       continue

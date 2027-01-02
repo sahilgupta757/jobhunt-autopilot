@@ -324,6 +324,16 @@ This section serves the post-reader in roles mode. R14 step O1a and `### Finding
 5. Open a profile only to confirm the current company when the card's headline does not name it. Each profile counts as one page.
 6. Read the degree badge as `### Reading a results page` step 3 says, because the channel depends on it.
 
+### Searching for people who can hire
+
+This serves the post-reader in people mode, R14 step O1e. `ours` 2027-01-02 The mechanics are unrun. The first live run reports a `QUIRK:` line for each one that differs.
+
+1. Run `outreach search-tick --kind people --key "<key>"`, then load the URL `outreach people` printed, as it is. Add no filter. The place is a plain keyword, so some people live elsewhere, and `### Judging a person` in R14 settles that.
+2. Read the one results page the URL opens. Never click Next: the page number is in the printed URL.
+3. Each card gives the name, the degree badge, the headline, the location and the `/in/` link, and often a `Current:` line with the title and company. Take the company from that line, then from "at" or "@" in the headline. A card that shows "LinkedIn Member" has no name and is dropped.
+4. A page with no results is not a stop. Report `QUERY: <key> | read 0 | kept 0` and go on to the next search. A notice that the month's people searches are used up is not a security stop either, but it ends the searches: report it as `STOPPED: <text>` and load no more.
+5. Open a profile only as `### Judging a person` allows, and run `outreach view-tick --kind profile` before it.
+
 ## Messaging
 
 This section serves `/retro`, where R10 of `process/instructions.md` decides what a reply says, and
@@ -612,7 +622,7 @@ A hunt that learns a new site fact files an `instruction_drift` finding with `no
 - In the same run many hashtag cards came from aggregator pages (Fastorial, RemoteYeah, Talent Mesh, DevJets) and from micro1 AI-training gig reposts by non-engineers. A few cards showed no `CgsI` descendant on first read and returned an empty id. `ours` 2026-12-13 (outreach posts lane, no finding id yet)
 - A full navigate to the next query URL discards the window helpers, so re-inject the card extractor after every navigation. `artefact` 2026-12-22 (outreach posts lane, post-reader QUIRK, no finding id yet)
 - Some people-search cards show "LinkedIn Member" with only a "View" button and no readable name. The roles lane skips them. `artefact` 2026-12-22 (outreach roles lane, post-reader QUIRK, no finding id yet)
-- The `navigate` tool refuses `about:blank` as an invalid URL. Setting `window.location` from `javascript_tool` works instead. `artefact` 2026-12-22 (outreach roles lane, post-reader QUIRK, no finding id yet)
+- The Claude in Chrome `navigate` tool refuses `about:blank` ("about: addresses can't be opened here, so the tab was not moved"), so the last keeper tab cannot be blanked. Leave it as it is and finish. `artefact` 2027-01-02 (no finding id yet)
 - A feed card has no degree badge when the author is a company page. In the 22 Dec 2026 run about 12% of cards were company or aggregator pages with no `/in/` link. On a company-page or group card, a person's `/in/` link is a tagged person and not the author. `artefact` 2026-12-22 (outreach posts lane, post-reader QUIRK, no finding id yet)
 - In the 22 Dec 2026 run, most cards in the four keyword queries were recruiter posts with no company named, hourly AI-training contract gigs, Java or Go roles, or job seekers. Only 7 of 299 cards passed the judging rules. `artefact` 2026-12-22 (outreach posts lane, post-reader QUIRK, no finding id yet)
 - A Workday-backed Easy Apply form can add Work experience and Education pages. A pre-filled education entry with no degree fails, because the degree is required, and Next silently opens the entry's edit panel. Pick the degree and field of study the profile records, then click Save and Next. `artefact` 2026-12-23 (F-79)
@@ -623,9 +633,10 @@ A hunt that learns a new site fact files an `instruction_drift` finding with `no
 - A refused guest `jobPosting` call can return a 24633-byte HTML meta-refresh page in place of the job, the same shape as a 429, so check the status and the body before reading it as a JD. With 14 s gaps only 2 of 8 requests returned content, and the signed-in job pages were read instead. `artefact` 2026-12-31 (no finding id yet)
 - A removed job posting loads as "Unable to load the page", with the tab title "Jobs | LinkedIn". `artefact` 2026-12-31 (no finding id yet) The page text also reads "the job posting has been removed". `artefact` 2027-01-01 (no finding id yet)
 - An author's `/in/<vanity>/recent-activity/all/` page showed the posts for about 6 seconds, then redirected through `/preload/` to a 404 "This page doesn't exist". It was seen once, with no security wording, and a search loaded normally afterwards. `artefact` 2026-12-31 (no finding id yet)
-- The guest job endpoint returned 429 on the second request, 8 s after the first. `artefact` 2027-01-01 (no finding id yet)
+- The guest job endpoint returned 429 on the second request, 8 s after the first. `artefact` 2027-01-01 (no finding id yet) The guest `jobPosting` endpoint did the same with a 20 s gap, so the signed-in job pages were read instead. `artefact` 2027-01-02 (no finding id yet)
 - A keyword-only people search for `recruiter <company>` or `talent acquisition <company>` can return only people at other firms, some matched on award wording in their headline. `artefact` 2027-01-01 (no finding id yet)
-- A profile header can list several current employers as `<company> + 2 more`, which confirms a current company when the headline does not name it. `artefact` 2027-01-01 (no finding id yet)
+- A profile header can list several current employers as `<company> + 2 more`, which confirms a current company when the headline does not name it. `artefact` 2027-01-01 (no finding id yet) A profile's top card shows the current company beside the name, which can be enough to confirm a saved contact without opening the Experience page. `artefact` 2027-01-02 (no finding id yet)
+- Some 3rd-degree profiles show Follow and Message on the top card and no Connect button. `li-msg.ts send` still delivered the invitation on two such profiles. `artefact` 2027-01-02 (no finding id yet)
 - Unconfirmed: `li-msg.ts current` can print `moved` with only a job title as the Present entry, such as `Senior Associate` or `SDE-2`, and no company line. The printed Present text holds only the group header and the title, so a `moved` line alone does not prove the person left. Nobody has opened those profiles to check. `artefact` 2027-01-01 (01Jan2027-0905-outreach)
 
 ## Open findings

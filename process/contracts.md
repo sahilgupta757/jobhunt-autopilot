@@ -229,7 +229,8 @@ check this file yet. A row is seeded when `outreach record` runs with no `--thre
 | `pending` | Empty by default. On a `sent` row it holds the follow-up to that person: `drafted` or `declined`. `record --status sent` clears it, and `--status skipped` clears `drafted`. An `accepted` row takes `drafted` there too |
 | `replied_date` | The date of the person's first reply to our message, `YYYY-MM-DD`. `outreach replied` sets it and never overwrites it. The yield report reads it |
 | `role_id` | The prospects.csv id of the applied or held role a `roles` lane row is about. Empty on every other row, and on rows from before 10 Nov 2026 |
-| `lane` | The `/outreach` lane that last wrote the row: `roles`, `posts` or `connections`. `record --lane` sets it on a new row and on every update, and an empty `--lane` leaves it. A row from before the column reads it empty, and `laneOf` (`process/lib/lane.ts`) infers `roles` from `role_id`, else `posts` from `post_url`, else empty. `ours` 2026-12-11 |
+| `lane` | The `/outreach` lane that last wrote the row: `roles`, `posts`, `people` or `connections`. `record --lane` sets it on a new row and on every update, and an empty `--lane` leaves it. A row from before the column reads it empty, and `laneOf` (`process/lib/lane.ts`) infers `roles` from `role_id`, else `posts` from `post_url`, else empty. `ours` 2026-12-11 |
+| `found_by` | The lane that first found the person. `record` sets it once and never changes it, so it stays when `lane` turns into `connections` after they accept. A row from before the column reads it empty, and `foundBy` (`process/lib/lane.ts`) infers it. `ours` 2027-01-02 |
 
 A row is found by five keys in order, and the first hit wins:
 
@@ -318,7 +319,23 @@ roles due <n>, listing <k> (prospect.roles_match_min <m>, prospect.roles_per_run
 id <id>  match <match>  status <applied|held|skipped>  first <marks joined by commas, or ->  location <location, or ->  mode <work_mode, or ->  company <company>  role <role>  link <link>  contact <contact, or ->
 ```
 
-The `[prospect]` table also holds six keys for the connect-only and connections work. `location_order` is a list of places, best first, where an entry may hold alternatives split by `|` that share one rank. `recruiter_terms` is a list of headline words that mark a recruiter. `connect_only_per_run`, `connections_per_run`, `connections_per_week` and `connections_per_retro` are integers of 1 or more. A missing or mistyped key exits 2 from `prospectInputs`. `ours` 2026-12-11 Two more keys, `connections_refresh_days` and `connections_read_max`, are integers of 1 or more and may be missing: the code then uses its own default. The first is the age in days after which `outreach connections` warns and O1d reads the Connections page again, and the second is the default of `li-msg.ts connections --max`. `ours` 2026-12-13
+The `[prospect]` table also holds six keys for the connect-only and connections work. `location_order` is a list of places, best first, where an entry may hold alternatives split by `|` that share one rank. `recruiter_terms` is a list of headline words that mark a recruiter. `senior_terms`, which may be missing, is a list of headline words that mark someone senior enough to hire. `stated` 2027-01-02 `connect_only_per_run`, `connections_per_run`, `connections_per_week` and `connections_per_retro` are integers of 1 or more. A missing or mistyped key exits 2 from `prospectInputs`. `ours` 2026-12-11 Two more keys, `connections_refresh_days` and `connections_read_max`, are integers of 1 or more and may be missing: the code then uses its own default. The first is the age in days after which `outreach connections` warns and O1d reads the Connections page again, and the second is the default of `li-msg.ts connections --max`. `ours` 2026-12-13
+
+Eight more keys shape whom the lanes write to, and each may be missing. `stated` 2027-01-02
+
+| Key | Type | When missing | Holds |
+|---|---|---|---|
+| `contact_peers` | true or false | `true` | Whether the connections lane may pick peers. `false` keeps it to `senior_terms` in the field and `recruiter_terms` |
+| `messages_wait` | true or false | `false` | `true` keeps every first contact with text out of an /outreach run. `outreach approve` holds it, and /retro sends it |
+| `senior_terms` | list | empty | Title words of people who can hire |
+| `field_terms` | list | empty, no field check | Words in a title, headline or company that show the candidate's field |
+| `people_titles` | list | the people lane exits 2 | Titles the people lane searches for. No comma and no pipe mark |
+| `people_fields` | list | the people lane exits 2 | Field words it pairs with a title. No comma and no pipe mark |
+| `people_queries_per_run` | integer, 1 or more | 5 | People searches in one run |
+
+`outreach people` prints the people lane's searches and reads only. Each line is `<i>. key <title>|<field>|<place>|<page>  place <p>  page <n>  url <u>`.
+`outreach search-tick --kind people --key K` adds `K` to `L/people-searches.csv` (`time,key`) after the tick passes, and the next run takes the least recently used mix.
+A mix that comes up again reads its next results page, up to page 5, and then starts at page 1. `ours` 2027-01-02
 
 ### roles/<id>.md
 
@@ -942,7 +959,7 @@ address does not change the draft. The post-reader files an `email` finding inst
 
 `readDraft` prints `MALFORMED <file>: <reasons>` for a prospect draft when:
 
-1. It has no `post_url`, no `role_id` and no `thread_id`, or it has a `post_url` or a `role_id` and no `channel`.
+1. It has no `post_url`, no `role_id`, no `thread_id` and no `lane: people`, or it has a `post_url` or a `role_id` and no `channel`.
 2. `name`, `company` or `asked` is empty.
 3. `channel` is not in `CONTACT_CHANNELS`.
 4. The `channel` is `inmail` and `subject` is empty or longer than 200 characters.
@@ -967,14 +984,14 @@ carries `channel`, `post_url` and `vanity`, and `subject` for an InMail. The mes
 subject from there. `ours` 2026-10-23
 
 A bare connect draft sends a connection request with no note. It has `channel: connect`, `note: none`, a
-`post_url` or `role_id`, and a `vanity`, and it may hold `location` and `work_mode`. Its `## Reply` may be empty
+`post_url`, a `role_id` or `lane: people`, and a `vanity`, and it may hold `title`, `location` and `work_mode`. The `people` lane names its file `people-<vanity>.md`. `ours` 2027-01-02 Its `## Reply` may be empty
 and it needs no `## Claims`. The prospect lint and `prospect.note_max_chars` do not apply, because no text goes
 out. `outreach list` prints one line for it: `<n>. connect (no note) to <name> at <company>, <location, else
 work_mode, else location unknown>`. A bare item counts against `prospect.connect_only_per_run`, and not against
 `prospect.max_sends_per_run`. It still spends the invite budget. Its `send/<n>.txt` is empty. `ours` 2026-12-11
 
 A connections draft has `lane: connections` and the keys `channel`, `name`, `company`, `asked` and `vanity`. It has
-no `thread_id`, `post_url` or `role_id`, and it may hold `group`, `about_role` and `about_post`. `## Reply` and one
+no `thread_id`, `post_url` or `role_id`, and it may hold `title`, `group`, `found_by`, `about_role`, `about_post` and, for the author of a hiring post only, `attach`. `## Reply` and one
 claim line are required, and it gets the prospect lint. Only a /retro run lists and sends it, at most
 `prospect.connections_per_retro` of them, apart from `outreach.max_replies_per_run`. An outreach run leaves it out and
 prints `connections drafts: <k> wait for /retro`. `ours` 2026-12-11
@@ -982,7 +999,8 @@ prints `connections drafts: <k> wait for /retro`. `ours` 2026-12-11
 `approved.json` `send` items carry `note`, `lane` and `rank`. The items one `outreach approve` call adds are ordered
 by `rank`, then by `n`. A bare item's rank is `locationRank(location, work_mode, prospect.location_order)`: twice the
 index of the first `location_order` entry with an alternative (split on `|`) inside the lowercased location and work
-mode, or the entry count when none matches, plus 0 for a hybrid place and 1 for any other. Any other item has rank 0.
+mode, or the entry count when none matches, plus 0 for a hybrid place and 1 for any other. A post item whose `title` matches `prospect.senior_terms` takes 1000 off, and a
+`people` item adds 1000, so posts by senior authors go first and people found by search last. `ours` 2027-01-02 Any other item has rank 0.
 Items from earlier calls keep their place. `ours` 2026-12-11
 
 `outreach limit --reason TEXT` in an outreach or retro run writes `invite_limit: <iso>` to its notes.md front-matter and a

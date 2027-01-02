@@ -2,7 +2,7 @@
 // files and writes none: a reply is sent, skipped or resolved through the server's /api/outbox routes.
 // Either file may be missing on a fresh install, and then there is nothing to show.
 import { parseCsv } from '../../process/lib/csv.ts'
-import { laneOf } from '../../process/lib/lane.ts'
+import { foundBy, laneOf } from '../../process/lib/lane.ts'
 import { readText } from './files.ts'
 import { maskEmail, maskPay } from './holds.ts'
 import type { ConvEvent } from './heldApi.ts'
@@ -17,6 +17,7 @@ export interface Contact {
   status: string       // one word for the row, such as "Draft waiting" or "Replied"
   date: string         // last_date, YYYY-MM-DD
   replied: boolean
+  accepted: boolean    // they accepted our connection request
   contacted: boolean   // a message or invitation went out
   wait: Wait
   notes: string[]      // the dated lines of the notes cell
@@ -25,7 +26,8 @@ export interface Contact {
   session: string      // the run folder named in the ledger row
   fromPost: boolean    // the row came from a hiring post
   fromRole: boolean    // the row came from the roles lane
-  lane: string         // roles, posts or connections, by laneOf; '' for a row that names none
+  lane: string         // roles, posts, people or connections, by laneOf; '' for a row that names none
+  foundBy: string      // the lane that first found the person, by foundBy. It stays when `lane` turns into connections
 }
 
 // Who the next move belongs to. The source is CONTACT_STATUSES in process/contracts.md, section contacted.csv:
@@ -78,9 +80,9 @@ export function loadContacts(): Contact[] {
     const status = r.pending === 'drafted' ? 'Follow-up drafted' : replied && wait === 'them' ? 'Replied' : r.status === 'sent' && r.channel === 'connect' ? 'Invitation pending' : WORD[r.status] ?? r.status
     return {
       key: `c${i}`, name: !r.name && !r.vanity ? 'Unnamed' : /^(?:ceo|founder|hr|recruiter)$/iu.test(r.name) ? `${r.name} (name not recorded)` : r.name || r.vanity, company: r.company, channel: r.channel, status,
-      date: r.last_date, replied, contacted: sentOut, wait,
+      date: r.last_date, replied, accepted: r.channel === 'connect' && r.status === 'accepted', contacted: sentOut, wait,
       notes: frags.map((f) => f.note), noteDates: frags.map((f) => f.date),
-      ref: r.thread_id || r.vanity || r.post_url || `${r.name}|${r.company}`, session: r.session ?? '', fromPost: Boolean(r.post_url), fromRole: Boolean(r.role_id), lane: laneOf(r),
+      ref: r.thread_id || r.vanity || r.post_url || `${r.name}|${r.company}`, session: r.session ?? '', fromPost: Boolean(r.post_url), fromRole: Boolean(r.role_id), lane: laneOf(r), foundBy: foundBy(r),
     }
   })
   // The legacy log from the retired hunt lane. A person already in contacted.csv is not counted twice.
@@ -91,7 +93,7 @@ export function loadContacts(): Contact[] {
     const replied = r.reply !== ''
     out.push({
       key: `o${i}`, name: r.person, company: r.company, channel: r.channel, status: replied ? 'Replied' : 'Sent', date: r.date,
-      replied, contacted: true, wait: 'them', notes: r.notes ? [plainNote(r.notes)] : [], noteDates: r.notes ? [''] : [], ref: '', session: '', fromPost: false, fromRole: false, lane: '',
+      replied, accepted: false, contacted: true, wait: 'them', notes: r.notes ? [plainNote(r.notes)] : [], noteDates: r.notes ? [''] : [], ref: '', session: '', fromPost: false, fromRole: false, lane: '', foundBy: '',
     })
   })
   return out

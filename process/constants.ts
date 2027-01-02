@@ -84,7 +84,7 @@ export const SESSION_SUFFIX = 'hunt'
 // An /outreach run works in <SESSION_NAME_FORMAT>-outreach, with its drafts under STAGE_DIR/OUTREACH_STAGE.
 export const OUTREACH_SUFFIX = 'outreach'
 // The /outreach lanes, in the order a bare run works them. A new lane is a name here, an O1 step in R14 and a runner section.
-export const OUTREACH_LANES = ['roles', 'posts', 'connections'] as const
+export const OUTREACH_LANES = ['roles', 'posts', 'people', 'connections'] as const
 export type OutreachLane = typeof OUTREACH_LANES[number]
 export const RETRO_SUFFIX = 'retro'
 export const PROFILE_SUFFIX = 'profile'
@@ -732,7 +732,7 @@ export const DISTINCT_COLS = ['job_id_a', 'job_id_b', 'date', 'reason'] as const
 // sent person, and is empty otherwise. `role_id` is the prospects.csv id of the role a roles lane row is about, and is empty on every other row.
 // `lane` is the /outreach lane that last wrote the row; an old row reads with it empty and lib/lane.ts infers it.
 export const CONTACTED_COLS = ['thread_id', 'vanity', 'post_url', 'name', 'company', 'channel', 'status', 'first_date',
-  'last_date', 'session', 'notes', 'pending', 'replied_date', 'role_id', 'lane'] as const
+  'last_date', 'session', 'notes', 'pending', 'replied_date', 'role_id', 'lane', 'found_by'] as const
 export const CONTACT_STATUSES = ['drafted', 'sent', 'declined', 'skipped', 'accepted', 'withdrawn'] as const
 export const CONTACT_CHANNELS = ['message', 'inmail', 'connect', 'email'] as const
 export const BOARD_COLS = ['id', 'company', 'role', 'link', 'source', 'channel', 'lane', 'match', 'resume', 'owner',

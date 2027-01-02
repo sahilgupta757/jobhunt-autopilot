@@ -4,7 +4,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import * as C from '../constants.ts'
 import { readDicts, type CsvRow } from '../lib/csv.ts'
-import { laneOf } from '../lib/lane.ts'
+import { foundBy, laneOf } from '../lib/lane.ts'
 import { decodeStrict, pyStrip } from '../lib/py.ts'
 import { sessionStamp } from '../lib/sessionName.ts'
 import { isBlockedCompany, normaliseCompany } from './dedupe.ts'
@@ -12,8 +12,9 @@ import type { LaneInputs, ProspectInputs } from './outreach.ts'
 
 export type Conn = { first: string; last: string; vanity: string; company: string; position: string; connected: string; headline: string }
 export type Pick = {
-  group: 'accepted' | 'referral' | 'recruiter'; vanity: string; name: string; company: string; position: string; connected: string
+  group: 'accepted' | 'referral' | 'senior' | 'recruiter'; vanity: string; name: string; company: string; position: string; connected: string
   about_role?: string; about_post?: string; role_title?: string; match?: number; location?: string
+  headline?: string; found_by?: string   // how an accepted person was first found, for the draft and /retro
 }
 
 const WEEK_MS = 7 * 24 * 3600 * 1000
@@ -102,7 +103,8 @@ export function readQueues(sessionsRoot: string): Pick[] {
       const str = (k: string): string => (typeof x[k] === 'string' ? (x[k] as string).trim() : '')
       const vanity = vanityOf(str('vanity'))
       if (!vanity) continue
-      const e: Pick = { group: 'accepted', vanity, name: str('name'), company: str('company'), position: '', connected: '' }
+      const e: Pick = { group: 'accepted', vanity, name: str('name'), company: str('company'), position: '', connected: '',
+                        found_by: str('about_role') ? 'roles' : str('about_post') ? 'posts' : 'people' }
       if (str('about_role')) e.about_role = str('about_role')
       if (str('about_post')) e.about_post = str('about_post')
       out.push(e)
@@ -121,6 +123,18 @@ export const dateKey = (s: string): number => {
   return Number.isNaN(t) ? -Infinity : t
 }
 const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/gu, '\\$&')
+type Pick2 = { position: string; headline: string }
+// A whole-word match of any term, for the headline words in recruiter_terms and senior_terms.
+export const termTest = (terms: string[]): ((c: Pick2) => boolean) => {
+  const res = terms.map((t) => new RegExp(`(?<![\\p{L}\\p{N}])${esc(t)}(?![\\p{L}\\p{N}])`, 'iu'))
+  return (c) => res.some((re) => re.test(`${c.position} ${c.headline}`))
+}
+// The person's own position and headline without the parts that name a past job or someone else's office, so "Ex-Director" and
+// "Founder's Office" do not read as a director and a founder.
+const nowText = (c: Conn): Conn => ({
+  ...c, position: '', headline: `${c.position} | ${c.headline}`.split(/[|\u2022\u00b7,;/]|\s[-\u2013\u2014]\s/u).filter((s) => !PAST.test(s)).join(' | ')
+    .replace(/\p{L}+['\u2019]s\s+office/giu, ' '),
+})
 const normName = (s: string): string => pyStrip(s).toLowerCase().replace(/\s+/gu, ' ')
 const nameOf = (c: Conn): string => `${c.first} ${c.last}`.trim()
 
@@ -143,6 +157,7 @@ export function selectConnections(
   rank: (location: string, mode: string) => number = () => 0,
 ): { picks: Pick[]; reason: string } {
   const conns = allConns.filter((c) => !atBlockedCompany(c))
+  const byConn = new Map(allConns.map((c) => [c.vanity, c]))
   const byVanity = new Map<string, CsvRow>()
   for (const r of contacted) { const v = vanityOf(r['vanity']); if (v) byVanity.set(v, r) }
   const nameCo = new Set<string>()
@@ -172,11 +187,33 @@ export function selectConnections(
   for (const r of contacted) {
     if (r['status'] !== 'accepted' || laneOf(r) === 'connections') continue
     const x: Pick = { group: 'accepted', vanity: vanityOf(r['vanity']), name: r['name'] ?? '', company: r['company'] ?? '', position: '', connected: r['last_date'] ?? '' }
+    x.headline = byConn.get(x.vanity)?.headline ?? ''
+    x.found_by = foundBy(r)
     if (r['role_id']) x.about_role = r['role_id']
     if (r['post_url']) x.about_post = r['post_url']
     add(x)
   }
-  for (const q of queue) add({ ...q, group: 'accepted' })
+  for (const q of queue) {
+    const c = byConn.get(q.vanity)   // the date tells the drafter whether this is an old connection, who is not thanked for connecting
+    add({ ...q, group: 'accepted', position: c?.position ?? '', connected: c?.connected ?? '', headline: c?.headline ?? '' })
+  }
+
+  // With prospect.contact_peers false the lane writes only to people who can hire, never to a peer, and applied roles play no part.
+  // `stated` 2027-01-02 Accepted people stay in, because the other lanes already chose them as a hiring contact.
+  const isRecruiter = termTest(p.recruiter_terms)
+  const byNewest = (a: Conn, b: Conn): number => dateKey(b.connected) - dateKey(a.connected)
+  const addConn = (group: 'senior' | 'recruiter', c: Conn): void =>
+    add({ group, vanity: c.vanity, name: nameOf(c), company: c.company, position: c.position, connected: c.connected, headline: c.headline })
+
+  if (!p.contact_peers) {
+    // "CTO | hiring engineers" is a senior person. On its own, "hiring" still marks a recruiter.
+    const inHr = termTest(p.recruiter_terms.filter((t) => t.toLowerCase() !== 'hiring'))
+    const isSenior = termTest(p.senior_terms), inField = termTest(p.field_terms)
+    const now = conns.map((c) => ({ c, t: nowText(c) })).sort((a, b) => byNewest(a.c, b.c))
+    for (const { c, t } of now) if (isSenior(t) && !inHr(t) && (!p.field_terms.length || inField(t))) addConn('senior', c)
+    for (const { c, t } of now) if (isRecruiter(t)) addConn('recruiter', c)
+    return capped()
+  }
 
   // Group 2: people at a company with an applied or held role at or above the bar.
   const best = new Map<string, { row: CsvRow; match: number; rank: number }>()
@@ -209,31 +246,32 @@ export function selectConnections(
   }
 
   // Group 3: recruiters, newest connection first.
-  const terms = p.recruiter_terms.map((t) => new RegExp(`(?<![\\p{L}\\p{N}])${esc(t)}(?![\\p{L}\\p{N}])`, 'iu'))
-  const recruiters = conns.filter((c) => terms.some((re) => re.test(`${c.position} ${c.headline}`))).sort((a, b) => dateKey(b.connected) - dateKey(a.connected))
-  for (const c of recruiters) add({ group: 'recruiter', vanity: c.vanity, name: nameOf(c), company: c.company, position: c.position, connected: c.connected })
+  for (const c of conns.filter(isRecruiter).sort(byNewest)) addConn('recruiter', c)
+  return capped()
 
-  // Caps.
-  const remaining = p.connections_per_week - weekUsedN
-  const cap = Math.min(p.connections_per_run, remaining)
-  if (cap <= 0) return { picks: [], reason: `week cap reached: prospect.connections_per_week ${p.connections_per_week}, ${weekUsedN} used` }
-  const drafted = new Map<string, number>()
-  for (const r of contacted) {
-    if (laneOf(r) === 'connections' && (r['status'] === 'drafted' || r['pending'] === 'drafted')) {
-      const k = normaliseCompany(r['company'] ?? '')
-      if (k) drafted.set(k, (drafted.get(k) ?? 0) + 1)
+  // The caps, over `ordered` as it stands.
+  function capped(): { picks: Pick[]; reason: string } {
+    const remaining = p.connections_per_week - weekUsedN
+    const cap = Math.min(p.connections_per_run, remaining)
+    if (cap <= 0) return { picks: [], reason: `week cap reached: prospect.connections_per_week ${p.connections_per_week}, ${weekUsedN} used` }
+    const drafted = new Map<string, number>()
+    for (const r of contacted) {
+      if (laneOf(r) === 'connections' && (r['status'] === 'drafted' || r['pending'] === 'drafted')) {
+        const k = normaliseCompany(r['company'] ?? '')
+        if (k) drafted.set(k, (drafted.get(k) ?? 0) + 1)
+      }
     }
-  }
-  const picks: Pick[] = []
-  const companies = new Set<string>()
-  for (const x of ordered) {
-    if (picks.length >= cap) break
-    const k = normaliseCompany(x.company)
-    if (k) {
-      if (companies.has(k) || (drafted.get(k) ?? 0) >= 2) continue
-      companies.add(k)
+    const picks: Pick[] = []
+    const companies = new Set<string>()
+    for (const x of ordered) {
+      if (picks.length >= cap) break
+      const k = normaliseCompany(x.company)
+      if (k) {
+        if (companies.has(k) || (drafted.get(k) ?? 0) >= 2) continue
+        companies.add(k)
+      }
+      picks.push(x)
     }
-    picks.push(x)
+    return { picks, reason: '' }
   }
-  return { picks, reason: '' }
 }

@@ -61,7 +61,7 @@ export function contact(): { country: string; number: string; countryName: strin
 }
 
 // A label that asks for pay, notice or joining time. The model may only answer these with `pay` or `hold`, and no value is ever written down.
-export const PAY_LABEL = /salary|ctc|compensation|remuneration|(current|expected|present|annual) package|expected pay|current pay|variable pay|\bbonus\b|incentives?|pay expectation|notice period|\bnp\b|how soon|when can you (join|start)|joining (date|time)|how many days[^?]*\bjoin/i
+export const PAY_LABEL = /salary|ctc|\b(?:day|daily) rate\b|compensation|remuneration|(current|expected|present|annual) package|expected pay|current pay|variable pay|\bbonus\b|incentives?|pay expectation|notice period|\bnp\b|how soon|when can you (join|start)|joining (date|time)|how (?:many days|long)[^?]*\bjoin/i
 // A pay or notice question that offers only Yes and No carries no figure, so it may take an answer of Yes. `stated` 2026-12-08
 export function yesNoOnly(f: { kind: string; options?: string[] }): boolean {
   const o = (f.options ?? []).map((x) => x.trim().toLowerCase()).filter((x) => x && !/^(select( an)?( option)?|choose|please select)/u.test(x))
@@ -226,12 +226,14 @@ export function abroadPayMiss(abroad: string | undefined, label: string, key: st
   const dollars = /^(australia|new zealand|singapore|hong kong|taiwan)$/i.test(abroad ?? '') ? /\busd\b|\bus ?\$|\bu\.?s\.? dollar/i : /\busd\b|\bus ?\$|(?<![a-z])\$|\bu\.?s\.? dollar|(?<!\b(australian|new zealand|singapore|canadian|hong kong|taiwan) )\bdollar/i
   if (!abroad) return /_inr_/.test(k) && !rupees && dollars.test(label) ? 'a rupee figure on a question that asks for US dollars' : ''
   if (/_inr_/.test(k)) return rupees ? '' : `a rupee figure on a job in ${abroad}`
-  const m = /^expected_([a-z_]+)_([a-z]{3})_(year|month)$/u.exec(k)
+  const m = /^expected_([a-z_]+)_([a-z]{3})_(year|month|day)$/u.exec(k)
   if (!m || m[1] !== abroad.toLowerCase().replace(/[^a-z]+/gu, '_')) return `no pay figure recorded for ${abroad}`
   if (/current|present|last|previous|existing|bonus|variable/i.test(label)) return 'an expected figure on a question about other pay'
   if (m[2] === 'usd' && !dollars.test(label)) return 'a US dollar figure on a question that does not ask for dollars'
   const named: Record<string, RegExp> = { jpy: /\bjpy\b|\byen\b|[¥円]/i, aed: /\baed\b|dirham|\bdhs?\b/i, usd: /^(aud|nzd|sgd|hkd|twd)$/.test(m[2]) ? /\busd\b|\bus ?\$|\bu\.?s\.? dollar/i : /\busd\b|\$|dollar/i, aud: /\baud\b|\bau?\$|australian dollar/i, nzd: /\bnzd\b|\bnz\$|new zealand dollar/i, sgd: /\bsgd\b|\bs\$|singapore dollar/i, eur: /\beur\b|euro|€/i, gbp: /\bgbp\b|pound|£/i, thb: /\bthb\b|\bbaht\b|฿/i, hkd: /\bhkd\b|\bhk\$|hong kong dollar/i, twd: /\btwd\b|\bntd\b|\bnt\$|taiwan dollar/i, krw: /\bkrw\b|\bwon\b|₩/i, myr: /\bmyr\b|\brm\b|ringgit/i }
   if (rupees || Object.entries(named).some(([c, re]) => c !== m[2] && re.test(label))) return 'the form asks in another currency'
+  const perDay = /\bday\b|daily|per diem/i.test(label)
+  if (m[3] === 'day') return perDay && !/notice|million|thousand|hour|week|month|year|annual|annum/i.test(label) ? '' : 'the form asks for another period'
   if (/million|thousand|万|\bman[- ]?yen|\(m\)|\bk\b|hour|\bday\b|daily|week/i.test(label)) return 'the form asks in another unit'
   return /month/i.test(label) === (m[3] === 'month') ? '' : 'the form asks for another period'
 }

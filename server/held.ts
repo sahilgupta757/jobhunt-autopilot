@@ -705,7 +705,7 @@ function draftFor(row: Row): { draft?: DraftFile; refuse?: string } {
   const session = row['session'] ?? ''
   const thread = row['thread_id'] ?? ''
   if (!session) return { refuse: "No draft is linked to this row, so it can't be sent from here." }
-  if (!thread && (row['post_url'] || row['role_id'])) return { refuse: 'A first message goes out with /outreach.' }
+  if (!thread && (row['post_url'] || row['role_id'] || row['lane'] === 'people')) return { refuse: 'A first message goes out with /outreach.' }
   const lost = { refuse: 'The draft for this row could not be found exactly once. Open /retro.' }
   const name = basename(session)
   if (!thread || !/^[A-Za-z0-9][A-Za-z0-9-]*$/u.test(name)) return lost

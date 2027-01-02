@@ -20,7 +20,7 @@ below prints "below" when the top of the band is at least pay_tolerance.below_pc
 abroad takes US dollars a year, india and invite take lakh rupees a year and hourly takes US dollars an hour.
 ask prints the founder ask.
 value prints one key of an allow-list, for an application form that asks for it. Any other key exits 2.
-It also prints expected_<place>_<currency>_year for a country abroad, and the same key ending in _month.
+It also prints expected_<place>_<currency>_year for a country abroad, and the same key ending in _month, or in _day for a day rate.
 expected_<place>_usd_year and _month, India included, are that place's own figure in US dollars at the day's rate, to the nearest thousand a year.
 No other [pay] value is ever printed.
 `
@@ -47,12 +47,13 @@ function tolerancePct(): number {
 class PayError extends Error {}
 
 // The expected pay for one country abroad, in its own currency: `expected_<place>_<currency>_year` in [pay], such as expected_japan_jpy_year.
-// The same name ending in _month is that figure over 12. Only a key inputs.toml holds is printed. `ours` 2026-12-26
-const ABROAD_KEY = /^expected_[a-z_]+_(?!inr_)[a-z]{3}_(year|month)$/u
+// The same name ending in _month is that figure over 12, and in _day that figure over 220 working days, to the nearest ten. `ours` 2027-01-02, on the
+// candidate's "calculate a day rate according to my expectations". Only a key inputs.toml holds is printed. `ours` 2026-12-26
+const ABROAD_KEY = /^expected_[a-z_]+_(?!inr_)[a-z]{3}_(year|month|day)$/u
 async function abroadFigure(key: string): Promise<number> {
-  const k = key.replace(/_month$/u, '_year'), place = /^expected_([a-z_]+)_usd_year$/u.exec(k)?.[1]
+  const k = key.replace(/_(month|day)$/u, '_year'), place = /^expected_([a-z_]+)_usd_year$/u.exec(k)?.[1]
   const year = place && cfg().pay[k] === undefined ? await inDollars(place) : figure(k)
-  return key.endsWith('_month') ? Math.round(year / 12) : year
+  return key.endsWith('_month') ? Math.round(year / 12) : key.endsWith('_day') ? Math.round(year / 220 / 10) * 10 : year
 }
 
 // A form may ask for US dollars whatever the country, so the place's own figure is converted at the day's rate. `stated` 2027-01-01, the rounding `ours` 2026-12-30

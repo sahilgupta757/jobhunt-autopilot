@@ -12,7 +12,7 @@ import type { Card } from './types.ts'
 
 export type { OpenRun, Run }
 export type RunsData = { runs: Run[]; open: OpenRun | null; cooldownUntil: string | null }
-export type CampaignKey = 'naukri' | 'naukri_search' | 'hirist' | 'uplers' | 'remote_boards' | 'country_boards' | 'linkedin-ea' | 'linkedin-ex' | 'roles' | 'posts' | 'connections'
+export type CampaignKey = 'naukri' | 'naukri_search' | 'hirist' | 'uplers' | 'remote_boards' | 'country_boards' | 'linkedin-ea' | 'linkedin-ex' | 'roles' | 'posts' | 'people' | 'connections'
 
 export interface Campaign {
   key: CampaignKey
@@ -36,6 +36,7 @@ export const CAMPAIGNS: readonly Campaign[] = [
   { key: 'linkedin-ex', title: 'LinkedIn external', blurb: 'Roles that apply on the company form', lanes: 'LinkedIn external', command: '/hunt --linkedin-ex', caps: ['top_choice_per_month', 'top_choice_min_match'], linkedin: true, people: false },
   { key: 'roles', title: 'Role contacts', blurb: 'One person at each applied or held role above the bar', lanes: 'LinkedIn people at applied and held roles', command: '/outreach --roles', caps: ['roles_match_min', 'roles_per_run', 'people_searches_per_run', 'invites_per_day', 'invites_per_week', 'max_pending_invites', 'inmail_per_month'], linkedin: true, people: true },
   { key: 'posts', title: 'Hiring posts', blurb: 'Outreach, within the prospect caps', lanes: 'LinkedIn hiring posts', command: '/outreach --posts', caps: ['invites_per_day', 'invites_per_week', 'max_pending_invites', 'inmail_per_month', 'withdraw_after_days'], linkedin: true, people: true },
+  { key: 'people', title: 'People search', blurb: 'People who can hire, found by title, field and place', lanes: 'LinkedIn people search', command: '/outreach --people', caps: ['people_queries_per_run', 'connect_only_per_run', 'invites_per_day', 'invites_per_week', 'max_pending_invites'], linkedin: true, people: true },
   { key: 'connections', title: 'Connections', blurb: 'Messages to people already in your network, sent from /retro.', lanes: 'Messages to existing connections', command: '/outreach --connections', caps: ['connections_per_run', 'connections_per_week'], linkedin: true, people: true },
 ]
 
@@ -149,14 +150,16 @@ export function useRuns(): { data: RunsData | null; down: boolean } {
 
 const squash = (t: string): string => t.toLowerCase().replace(/\s+/gu, ' ').trim()
 
-// The people a campaign wrote to. Role contacts owns the rows that carry a role id. Hiring posts owns the other rows its runs wrote and every
+// The people a campaign wrote to. Role contacts owns the rows that carry a role id, and People search the rows that
+// lane found. A person stays with the lane that found them after they accept and get a first message, and then counts under Connections too. Hiring posts owns the other rows its runs wrote and every
 // row that came from a post, because a /retro reply overwrites the row's session. A role campaign matches by company.
 export function contactsOf(contacts: readonly Contact[], s: Pick<Stat, 'campaign' | 'runs'>, companies: readonly string[]): Contact[] {
   if (s.campaign.key === 'roles') return contacts.filter((c) => c.fromRole)
   if (s.campaign.key === 'connections') return s.runs.length ? contacts.filter((c) => c.lane === 'connections') : []
+  if (s.campaign.key === 'people') return contacts.filter((c) => c.foundBy === 'people')
   if (s.campaign.people) {
     const names = new Set(s.runs.map((r) => r.name))
-    return contacts.filter((c) => !c.fromRole && c.lane !== 'connections' && ((c.session !== '' && names.has(c.session)) || c.fromPost))
+    return contacts.filter((c) => c.foundBy === 'posts' || (!c.fromRole && c.lane !== 'connections' && c.foundBy !== 'people' && c.session !== '' && names.has(c.session)))
   }
   const co = new Set(companies.map(squash).filter(Boolean))
   return contacts.filter((c) => c.company !== '' && co.has(squash(c.company)))

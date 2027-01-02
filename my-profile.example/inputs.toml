@@ -249,7 +249,7 @@ max_pending_invites = 100
 inmail_per_month = 5
 # Connection note length on Premium. LinkedIn Help a6239760.
 note_max_chars = 300
-# The /outreach lanes that run: roles, posts, connections. A bare /outreach works them in that order. The connections lane drafts messages to existing connections, and /retro sends them.
+# The /outreach lanes that run: roles, posts, people, connections. The people lane searches LinkedIn for people who can hire, and needs people_titles and people_fields below. The connections lane drafts messages to existing connections, and /retro sends them.
 live_lanes = ["roles", "posts"]
 # The roles lane writes to someone at each applied or held role with a match at or above this.
 roles_match_min = 70
@@ -260,7 +260,21 @@ people_searches_per_run = 20
 # Place order for ranking people and roles, best first. Words split by "|" inside one entry share a rank.
 location_order = ["remote"]
 # Words in a headline that mark a recruiter or talent person.
-recruiter_terms = ["recruiter", "talent", "acquisition", "hiring", "hr"]
+recruiter_terms = ["recruiter", "talent", "acquisition", "hiring", "hr", "chro", "human resource", "human resources", "hrbp", "people operations", "recruitment", "recruiting", "recruitments", "staffing"]
+# Words in a headline or position that mark someone senior enough to hire. Read when contact_peers is false, and by the people lane. Add the senior titles of your field, such as "partner" in accounting.
+senior_terms = ["ceo", "cto", "coo", "cpo", "chief", "founder", "co-founder", "cofounder", "president", "vp", "svp", "evp", "vice president", "head", "director", "managing director", "engineering manager", "software development manager", "software engineering manager", "delivery manager", "hiring manager"]
+# Whether the connections lane may write to peers, people who do your kind of job at a company you applied to. true asks them for a referral. false keeps it to people who can hire: senior_terms and recruiter_terms.
+contact_peers = true
+# true: /outreach sends only connection requests with no note, and every written first message waits for your yes in /retro. false: it also sends first messages by itself, within the caps.
+messages_wait = false
+# Titles the people lane searches for. In software: "CTO", "head of engineering". In accounting: "CFO", "finance controller", "partner".
+people_titles = []
+# Field words the people lane puts beside a title. In software: "SaaS", "backend". In accounting: "audit", "taxation", "manufacturing".
+people_fields = []
+# Searches the people lane makes in one run. One word of each list and one location_order place make one search.
+people_queries_per_run = 5
+# Words in a title, headline or company that show someone works in your field. A senior person without one is left out. Empty means no check.
+field_terms = []
 # Bare connection requests, with no note, that one /outreach run may send. Each comes from a hiring post or a role.
 connect_only_per_run = 10
 # Connections-lane drafts one /outreach run may write. The lane drafts and does not send.

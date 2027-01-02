@@ -26,13 +26,14 @@
 //     outreach queries                    one post search URL for each prospect.post_terms entry
 //     outreach lanes                      the live /outreach lanes from prospect.live_lanes, in run order
 //     outreach roles                      the LinkedIn applied or held roles the roles lane has not worked yet; reads only
+//     outreach people                     the people lane's searches for this run, each with the key search-tick logs; reads only
 //     outreach pending-connects           connect rows still sent, as <vanity> <last_date>, oldest first
 //     outreach budget                     invitations and InMails left, and requests due for withdrawal
 //     outreach tags                       unknown tags across every outreach run, with post counts
 //     outreach open [--kind retro|profile]   start a run folder and print its path; no kind is an outreach run
 //     outreach stop [--kind search] --reason X   log a LinkedIn security stop and a blocked finding, or with --kind search a search pause only (needs --session)
 //     outreach view-tick --kind job|profile      log one account job or profile view, or exit 2 when the day's budget refuses it
-//     outreach search-tick --kind K       log and pace one LinkedIn account search, or exit 2 when the day's budget refuses it
+//     outreach search-tick --kind K [--key Q]   log and pace one LinkedIn account search, or exit 2 when the day's budget refuses it
 //     outreach cooldown                   print clear, or until <iso> and exit 2 inside prospect.security_cooldown_hours
 //     outreach invite-limit --reason X    log that LinkedIn's weekly invitation limit is hit; no connect item is approved for 7 days (needs --session)
 //     outreach recent-sent                sent or accepted threads inside outreach.recheck_sent_days, for the inbox read to re-open
@@ -43,7 +44,7 @@
 //     outreach list                       number the drafts for approval            (needs --session)
 //     outreach approve --body-file F      read an approval reply                    (needs --session)
 //     outreach pickup                     copy the connections lane's drafts into a retro run (needs --session, retro only)
-//     outreach queue --vanity V --name N --company C (--about-role ID | --about-post URL)
+//     outreach queue --vanity V --name N --company C [--about-role ID | --about-post URL]
 //                                         add a 1st-degree person to the run's connections queue (needs --session, outreach only)
 //     outreach log <text>                 one line under ## Log                     (needs --session)
 //     outreach tag --tag T --post P       note an unknown tag on a kept post        (needs --session)
@@ -55,12 +56,13 @@ import { basename, join, relative, resolve } from 'node:path'
 import * as C from '../constants.ts'
 import { readDicts, writeDicts, type CsvRow } from '../lib/csv.ts'
 import { decodeStrict, isoSeconds, pyStrip, strftime } from '../lib/py.ts'
-import { laneOf } from '../lib/lane.ts'
-import { exportPath, QUEUE_JSON, readExport, readQueues, selectConnections, weekUsed, type QueueEntry } from './connections.ts'
-import { Help, UsageError, locked, normaliseCompany, parseSub } from './dedupe.ts'
+import { foundBy, laneOf } from '../lib/lane.ts'
+import { exportPath, QUEUE_JSON, readExport, readQueues, selectConnections, termTest, weekUsed, type QueueEntry } from './connections.ts'
+import { Help, UsageError, isBlockedCompany, locked, normaliseCompany, parseSub } from './dedupe.ts'
 import { ingest, IngestError } from './ingest.ts'
 import { Exit, withLock, writeAtomic, type Out } from './io.ts'
 import { findingAdd, readFront } from './session.ts'
+import { peopleQueries } from './people.ts'
 import * as prospectLog from './prospects.ts'
 
 const NOTES = 'notes.md'
@@ -203,6 +205,7 @@ export function record(who: Who, status: string, date: string, notes: string, ch
         ['name', pyStrip(who.name)], ['company', pyStrip(who.company)], ['role_id', pyStrip(who.role ?? '')]]
       for (const [col, value] of fill) if (value && !pyStrip(hit[col] ?? '')) hit[col] = value
       if (channel && !INVITED.has(hit['status'] ?? '')) hit['channel'] = channel
+      if (!hit['found_by']) hit['found_by'] = foundBy(hit) || lane   // before `lane` moves on
       if (lane) hit['lane'] = lane
       if (hit['status'] === 'sent' && ANSWERED.has(status)) {
         hit['status'] = status
@@ -226,6 +229,7 @@ export function record(who: Who, status: string, date: string, notes: string, ch
       thread_id: pyStrip(who.thread), vanity: normaliseVanity(who.vanity), post_url: normalisePost(who.post),
       name: pyStrip(who.name), company: pyStrip(who.company), channel: channel || 'message', status,
       first_date: date, last_date: date, session, notes: line, pending: '', role_id: pyStrip(who.role ?? ''), lane,
+      found_by: lane || (pyStrip(who.role ?? '') ? 'roles' : normalisePost(who.post) ? 'posts' : ''),
     }
     rows.push(row)
     save(rows)
@@ -236,8 +240,8 @@ export function record(who: Who, status: string, date: string, notes: string, ch
 // What the row stands at now: the pending follow-up when there is one, else the status.
 export const stateOf = (r: CsvRow): string => r['pending'] || r['status'] || ''
 
-// A draft or item is a prospect one when it names a post or a role.
-const isProspect = (x: { post_url?: string; role_id?: string }): boolean => !!(x.post_url || x.role_id)
+// A draft or item is a prospect one when it names a post or a role, or comes from the people lane, which has neither.
+const isProspect = (x: { post_url?: string; role_id?: string; lane?: string }): boolean => !!(x.post_url || x.role_id || x.lane === 'people')
 
 // A bare connect item sends a connection request with no note. A connections-lane item is a draft for someone
 // the candidate already knows, which only /retro sends.
@@ -311,7 +315,9 @@ export interface ProspectInputs {
   posted_within: string; max_search_pages: number; invites_per_day: number; invites_per_week: number
   withdraw_after_days: number; max_pending_invites: number; inmail_per_month: number; note_max_chars: number
   security_cooldown_hours: number; max_sends_per_run: number
-  location_order: string[]; recruiter_terms: string[]
+  location_order: string[]; recruiter_terms: string[]; senior_terms: string[]   // senior_terms is optional in the file: [] when missing
+  // Optional in the file: true, false, [], [], [] and 5 when missing, which is how the lanes worked before these keys.
+  contact_peers: boolean; messages_wait: boolean; field_terms: string[]; people_titles: string[]; people_fields: string[]; people_queries_per_run: number
   connect_only_per_run: number; connections_per_run: number; connections_per_week: number; connections_per_retro: number
   connections_refresh_days: number; connections_read_max: number   // optional in the file: 7 and 1000 when missing
   account_searches_per_day: number; post_searches_per_day: number; people_searches_per_day: number; people_search_min_match: number
@@ -350,14 +356,28 @@ export function prospectInputs(): ProspectInputs {
     const v = need(k)
     if (!(Array.isArray(v) && v.every((x) => typeof x === 'string' && x.trim() !== ''))) inputsFail(`key prospect.${k} must be a list of non-empty strings`)
   }
-  const opt = (k: 'connections_refresh_days' | 'connections_read_max', dflt: number): number => {
+  const opt = (k: 'connections_refresh_days' | 'connections_read_max' | 'people_queries_per_run', dflt: number): number => {
     const v = t[k]
     if (v === undefined) return dflt
     if (!(typeof v === 'number' && Number.isInteger(v) && v >= 1)) inputsFail(`key prospect.${k} must be an integer of 1 or more`)
     return v as number
   }
+  const optList = (k: string): string[] => {
+    const v = t[k] ?? []
+    if (!(Array.isArray(v) && v.every((x) => typeof x === 'string' && x.trim() !== ''))) inputsFail(`key prospect.${k} must be a list of non-empty strings`)
+    return v as string[]
+  }
+  const optBool = (k: string, dflt: boolean): boolean => {
+    const v = t[k] ?? dflt
+    if (typeof v !== 'boolean') inputsFail(`key prospect.${k} must be true or false`)
+    return v as boolean
+  }
+  // A search key joins these with `|` in a one-line CSV, so neither mark may be in them.
+  for (const k of ['people_titles', 'people_fields']) if (optList(k).some((x) => /[|,\n]/u.test(x))) inputsFail(`key prospect.${k} must hold no comma and no |`)
   if (!(typeof t['guest_backoff_hours'] === 'number' && t['guest_backoff_hours'] > 0)) inputsFail('key prospect.guest_backoff_hours must be a number above 0')
-  return { ...(t as unknown as ProspectInputs), connections_refresh_days: opt('connections_refresh_days', 7), connections_read_max: opt('connections_read_max', 1000) }
+  return { ...(t as unknown as ProspectInputs), senior_terms: optList('senior_terms'), contact_peers: optBool('contact_peers', true), messages_wait: optBool('messages_wait', false),
+           field_terms: optList('field_terms'), people_titles: optList('people_titles'), people_fields: optList('people_fields'), people_queries_per_run: opt('people_queries_per_run', 5),
+           connections_refresh_days: opt('connections_refresh_days', 7), connections_read_max: opt('connections_read_max', 1000) }
 }
 
 export interface LaneInputs { live_lanes: string[]; roles_match_min: number; roles_per_run: number; people_searches_per_run: number }
@@ -421,6 +441,7 @@ export function queries(p: ProspectInputs): [string, string][] {
 // Every search page loaded in the candidate's account is logged here first. LinkedIn paused the account's search after 74 pages
 // in one day, the last 19 in 6 minutes. The unauthenticated guest API in li-harvest.ts is not account traffic and is not logged. stated 2026-11-26
 const SEARCH_LOG = join(C.LEDGER, 'linkedin-searches.csv')
+const PEOPLE_LOG = join(C.LEDGER, 'people-searches.csv')   // time,key: the people lane's searches, by peopleQueries key
 const SEARCH_KINDS = ['posts', 'people', 'jobs'] as const
 type SearchKind = typeof SEARCH_KINDS[number]
 
@@ -431,6 +452,8 @@ function searchRows(): { at: number; day: string; kind: string }[] {
     return { at: Date.parse(time), day: time.slice(0, 10), kind }
   })
 }
+
+const pastPeople = (): string[] => (existsSync(PEOPLE_LOG) ? readFileSync(PEOPLE_LOG, 'utf8').split('\n').slice(1).filter(Boolean).map((l) => l.slice(l.indexOf(',') + 1)) : [])
 
 function searchToday(): Record<string, number> {
   const today = strftime('%Y-%m-%d')
@@ -787,7 +810,7 @@ export function readDraft(path: string): Draft {
   }
   // A prospect draft names its post or its role instead of a thread, and must say how it goes out. A connections
   // draft names a vanity instead and has no post, role or thread. A bare draft is a connect request with note: none.
-  const prospect = !!d.front['post_url'] || !!d.front['role_id']
+  const prospect = isProspect(d.front)
   const conn = isConnection({ lane: d.front['lane'] ?? '' })
   const channel = d.front['channel'] || 'message'
   const bare = prospect && !conn && isBare({ channel, note: d.front['note'] ?? '' })
@@ -857,15 +880,16 @@ export interface Item {
 
 const bareDraft = (d: Draft): boolean => {
   const f = d.front
-  return !!(f['post_url'] || f['role_id']) && !isConnection({ lane: f['lane'] ?? '' }) && isBare({ channel: f['channel'] || 'message', note: f['note'] ?? '' })
+  return isProspect(f) && !isConnection({ lane: f['lane'] ?? '' }) && isBare({ channel: f['channel'] || 'message', note: f['note'] ?? '' })
 }
 
 function itemText(n: number, d: Draft): string {
   const f = d.front
   if (bareDraft(d)) return `${n}. connect (no note) to ${f['name']} at ${f['company']}, ${f['location'] || f['work_mode'] || 'location unknown'}\n`
   const lines = [`${n}. ${[f['name'], f['title']].filter((x) => x).join(', ')} at ${f['company']}`, `   Asked: ${f['asked']}`]
-  if (f['post_url'] || f['role_id']) lines.push(`   Channel: ${f['channel']}`, f['post_url'] ? `   Post: ${f['post_url']}` : `   Role: ${f['role_id']}`)
+  if (isProspect(f)) lines.push(`   Channel: ${f['channel']}`, f['post_url'] ? `   Post: ${f['post_url']}` : f['role_id'] ? `   Role: ${f['role_id']}` : '   Found by: people search')
   else if (f['channel'] === 'email') lines.push(`   Channel: email`, `   To: ${f['to']}`)
+  if (isConnection({ lane: f['lane'] ?? '' }) && f['found_by']) lines.push(`   Found by: ${f['found_by']}`)
   if (f['subject']) lines.push(`   Subject: ${f['subject']}`)
   if (f['attach']) lines.push(`   Attach: ${basename(f['attach'])}`)
   lines.push('   Draft:')
@@ -921,7 +945,7 @@ export function listRun(run: string): string {
       if (!retro) { waiting++; continue }
       if (connListed >= prospectInputs().connections_per_retro) { connOver++; continue }
       connListed++
-    } else if (!d.front['post_url'] && !d.front['role_id'] && channel !== 'email' && listed.filter(([i]) => !isProspect(i) && i.channel !== 'email' && !isConnection(i)).length >= cap) { over++; continue }
+    } else if (!isProspect(d.front) && channel !== 'email' && listed.filter(([i]) => !isProspect(i) && i.channel !== 'email' && !isConnection(i)).length >= cap) { over++; continue }
     const n = given.get(f) ?? ++top
     const bare = bareDraft(d)
     listed.push([{ n, file: f, thread_id: d.front['thread_id'] ?? '', vanity: d.front['vanity'] ?? '',
@@ -942,7 +966,14 @@ export function listRun(run: string): string {
   return text + (wait ? '\n' + wait : '') + '\n' + FOOTER
 }
 
-// The rank of a bare draft: its own location and work_mode, with any it lacks filled from the prospects.csv row of its role_id.
+// Added to a bare draft's place rank. Posts by senior authors go first and people found by search last. `ours` 2027-01-02
+const BAND = 1000
+const bandOf = (d: Draft): number => {
+  if (d.front['lane'] === 'people') return BAND
+  return d.front['post_url'] && termTest(prospectInputs().senior_terms)({ position: d.front['title'] ?? '', headline: '' }) ? -BAND : 0
+}
+
+// The rank of a bare draft: its band, then its own location and work_mode, with any it lacks filled from the prospects.csv row of its role_id.
 function rankOfDraft(d: Draft): number {
   let location = d.front['location'] ?? ''
   let mode = d.front['work_mode'] ?? ''
@@ -951,7 +982,7 @@ function rankOfDraft(d: Draft): number {
     const row = readDicts(decodeStrict(readFileSync(C.PROSPECTS))).rows.find((r) => r['id'] === id)
     if (row) { location = location || (row['location'] ?? ''); mode = mode || (row['work_mode'] ?? '') }
   }
-  return locationRank(location, mode, prospectInputs().location_order)
+  return bandOf(d) + locationRank(location, mode, prospectInputs().location_order)
 }
 
 // ------------------------------------------------------------------ the approval reply
@@ -1050,7 +1081,7 @@ interface Sent {
 }
 
 const sendLine = (s: Sent): string =>
-  `  ${s.n}  ${s.thread_id ? `thread ${s.thread_id}` : `${s.channel} to ${s.vanity || s.name}`}  text ${s.text_file}${s.attach ? `  attach ${s.attach}` : ''}${s.role_id ? `  role ${s.role_id}` : ''}\n`
+  `  ${s.n}  ${s.thread_id ? `thread ${s.thread_id}` : `${s.channel} to ${s.vanity || s.name}`}  text ${s.text_file}${s.attach ? `  attach ${s.attach}` : ''}${s.role_id ? `  role ${s.role_id}` : ''}${s.lane === 'people' ? '  lane people' : ''}\n`
 
 // ------------------------------------------------------------------ drafts that carry into the next /outreach run
 
@@ -1171,7 +1202,8 @@ export function approveRun(run: string, reply: string): string {
   let prospectSent = 0   // prospect items this call has cleared for sending, bare ones apart
   let bareSent = 0       // bare connect items this call has cleared. They count against connect_only_per_run only.
   const retro = basename(run).endsWith(C.RETRO_SUFFIX)
-  for (const it of items) {
+  // Bare items by rank, so the caps below hold the worst places and not the last numbers. Every other item has rank 0 and keeps its order.
+  for (const it of [...items].sort((x, y) => (x.rank ?? 0) - (y.rank ?? 0) || x.n - y.n)) {
     const d = readDraft(join(dir, it.file))
     for (const q of it.questions) {
       const ans = a.answers.get(`${it.n}.${q.slice(1)}`)
@@ -1180,6 +1212,16 @@ export function approveRun(run: string, reply: string): string {
     if (!a.chosen.has(it.n)) continue   // an unchosen item stays as it is; inbox items are settled later in /retro
     if (isConnection({ lane: it.lane ?? '' }) && !retro) {
       held.push({ n: it.n, thread_id: it.thread_id, missing: ['connections drafts are sent only in /retro'] })
+      continue
+    }
+    // The reader checks search.blocked_companies too. This holds what it missed, such as a colleague at the candidate's own employer.
+    if (it.lane === 'people' && isBlockedCompany(it.company)) {
+      held.push({ n: it.n, thread_id: it.thread_id, missing: [], over: 'the company is in search.blocked_companies' })
+      continue
+    }
+    // With prospect.messages_wait, a first contact that carries text goes out only after the candidate has read it. `stated` 2027-01-02
+    if (!retro && isProspect(it) && !isBare({ channel: it.channel || 'message', note: it.note ?? '' }) && prospectInputs().messages_wait) {
+      held.push({ n: it.n, thread_id: it.thread_id, missing: [], over: 'prospect.messages_wait: an /outreach run sends no written message' })
       continue
     }
     const text = d.errors.length ? null : finalText(d, it.n, a.answers)
@@ -1287,7 +1329,7 @@ export function unsentOf(run: string): Sent[] {
   })
 }
 
-// Copy the connections lane's drafts into a retro run's stage folder, oldest last_date first, up to prospect.connections_per_retro.
+// Copy the connections lane's drafts into a retro run's stage folder, people who accepted a request first, then oldest last_date first, up to prospect.connections_per_retro.
 // A row counts when its lane is connections and it stands at drafted, or is an accepted row with a drafted first message pending.
 // A sent row with a drafted follow-up is a reply to a thread, never a first message, so it is left out.
 // The draft is <row.session>/.stage/outreach/conn-<vanity>.md. A draft already in the run counts against the cap and is not copied again.
@@ -1299,7 +1341,7 @@ export function pickupRun(run: string): string {
   mkdirSync(dir, { recursive: true })
   const here = new Set(readdirSync(dir))
   const rows = load().filter((r) => laneOf(r) === 'connections' && (r['status'] === 'drafted' || (r['status'] === 'accepted' && r['pending'] === 'drafted')))
-    .sort((a, b) => (a['last_date'] ?? '').localeCompare(b['last_date'] ?? ''))
+    .sort((a, b) => Number(b['status'] === 'accepted') - Number(a['status'] === 'accepted') || (a['last_date'] ?? '').localeCompare(b['last_date'] ?? ''))
   let picked = 0
   let wait = 0
   let missing = ''
@@ -1390,8 +1432,8 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
   queries: { usage: 'usage: engine.ts outreach queries [-h]\n', opts: [], text: 'Print one line per post search, the URL, built from prospect.post_terms with the datePosted and sortBy filters only.' },
   budget: { usage: 'usage: engine.ts outreach budget [-h]\n', opts: [], text: 'Print invitations sent today and this week, pending requests and InMails this month against [prospect], LinkedIn account searches today by kind against the caps, then each request due for withdrawal.' },
   'search-tick': {
-    usage: 'usage: engine.ts [--session R] outreach search-tick [-h] --kind {posts,people,jobs}\n', opts: ['--kind'],
-    text: 'Run immediately before loading any linkedin.com search page in the candidate\'s account. Exit 2 with a one-line reason when the day\'s account cap, the kind\'s own cap, a people search pause or the security cooldown refuses it. Otherwise it waits until a random prospect.search_gap_min_seconds to search_gap_max_seconds have passed since the previous logged search, logs this one in ledger/linkedin-searches.csv and prints ok KIND N/CAP. An exit 2 ends that lane\'s searching for the run.',
+    usage: 'usage: engine.ts [--session R] outreach search-tick [-h] --kind {posts,people,jobs} [--key KEY]\n', opts: ['--kind', '--key'],
+    text: 'Run immediately before loading any linkedin.com search page in the candidate\'s account. Exit 2 with a one-line reason when the day\'s account cap, the kind\'s own cap, a people search pause or the security cooldown refuses it. Otherwise it waits until a random prospect.search_gap_min_seconds to search_gap_max_seconds have passed since the previous logged search, logs this one in ledger/linkedin-searches.csv and prints ok KIND N/CAP. An exit 2 ends that lane\'s searching for the run. --key is the key outreach people printed for the search, logged in ledger/people-searches.csv so a later run picks another mix.',
   },
   'view-tick': {
     usage: 'usage: engine.ts outreach view-tick [-h] --kind {job,profile}\n', opts: ['--kind'],
@@ -1433,9 +1475,9 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
     text: 'In a retro run S only: copy each connections draft whose row stands at drafted, or is accepted with a drafted first message pending, from <row session>/.stage/outreach/conn-<vanity>.md into S/.stage/outreach/, oldest last_date first, up to prospect.connections_per_retro. A draft already in S counts and is not copied again. Prints "pickup: <n> connections drafts, <m> wait", then "MISSING <vanity> <path>" for each draft file not found, which is skipped.',
   },
   queue: {
-    usage: 'usage: engine.ts --session R outreach queue [-h] --vanity VANITY --name NAME --company COMPANY (--about-role ID | --about-post URL)\n',
+    usage: 'usage: engine.ts --session R outreach queue [-h] --vanity VANITY --name NAME --company COMPANY [--about-role ID | --about-post URL]\n',
     opts: ['--vanity', '--name', '--company', '--about-role', '--about-post'],
-    text: `In an outreach run R only: add one person who is already a 1st-degree connection to R/.stage/${QUEUE_JSON}, which outreach connections reads as its accepted group for 7 days. Every field must be a non-empty string, and exactly one of --about-role and --about-post is given. A vanity already in the file is not added again. Writes nothing to contacted.csv.`,
+    text: `In an outreach run R only: add one person who is already a 1st-degree connection to R/.stage/${QUEUE_JSON}, which outreach connections reads as its accepted group for 7 days. Every field must be a non-empty string, and at most one of --about-role and --about-post is given. The people lane gives neither. A vanity already in the file is not added again. Writes nothing to contacted.csv.`,
   },
   log: { usage: 'usage: engine.ts --session S outreach log [-h] text [text ...]\n', opts: [], text: 'Add one timestamped line under ## Log.' },
   tag: {
@@ -1448,7 +1490,8 @@ const SUBS: Record<string, { usage: string; opts: string[]; text: string }> = {
   resume: { usage: 'usage: engine.ts --session R outreach resume [-h]\n', opts: [], text: 'Set the paused /retro run R back to phase running and log it. Exits 2 with a STOP: line while a hunt, outreach or other retro run is open, so two runs never work the ledger or the pinned Chrome at once.' },
   lanes: { usage: 'usage: engine.ts outreach lanes [-h]\n', opts: [], text: 'Print the live /outreach lanes from prospect.live_lanes, one per line, in the order a bare /outreach works them. Exit 2 naming the first missing or mistyped key.' },
   roles: { usage: 'usage: engine.ts outreach roles [-h]\n', opts: [], text: 'List the LinkedIn applied or held roles at or above prospect.roles_match_min that no contacted row has worked. Remote and contract roles come first, then by match, then newest. Prints at most prospect.roles_per_run. Reads only.' },
-  connections: { usage: 'usage: engine.ts outreach connections [-h]\n', opts: [], text: 'List the existing LinkedIn connections the connections lane should draft to, from my-profile/linkedin/Connections.csv, which li-msg.ts connections writes from the Connections page: accepted people first, then people at a company with an applied or held role, then recruiters. Capped by prospect.connections_per_run and prospect.connections_per_week. Exit 2 when the list is missing. Warns when it is older than prospect.connections_refresh_days. Reads only.' },
+  people: { usage: 'usage: engine.ts outreach people [-h]\n', opts: [], text: 'Print the people lane\'s searches for one run, each a title from prospect.people_titles, a word from prospect.people_fields and a place from prospect.location_order, best places most often, least recently used first. Exit 2 when people_titles or people_fields is missing. Reads only.' },
+  connections: { usage: 'usage: engine.ts outreach connections [-h]\n', opts: [], text: 'List the existing LinkedIn connections the connections lane should draft to, from my-profile/linkedin/Connections.csv, which li-msg.ts connections writes from the Connections page: accepted people first, then people at a company with an applied or held role, then recruiters. With prospect.contact_peers false, applied roles play no part: after the accepted people come senior people in the field, by prospect.senior_terms and prospect.field_terms, then recruiters and HR. Capped by prospect.connections_per_run and prospect.connections_per_week. Exit 2 when the list is missing. Warns when it is older than prospect.connections_refresh_days. Reads only.' },
 }
 
 const MAIN_USAGE = `usage: engine.ts outreach [-h] {${Object.keys(SUBS).join(',')}} ...\n`
@@ -1566,7 +1609,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
   }
   if (cmd === 'prospect-inputs') {
     const p = prospectInputs()
-    for (const [k, val] of Object.entries(p)) out(`prospect.${k.padEnd(20)} ${Array.isArray(val) ? val.join(' ') || '-' : String(val)}\n`)
+    for (const [k, val] of Object.entries(p)) out(`prospect.${k.padEnd(20)} ${Array.isArray(val) ? val.join(val.some((x) => String(x).includes(' ')) ? '; ' : ' ') || '-' : String(val)}\n`)
     return 0
   }
   if (cmd === 'lanes') {
@@ -1584,6 +1627,14 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     for (const { row: r, first } of shown) {
       out(`id ${r['id']}  match ${r['match']}  status ${r['status'] === 'applied' ? 'applied' : r['status'] === 'skipped' ? 'skipped' : 'held'}  first ${first.join(',') || '-'}  location ${r['location'] || '-'}  mode ${r['work_mode'] || '-'}  company ${r['company']}  role ${r['role']}  link ${r['link']}  contact ${r['contact'] || '-'}\n`)
     }
+    return 0
+  }
+  if (cmd === 'people') {
+    const p = prospectInputs()
+    for (const k of ['people_titles', 'people_fields'] as const) if (!p[k].length) inputsFail(`missing key prospect.${k}`)
+    const qs = peopleQueries(p, pastPeople())
+    out(`people searches ${qs.length} (prospect.people_queries_per_run ${p.people_queries_per_run})\n`)
+    qs.forEach((q, i) => out(`${i + 1}. key ${q.key}  place ${q.place}  page ${q.page}  url ${q.url}\n`))
     return 0
   }
   if (cmd === 'connections') {
@@ -1605,6 +1656,7 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     if (age > p.connections_refresh_days) out(`WARN: the connections list is ${age} days old; li-msg.ts connections refreshes it\n`)
     r.picks.forEach((x, i) => {
       out(`${i + 1}. group ${x.group}  vanity ${x.vanity}  name ${x.name || '-'}  company ${x.company || '-'}  position ${x.position || '-'}  connected ${x.connected || '-'}\n`)
+      if (x.found_by || x.headline) out(`   found by ${x.found_by ?? '-'}  headline ${x.headline || '-'}\n`)
       if (x.about_role) out(`   role ${x.about_role}${x.role_title ? ` ${x.role_title}` : ''}${x.match !== undefined ? ` match ${x.match}` : ''}${x.location ? ` location ${x.location}` : ''}\n`)
       if (x.about_post) out(`   post ${x.about_post}\n`)
     })
@@ -1633,6 +1685,8 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     const kind = v('--kind') as SearchKind
     if (!SEARCH_KINDS.includes(kind)) return fail(`argument --kind: must be one of ${SEARCH_KINDS.join(', ')}`)
     const p = prospectInputs()
+    const key = oneLine(v('--key'))
+    if (key && (kind !== 'people' || key.split('|').length !== 4)) return fail('argument --key: takes a key that outreach people printed, with --kind people')
     const n = searchToday()
     const why = searchRefusal(p, kind, n)
     if (why) { process.stderr.write(`search-tick refused: ${why}\n`); return 2 }
@@ -1643,6 +1697,10 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     if (!existsSync(SEARCH_LOG)) writeFileSync(SEARCH_LOG, 'time,kind,session\n')
     const sess = runFolder()
     appendFileSync(SEARCH_LOG, `${isoSeconds()},${kind},${sess ? basename(sess) : ''}\n`)
+    if (key) {
+      if (!existsSync(PEOPLE_LOG)) writeFileSync(PEOPLE_LOG, 'time,key\n')
+      appendFileSync(PEOPLE_LOG, `${isoSeconds()},${key}\n`)
+    }
     out(`ok ${kind} ${n[kind] + 1}/${kind === 'posts' ? p.post_searches_per_day : kind === 'people' ? p.people_searches_per_day : p.account_searches_per_day}\n`)
     return 0
   }
@@ -1821,10 +1879,10 @@ export function main(argv: string[], out: Out = (s) => { process.stdout.write(s)
     for (const k of ['vanity', 'name', 'company'] as const) if (!e[k]) return fail(`argument --${k}: a non-empty value is required`)
     const role = pyStrip(v('--about-role'))
     const post = pyStrip(v('--about-post'))
-    if (!role === !post) return fail('give exactly one of --about-role and --about-post, each a non-empty value')
+    if (role && post) return fail('give at most one of --about-role and --about-post; the people lane gives neither')
     if (post && !POST_URL.test(post)) return fail(`argument --about-post: '${post}' is not a LinkedIn URL`)
     if (role) e.about_role = role
-    else e.about_post = normalisePost(post)
+    else if (post) e.about_post = normalisePost(post)
     const f = join(run, C.STAGE_DIR, QUEUE_JSON)
     let added: boolean
     try {

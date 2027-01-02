@@ -309,7 +309,7 @@ async function send(arg: string, R: string, pressIt: boolean): Promise<number> {
         : firstMsg
         ? engine('--session', R, 'outreach', 'record', '--vanity', it.vanity, '--name', it.name, '--company', it.company, ...(res.thread_id ? ['--thread', res.thread_id] : []),
                  '--status', 'sent', '--lane', 'connections', '--notes', res.thread_id ? 'first message sent' : 'first message sent; thread id not read')
-        : engine('--session', R, 'outreach', 'record', ...(it.post_url ? ['--post', it.post_url] : ['--role', it.role_id ?? '']), '--vanity', it.vanity, '--name', it.name, '--company', it.company, '--channel', 'connect', '--status', 'sent', '--notes', bare ? 'invitation sent with no note' : noteLeftOut ? `invitation sent with no note: ${NOTES_OUT}` : 'invitation sent')
+        : engine('--session', R, 'outreach', 'record', ...(it.post_url ? ['--post', it.post_url] : it.role_id ? ['--role', it.role_id] : []), '--vanity', it.vanity, '--name', it.name, '--company', it.company, '--channel', 'connect', '--status', 'sent', '--notes', bare ? 'invitation sent with no note' : noteLeftOut ? `invitation sent with no note: ${NOTES_OUT}` : 'invitation sent')
       res.recorded = rec.code === 0
       res.reason = res.recorded ? (reply ? 'reply sent' : firstMsg ? 'first message sent' : noteLeftOut ? `invitation sent with no note: ${NOTES_OUT}` : 'invitation sent') : `SENT, NOT RECORDED: ${rec.code} ${first(rec.out)}`
     }
